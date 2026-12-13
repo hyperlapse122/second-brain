@@ -4,3 +4,9 @@ node_modules/
 agents.lock
 .agents/.gitignore
 .claude/skills
+.agents/plugins/marketplace.json*
+.claude-plugin/marketplace.json*
+.opencode/skills/
+.intent/
+.codex/hooks.json
+.claude/settings.json

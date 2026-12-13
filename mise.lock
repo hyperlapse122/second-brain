@@ -41,6 +41,15 @@ aube = { path = ".mise/locks/npm-sentry-dotagents/3.5.0", digest = "sha256:b9e79
 backend = "npm:@sentry/dotagents"
 specifiers = ["3"]
 
+[[tools."npm:@tanstack/intent"]]
+version = "0.5.7"
+aube = { path = ".mise/locks/npm-tanstack-intent/0.5.7", digest = "sha256:31437371f8e49119832aa437110d6bcff6e95a396c7e1d910e9dbd453b6e7041" }
+backend = "npm:@tanstack/intent"
+specifiers = ["0.5"]
+
+[tools."npm:@tanstack/intent".provenance]
+repository = "github.com/TanStack/intent"
+
 [[tools.pnpm]]
 version = "12.29.0"
 backend = "aqua:pnpm/pnpm"

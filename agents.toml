@@ -4,3 +4,192 @@ agents = ["claude", "codex", "pi", "opencode"]
 [[skills]]
 name = "dotagents"
 source = "getsentry/dotagents"
+
+[[plugins]]
+name = "impeccable"
+source = "pbakaus/impeccable"
+path = "plugin"
+
+[[skills]]
+name = "shadcn"
+source = "shadcn-ui/ui"
+path = "skills/shadcn"
+
+[[skills]]
+name = "vercel-react-best-practices"
+source = "vercel-labs/agent-skills"
+path = "skills/react-best-practices"
+
+[[skills]]
+name = "vercel-composition-patterns"
+source = "vercel-labs/agent-skills"
+path = "skills/composition-patterns"
+
+[[skills]]
+name = "web-design-guidelines"
+source = "vercel-labs/agent-skills"
+path = "skills/web-design-guidelines"
+
+[[skills]]
+name = "vercel-react-native-skills"
+source = "vercel-labs/agent-skills"
+path = "skills/react-native-skills"
+
+[[skills]]
+name = "webapp-testing"
+source = "anthropics/skills"
+path = "skills/webapp-testing"
+
+[[skills]]
+name = "frontend-design"
+source = "anthropics/skills"
+path = "skills/frontend-design"
+
+[[skills]]
+name = "canvas-design"
+source = "anthropics/skills"
+path = "skills/canvas-design"
+
+[[skills]]
+name = "typescript-advanced-types"
+source = "wshobson/agents"
+path = "plugins/javascript-typescript/skills/typescript-advanced-types"
+
+[[skills]]
+name = "tailwind-design-system"
+source = "wshobson/agents"
+path = "plugins/frontend-mobile-development/skills/tailwind-design-system"
+
+[[skills]]
+name = "ui-ux-pro-max"
+source = "nextlevelbuilder/ui-ux-pro-max-skill"
+path = ".claude/skills/ui-ux-pro-max"
+
+[[skills]]
+name = "sleek-design-mobile-apps"
+source = "sleekdotdesign/agent-skills"
+path = "skills/design-mobile-apps"
+
+[[skills]]
+name = "extract-design-system"
+source = "arvindrk/extract-design-system"
+path = "skills/extract-design-system"
+
+[[skills]]
+name = "design-taste-frontend"
+source = "leonxlnx/taste-skill"
+path = "skills/taste-skill"
+
+[[skills]]
+name = "high-end-visual-design"
+source = "leonxlnx/taste-skill-classics"
+path = "skills/soft-skill"
+
+[[skills]]
+name = "emil-design-eng"
+source = "emilkowalski/skills"
+path = "skills/emil-design-eng"
+
+[[skills]]
+name = "expo-native-ui"
+source = "expo/skills"
+path = "plugins/expo/skills/expo-native-ui"
+
+[[skills]]
+name = "expo-data-fetching"
+source = "expo/skills"
+path = "plugins/expo/skills/expo-data-fetching"
+
+[[skills]]
+name = "expo-upgrade"
+source = "expo/skills"
+path = "plugins/expo/skills/expo-upgrade"
+
+[[skills]]
+name = "playwright-best-practices"
+source = "currents-dev/playwright-best-practices-skill"
+
+[[skills]]
+name = "skill-creator"
+source = "anthropics/skills"
+path = "skills/skill-creator"
+
+[[skills]]
+name = "review-animations"
+source = "emilkowalski/skills"
+path = "skills/review-animations"
+
+[[skills]]
+name = "vercel-react-view-transitions"
+source = "vercel-labs/agent-skills"
+path = "skills/react-view-transitions"
+
+[[skills]]
+name = "expo-router"
+source = "expo/skills"
+path = "plugins/expo/skills/expo-router"
+
+[[skills]]
+name = "expo-animation"
+source = "expo/skills"
+path = "plugins/expo/skills/expo-animation"
+
+[[skills]]
+name = "expo-design-system"
+source = "expo/skills"
+path = "plugins/expo/skills/expo-design-system"
+
+[[skills]]
+name = "expo-ui"
+source = "expo/skills"
+path = "plugins/expo/skills/expo-ui"
+
+[[skills]]
+name = "cloudflare"
+source = "cloudflare/skills"
+path = "skills/cloudflare"
+
+[[skills]]
+name = "workers-best-practices"
+source = "cloudflare/skills"
+path = "skills/workers-best-practices"
+
+[[skills]]
+name = "workers-development"
+source = "cloudflare/skills"
+path = "skills/workers-development"
+
+[[skills]]
+name = "wrangler"
+source = "cloudflare/skills"
+path = "skills/wrangler"
+
+[[skills]]
+name = "cloudflare-app-bootstrap"
+source = "cloudflare/skills"
+path = "skills/cloudflare-app-bootstrap"
+
+[[skills]]
+name = "frameworks-on-cloudflare"
+source = "cloudflare/skills"
+path = "skills/frameworks-on-cloudflare"
+
+[[skills]]
+name = "durable-objects"
+source = "cloudflare/skills"
+path = "skills/durable-objects"
+
+[[skills]]
+name = "agents-sdk"
+source = "cloudflare/skills"
+path = "skills/agents-sdk"
+
+[[skills]]
+name = "web-perf"
+source = "cloudflare/skills"
+path = "skills/web-perf"
+
+[[skills]]
+name = "drizzle-orm"
+source = "ericrisco/rsc-harness"
+path = "skills/drizzle-orm"

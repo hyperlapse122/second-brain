@@ -5,9 +5,15 @@ idiomatic_version_file_enable_tools = ["pnpm"]
 [tools]
 node = "26"
 "npm:@sentry/dotagents" = "3"
+"npm:@tanstack/intent" = "0.5"
 
 [env]
 _.path = ["{{config_root}}/node_modules/.bin"]
 
 [hooks]
-postinstall = "dotagents --project install && pnpm install"
+postinstall = [
+  { run = "dotagents --project install" },
+  { run = "pnpm install" },
+  { run = "intent install" },
+  { run = "intent hooks install" },
+]
