@@ -1,0 +1,6 @@
+{
+  "name": "@h82/second-brain",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {}
+}

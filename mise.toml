@@ -1,0 +1,13 @@
+[settings]
+lockfile = true
+idiomatic_version_file_enable_tools = ["pnpm"]
+
+[tools]
+node = "26"
+"npm:@sentry/dotagents" = "3"
+
+[env]
+_.path = ["{{config_root}}/node_modules/.bin"]
+
+[hooks]
+postinstall = "dotagents --project install && pnpm install"

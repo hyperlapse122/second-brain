@@ -1,0 +1,6 @@
+version = 1
+agents = ["claude", "codex", "pi", "opencode"]
+
+[[skills]]
+name = "dotagents"
+source = "getsentry/dotagents"
