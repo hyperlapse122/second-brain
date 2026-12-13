@@ -1,0 +1,70 @@
+name: Deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CF_SEND_TELEMETRY: "false"
+  MISE_NO_HOOKS: "1"
+  CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+  BRAIN_HOSTNAME: ${{ vars.BRAIN_HOSTNAME }}
+  BRAIN_WORKER_NAME: ${{ vars.BRAIN_WORKER_NAME }}
+  BRAIN_D1_ID: ${{ vars.BRAIN_D1_ID }}
+  BRAIN_OWNER_EMAIL: ${{ secrets.BRAIN_OWNER_EMAIL }}
+  BRAIN_INBOUND_EMAIL: ${{ vars.BRAIN_INBOUND_EMAIL }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        with:
+          install_args: node pnpm
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm exec cf workers types
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm exec cf build
+
+      - name: Dry run
+        if: github.event_name == 'pull_request'
+        run: pnpm exec cf deploy --prebuilt --dry-run
+
+      - name: Apply D1 migrations
+        if: github.event_name == 'push'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm exec cf d1 migrations apply "$BRAIN_D1_ID" --dir migrations
+
+      - name: Deploy
+        if: github.event_name == 'push'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          OWNER_PASSWORD: ${{ secrets.OWNER_PASSWORD }}
+          BETTER_AUTH_SECRET: ${{ secrets.BETTER_AUTH_SECRET }}
+          ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+        run: |
+          umask 077
+          secrets_file="$RUNNER_TEMP/worker-secrets.json"
+          trap 'rm -f "$secrets_file"' EXIT
+          jq -n '{OWNER_PASSWORD: env.OWNER_PASSWORD, BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
+                  ENCRYPTION_KEY: env.ENCRYPTION_KEY, ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY,
+                  VAPID_PRIVATE_KEY: env.VAPID_PRIVATE_KEY}' > "$secrets_file"
+          pnpm exec cf deploy --prebuilt --secrets-file "$secrets_file" --message "$GITHUB_SHA"

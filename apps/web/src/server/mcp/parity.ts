@@ -1,0 +1,63 @@
+export type Parity = { tool: string } | { excluded: string };
+
+const browserOnly = "Browser-only: tied to a device or a login session, which an MCP client has no equivalent of.";
+
+export const SERVER_FN_PARITY: Record<string, Parity> = {
+  getBriefFn: { tool: "brief" },
+  listConnectionsFn: { excluded: "Owner-session only: OAuth connections are managed from the owner's dashboard session, never by a delegated client, like access tokens." },
+  revokeConnectionFn: { excluded: "Owner-session only: a delegated client must not be able to disconnect other agents or itself." },
+  importBrainFn: { tool: "import_brain" },
+  listIntegrationsFn: { tool: "list_integrations" },
+  createIntegrationFn: { tool: "create_integration" },
+  syncIntegrationFn: { tool: "sync_integration" },
+  pauseIntegrationFn: { tool: "set_integration_paused" },
+  deleteIntegrationFn: { tool: "delete_integration" },
+  getInboundSettingsFn: { tool: "get_inbound_email" },
+  saveInboundSettingsFn: { tool: "set_inbound_email" },
+  listNotesFn: { tool: "list_recent" },
+  getNoteFn: { tool: "get" },
+  captureNoteFn: { tool: "remember" },
+  updateNoteFn: { tool: "update" },
+  appendNoteFn: { tool: "append" },
+  moveNoteFn: { tool: "move" },
+  resolveNoteFn: { tool: "resolve" },
+  trashNoteFn: { tool: "forget" },
+  restoreNoteFn: { tool: "restore" },
+  undoNoteFn: { tool: "undo" },
+  noteHistoryFn: { tool: "history" },
+  linkNotesFn: { tool: "link" },
+  unlinkNotesFn: { tool: "unlink" },
+  listWorkspacesFn: { tool: "list_workspaces" },
+  createWorkspaceFn: { tool: "create_workspace" },
+  updateWorkspaceFn: { tool: "update_workspace" },
+  listContainersFn: { tool: "list_containers" },
+  getContainerFn: { tool: "get_container" },
+  createContainerFn: { tool: "create_container" },
+  updateContainerFn: { tool: "update_container" },
+  acceptSuggestionFn: { tool: "accept_suggestion" },
+  getPushConfigFn: { excluded: `${browserOnly} It exists to hand the browser the VAPID public key and subscription count.` },
+  subscribePushFn: { excluded: `${browserOnly} A push subscription is created by a browser's service worker.` },
+  unsubscribePushFn: { excluded: `${browserOnly} A push subscription is removed by the browser that owns it.` },
+  sendTestPushFn: { tool: "notify" },
+  recallFn: { tool: "recall" },
+  listReviewsFn: { tool: "weekly_review" },
+  generateReviewFn: { tool: "generate_weekly_review" },
+  getSession: { excluded: `${browserOnly} MCP clients authenticate with OAuth or an access token.` },
+  logout: { excluded: `${browserOnly} It clears the dashboard cookie.` },
+  listTokensFn: { tool: "list_tokens" },
+  createTokenFn: { tool: "create_token" },
+  revokeTokenFn: { tool: "revoke_token" },
+};
+
+export const API_ROUTE_PARITY: Record<string, Parity> = {
+  chat: { tool: "ask" },
+  export: { tool: "export_brain" },
+};
+
+export const MCP_EXTRAS: Record<string, string> = {
+  connections: "Links of one note; the dashboard shows them inside the note detail.",
+  pin: "The dashboard pins through updateNoteFn.",
+  set_summary: "The dashboard edits summary and highlights through updateNoteFn.",
+  redistill: "Re-runs distillation; the dashboard only runs it on capture.",
+  set_status: "The dashboard sets status through updateNoteFn.",
+};

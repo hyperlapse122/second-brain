@@ -1,0 +1,384 @@
+import { waitUntil } from "cloudflare:workers";
+import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { seoulMinute } from "../../shared/seoul.ts";
+import { hasLlm } from "../ai/llm.ts";
+import { db } from "../db/client.ts";
+import {
+  containers,
+  events,
+  inboxNote,
+  links,
+  noteVersions,
+  notes,
+  workspaces,
+  type Container,
+  type Link,
+  type Note,
+  type NoteKind,
+  type NoteStatus,
+} from "../db/schema.ts";
+import { newId } from "../lib/ids.ts";
+import { assertCanRead, assertCanWrite, canRead, readScope, resolveWorkspace, type Access } from "./access.ts";
+import { conflict, invalid, notFound } from "./errors.ts";
+
+export const MAX_CONTENT_CHARS = 100_000;
+const MAX_TAGS = 32;
+const DAY = 86_400_000;
+
+export interface CaptureInput {
+  content: string;
+  title?: string;
+  workspace?: string;
+  container?: string;
+  kind?: NoteKind;
+  status?: NoteStatus;
+  tags?: string[];
+  dueAt?: number | null;
+  source?: string;
+  externalUrl?: string | null;
+  createdAt?: number;
+}
+
+export interface NotePatch {
+  title?: string;
+  content?: string;
+  kind?: NoteKind;
+  status?: NoteStatus;
+  tags?: string[];
+  dueAt?: number | null;
+  doneAt?: number | null;
+  pinned?: boolean;
+  summary?: string;
+  highlights?: string[];
+}
+
+type NoteChanges = Partial<
+  Pick<
+    Note,
+    | "title"
+    | "content"
+    | "kind"
+    | "status"
+    | "tags"
+    | "dueAt"
+    | "doneAt"
+    | "pinned"
+    | "summary"
+    | "highlights"
+    | "workspaceId"
+    | "containerId"
+    | "suggestedContainerId"
+  >
+>;
+
+export interface NoteDetail {
+  note: Note;
+  workspace: { id: string; slug: string; name: string };
+  container: Container | null;
+  links: Array<Link & { other: Pick<Note, "id" | "title" | "kind" | "workspaceId"> }>;
+}
+
+export function normalizeTags(tags: readonly string[] | undefined): string[] {
+  const seen = new Set<string>();
+  for (const raw of tags ?? []) {
+    const tag = raw.trim().replace(/^#/, "").toLowerCase().slice(0, 64);
+    if (tag) seen.add(tag);
+  }
+  return [...seen].slice(0, MAX_TAGS);
+}
+
+function assertContent(content: string): string {
+  const trimmed = content.trim();
+  if (!trimmed) throw invalid("Content is empty");
+  if (trimmed.length > MAX_CONTENT_CHARS) throw invalid(`Content exceeds ${MAX_CONTENT_CHARS} characters`);
+  if (trimmed.includes("\u0000")) throw invalid("Content contains a NUL character");
+  return trimmed;
+}
+
+export async function resolveContainer(scope: string | readonly string[], ref: string | null | undefined): Promise<Container | null> {
+  const key = ref?.trim();
+  if (!key || key.toLowerCase() === "inbox") return null;
+  const workspaceIds = typeof scope === "string" ? [scope] : [...scope];
+  const rows = workspaceIds.length
+    ? await db()
+        .select()
+        .from(containers)
+        .where(and(inArray(containers.workspaceId, workspaceIds), or(eq(containers.id, key), sql`lower(${containers.name}) = lower(${key})`)))
+        .limit(5)
+    : [];
+  const byId = rows.find((r) => r.id === key);
+  if (byId) return byId;
+  if (rows.length === 0) throw notFound(`Container "${key}"`);
+  if (rows.length > 1) throw invalid(`Several containers are named "${key}"; pass the workspace too, or use the container id`);
+  return rows[0]!;
+}
+
+function actorLabel(access: Access): string {
+  return access.client ? `${access.channel}:${access.client}` : access.channel;
+}
+
+export function eventStatement(access: Access, note: Pick<Note, "id" | "workspaceId">, action: string, detail: Record<string, unknown> = {}) {
+  return db()
+    .insert(events)
+    .select(
+      sql`SELECT ${newId("ev")}, ${note.id}, ${note.workspaceId}, ${actorLabel(access)}, ${action}, ${JSON.stringify(detail)}, ${Date.now()}
+        WHERE changes() = 1`,
+    );
+}
+
+function scheduleEnrichment(noteId: string) {
+  waitUntil(
+    import("./enrich.ts")
+      .then(({ enrichNote }) => enrichNote(noteId))
+      .catch((error: unknown) => console.error("enrich failed", noteId, error)),
+  );
+}
+
+export async function captureNote(access: Access, input: CaptureInput): Promise<Note> {
+  assertCanWrite(access);
+  const content = assertContent(input.content);
+  const workspace = await resolveWorkspace(access, input.workspace, "write");
+  const container = await resolveContainer(workspace.id, input.container);
+  const now = Date.now();
+  const id = newId("n", input.createdAt ?? now);
+  const [inserted] = await db().batch([
+    db()
+      .insert(notes)
+      .values({
+        id,
+        workspaceId: workspace.id,
+        containerId: container?.id ?? null,
+        title: input.title?.trim().slice(0, 200) ?? "",
+        content,
+        kind: input.kind ?? "note",
+        status: input.status ?? "canonical",
+        tags: normalizeTags(input.tags),
+        source: input.source ?? access.channel,
+        client: access.client,
+        externalUrl: input.externalUrl ?? null,
+        dueAt: input.dueAt ?? null,
+        createdAt: input.createdAt ?? now,
+        updatedAt: now,
+      })
+      .returning(),
+    eventStatement(access, { id, workspaceId: workspace.id }, "created"),
+  ]);
+  scheduleEnrichment(id);
+  return inserted[0]!;
+}
+
+export async function loadNote(access: Access, id: string): Promise<Note> {
+  const row = await db().select().from(notes).where(eq(notes.id, id)).get();
+  if (!row) throw notFound(`Note ${id}`);
+  assertCanRead(access, row.workspaceId);
+  return row;
+}
+
+export async function getNoteDetail(access: Access, id: string): Promise<NoteDetail> {
+  const note = await loadNote(access, id);
+  const [workspace, container, outgoing, incoming] = await Promise.all([
+    db().select({ id: workspaces.id, slug: workspaces.slug, name: workspaces.name }).from(workspaces).where(eq(workspaces.id, note.workspaceId)).get(),
+    note.containerId ? db().select().from(containers).where(eq(containers.id, note.containerId)).get() : undefined,
+    db().select().from(links).where(eq(links.sourceId, id)),
+    db().select().from(links).where(eq(links.targetId, id)),
+  ]);
+  if (!workspace) throw notFound(`Workspace ${note.workspaceId}`);
+  const all = [...outgoing, ...incoming];
+  const otherIds = [...new Set(all.map((l) => (l.sourceId === id ? l.targetId : l.sourceId)))];
+  const others = otherIds.length
+    ? await db()
+        .select({ id: notes.id, title: notes.title, kind: notes.kind, workspaceId: notes.workspaceId })
+        .from(notes)
+        .where(and(inArray(notes.id, otherIds), isNull(notes.deletedAt)))
+    : [];
+  const byId = new Map(others.filter((o) => canRead(access, o.workspaceId)).map((o) => [o.id, o]));
+  return {
+    note,
+    workspace,
+    container: container ?? null,
+    links: all.flatMap((l) => {
+      const other = byId.get(l.sourceId === id ? l.targetId : l.sourceId);
+      return other ? [{ ...l, other }] : [];
+    }),
+  };
+}
+
+const STALE_MESSAGE = "This note changed since you opened it; reload and try again";
+
+interface WriteOptions {
+  expectedVersion?: number;
+  snapshotReason?: string;
+}
+
+export async function writeNote(
+  access: Access,
+  note: Note,
+  changes: NoteChanges,
+  reason: string,
+  { expectedVersion, snapshotReason = reason }: WriteOptions = {},
+): Promise<Note> {
+  assertCanWrite(access);
+  if (note.deletedAt) throw invalid("Restore the note from the trash before changing it");
+  if (expectedVersion !== undefined && expectedVersion !== note.version) throw conflict(STALE_MESSAGE);
+
+  const differs = (key: keyof NoteChanges) =>
+    changes[key] !== undefined && JSON.stringify(changes[key]) !== JSON.stringify(note[key]);
+  const reEnrich = differs("content") || differs("title") || differs("workspaceId");
+  const staleDistillation = differs("content") && !differs("summary") && !differs("highlights") && hasLlm();
+  const derived: Partial<Note> = {
+    ...(reEnrich ? { enrichState: "pending", enrichAttempts: 0 } : {}),
+    ...(differs("workspaceId") ? { suggestedContainerId: null } : {}),
+    ...(staleDistillation ? { summary: "", highlights: [] } : {}),
+    ...(differs("dueAt") ? { remindedAt: null } : {}),
+  };
+
+  const [updated] = await db().batch([
+    db()
+      .update(notes)
+      .set({ ...changes, ...derived, version: note.version + 1, updatedAt: Date.now() })
+      .where(and(eq(notes.id, note.id), eq(notes.version, note.version)))
+      .returning(),
+    eventStatement(access, note, reason, { fields: Object.keys(changes) }),
+    db()
+      .insert(noteVersions)
+      .select(
+        sql`SELECT NULL, ${note.id}, ${note.version}, ${note.title}, ${note.content}, ${JSON.stringify(note.tags)}, ${note.status}, ${note.kind},
+          ${note.containerId}, ${note.workspaceId}, ${note.dueAt}, ${note.doneAt}, ${note.summary}, ${JSON.stringify(note.highlights)},
+          ${snapshotReason}, ${actorLabel(access)}, ${Date.now()}
+          WHERE changes() = 1`,
+      )
+      .onConflictDoNothing(),
+  ]);
+  const row = updated[0];
+  if (!row) throw conflict(STALE_MESSAGE);
+  if (reEnrich) scheduleEnrichment(note.id);
+  return row;
+}
+
+export async function updateNote(access: Access, id: string, patch: NotePatch, expectedVersion?: number): Promise<Note> {
+  const note = await loadNote(access, id);
+  const changes: NoteChanges = {};
+  if (patch.content !== undefined) changes.content = assertContent(patch.content);
+  if (patch.title !== undefined) changes.title = patch.title.trim().slice(0, 200);
+  if (patch.kind !== undefined) changes.kind = patch.kind;
+  if (patch.status !== undefined) changes.status = patch.status;
+  if (patch.tags !== undefined) changes.tags = normalizeTags(patch.tags);
+  if (patch.dueAt !== undefined) changes.dueAt = patch.dueAt;
+  if (patch.doneAt !== undefined) changes.doneAt = patch.doneAt;
+  if (patch.pinned !== undefined) changes.pinned = patch.pinned;
+  if (patch.summary !== undefined) changes.summary = patch.summary;
+  if (patch.highlights !== undefined) changes.highlights = patch.highlights;
+  if (Object.keys(changes).length === 0) {
+    if (expectedVersion !== undefined && expectedVersion !== note.version) throw conflict(STALE_MESSAGE);
+    return note;
+  }
+  return writeNote(access, note, changes, "update", { expectedVersion });
+}
+
+export async function appendToNote(access: Access, id: string, text: string): Promise<Note> {
+  const note = await loadNote(access, id);
+  const addition = assertContent(text);
+  const stamp = seoulMinute(Date.now()).replace("T", " ");
+  return writeNote(access, note, { content: assertContent(`${note.content}\n\n[${stamp}] ${addition}`) }, "append");
+}
+
+export async function moveNote(access: Access, id: string, target: { workspace?: string; container?: string | null }): Promise<Note> {
+  const note = await loadNote(access, id);
+  const workspaceId = target.workspace ? (await resolveWorkspace(access, target.workspace, "write")).id : note.workspaceId;
+  let containerId = workspaceId === note.workspaceId ? note.containerId : null;
+  if (target.container !== undefined) containerId = (await resolveContainer(workspaceId, target.container))?.id ?? null;
+  return writeNote(access, note, { workspaceId, containerId }, "move");
+}
+
+export async function acceptSuggestion(access: Access, id: string): Promise<Note> {
+  const note = await loadNote(access, id);
+  if (!note.suggestedContainerId) throw invalid("No suggestion to accept");
+  const container = await resolveContainer(note.workspaceId, note.suggestedContainerId);
+  return writeNote(access, note, { containerId: container?.id ?? null, suggestedContainerId: null }, "move");
+}
+
+export const TRANSITION_ACTIONS = ["done", "reopen", "snooze", "clear_due", "deprecate", "confirm"] as const;
+type TransitionAction = (typeof TRANSITION_ACTIONS)[number];
+
+const TRANSITIONS: Record<TransitionAction, (dueAt: number | undefined) => NoteChanges> = {
+  done: () => ({ doneAt: Date.now() }),
+  reopen: () => ({ doneAt: null }),
+  snooze: (dueAt) => ({ dueAt: dueAt ?? Date.now() + DAY }),
+  clear_due: () => ({ dueAt: null }),
+  deprecate: () => ({ status: "deprecated" }),
+  confirm: () => ({ status: "canonical" }),
+};
+
+export async function transitionNote(access: Access, id: string, action: TransitionAction, dueAt?: number): Promise<Note> {
+  const note = await loadNote(access, id);
+  return writeNote(access, note, TRANSITIONS[action](dueAt), "resolve");
+}
+
+export async function trashNote(access: Access, id: string): Promise<Note> {
+  assertCanWrite(access);
+  const note = await loadNote(access, id);
+  if (note.deletedAt) return note;
+  const [trashed] = await db().batch([
+    db().update(notes).set({ deletedAt: Date.now() }).where(and(eq(notes.id, id), isNull(notes.deletedAt))).returning(),
+    eventStatement(access, note, "trashed"),
+  ]);
+  waitUntil(import("./vectors.ts").then(({ deleteNoteVectors }) => deleteNoteVectors(note.id, note.vectorCount)));
+  return trashed[0] ?? note;
+}
+
+export async function restoreNote(access: Access, id: string): Promise<Note> {
+  assertCanWrite(access);
+  const note = await loadNote(access, id);
+  if (!note.deletedAt) return note;
+  const [restored] = await db().batch([
+    db()
+      .update(notes)
+      .set({ deletedAt: null, enrichState: "pending", enrichAttempts: 0 })
+      .where(and(eq(notes.id, id), isNotNull(notes.deletedAt)))
+      .returning(),
+    eventStatement(access, note, "restored"),
+  ]);
+  scheduleEnrichment(id);
+  return restored[0] ?? note;
+}
+
+export interface NoteFilter {
+  workspace?: string;
+  container?: string;
+  kind?: NoteKind;
+  status?: NoteStatus;
+  tag?: string;
+  trashed?: boolean;
+  dueOnly?: boolean;
+}
+
+interface CompiledFilter {
+  workspaceIds: string[];
+  where: SQL;
+}
+
+export async function compileNoteFilter(access: Access, filter: NoteFilter): Promise<CompiledFilter | null> {
+  const workspaceIds = await readScope(access, filter.workspace);
+  if (workspaceIds.length === 0) return null;
+  const where: SQL[] = [inArray(notes.workspaceId, workspaceIds), filter.trashed ? isNotNull(notes.deletedAt) : isNull(notes.deletedAt)];
+  if (filter.container) {
+    const container = await resolveContainer(workspaceIds, filter.container);
+    where.push(container ? eq(notes.containerId, container.id) : inboxNote);
+  }
+  if (filter.kind) where.push(eq(notes.kind, filter.kind));
+  if (filter.status) where.push(eq(notes.status, filter.status));
+  if (filter.tag) where.push(sql`exists (select 1 from json_each(${notes.tags}) where value = ${filter.tag.toLowerCase()})`);
+  if (filter.dueOnly) where.push(isNotNull(notes.dueAt), isNull(notes.doneAt));
+  return { workspaceIds, where: and(...where)! };
+}
+
+export async function listNotes(access: Access, input: NoteFilter & { before?: number; limit?: number } = {}): Promise<Note[]> {
+  const filter = await compileNoteFilter(access, input);
+  if (!filter) return [];
+  return db()
+    .select()
+    .from(notes)
+    .where(input.before ? and(filter.where, lt(notes.createdAt, input.before)) : filter.where)
+    .orderBy(input.dueOnly ? notes.dueAt : desc(notes.createdAt))
+    .limit(Math.min(input.limit ?? 50, 500));
+}

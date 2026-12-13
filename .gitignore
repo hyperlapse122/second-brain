@@ -10,3 +10,21 @@ agents.lock
 .intent/
 .codex/hooks.json
 .claude/settings.json
+
+# Terraform
+infra/terraform/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+crash.*.log
+tfplan
+
+# apps/web build output
+apps/web/dist/
+apps/web/.cloudflare/
+apps/web/.wrangler/
+apps/web/.tanstack/
+apps/web/.dev.vars*
+infra/terraform/.cf-token

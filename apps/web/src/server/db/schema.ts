@@ -1,0 +1,242 @@
+import { sql } from "drizzle-orm";
+import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  CONTAINER_KINDS,
+  ENRICH_STATES,
+  INTEGRATION_PROVIDERS,
+  INTEGRATION_STATUSES,
+  LIFECYCLE_STATUSES,
+  LINK_PROVENANCES,
+  LINK_TYPES,
+  NOTE_KINDS,
+  NOTE_STATUSES,
+  WORKSPACE_KINDS,
+  type ContainerKind,
+  type LinkType,
+  type NoteKind,
+  type NoteStatus,
+} from "../../shared/enums.ts";
+
+/**
+ * D1 schema. The FTS5 index (`notes_fts`) and its sync triggers live in hand-written SQL in
+ * migrations/0001_fts.sql, because Drizzle cannot model virtual tables.
+ */
+
+export {
+  CONTAINER_KINDS,
+  INTEGRATION_PROVIDERS,
+  LINK_TYPES,
+  NOTE_KINDS,
+  NOTE_STATUSES,
+  WORKSPACE_KINDS,
+  type ContainerKind,
+  type LinkType,
+  type NoteKind,
+  type NoteStatus,
+};
+
+const now = sql`(unixepoch('subsec') * 1000)`;
+const timestamp = (name: string) => integer(name, { mode: "number" });
+
+export const workspaces = sqliteTable("workspaces", {
+  id: text("id").primaryKey(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  kind: text("kind", { enum: WORKSPACE_KINDS }).notNull().default("personal"),
+  status: text("status", { enum: LIFECYCLE_STATUSES }).notNull().default("active"),
+  color: text("color").notNull().default("slate"),
+  description: text("description").notNull().default(""),
+  createdAt: timestamp("created_at").notNull().default(now),
+});
+
+export const containers = sqliteTable(
+  "containers",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id),
+    kind: text("kind", { enum: CONTAINER_KINDS }).notNull(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    outcome: text("outcome").notNull().default(""),
+    deadlineAt: timestamp("deadline_at"),
+    status: text("status", { enum: LIFECYCLE_STATUSES }).notNull().default("active"),
+    createdAt: timestamp("created_at").notNull().default(now),
+    updatedAt: timestamp("updated_at").notNull().default(now),
+  },
+  (t) => [index("containers_workspace").on(t.workspaceId, t.status, t.kind)],
+);
+
+export const notes = sqliteTable(
+  "notes",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id),
+    containerId: text("container_id").references(() => containers.id),
+    suggestedContainerId: text("suggested_container_id"),
+    title: text("title").notNull().default(""),
+    content: text("content").notNull(),
+    kind: text("kind", { enum: NOTE_KINDS }).notNull().default("note"),
+    status: text("status", { enum: NOTE_STATUSES }).notNull().default("canonical"),
+    tags: text("tags", { mode: "json" }).$type<string[]>().notNull().default(sql`'[]'`),
+    source: text("source").notNull().default("web"),
+    client: text("client").notNull().default(""),
+    externalUrl: text("external_url"),
+    summary: text("summary").notNull().default(""),
+    highlights: text("highlights", { mode: "json" }).$type<string[]>().notNull().default(sql`'[]'`),
+    dueAt: timestamp("due_at"),
+    doneAt: timestamp("done_at"),
+    remindedAt: timestamp("reminded_at"),
+    pinned: integer("pinned", { mode: "boolean" }).notNull().default(false),
+    enrichState: text("enrich_state", { enum: ENRICH_STATES }).notNull().default("pending"),
+    enrichAttempts: integer("enrich_attempts").notNull().default(0),
+    vectorCount: integer("vector_count").notNull().default(0),
+    version: integer("version").notNull().default(1),
+    createdAt: timestamp("created_at").notNull().default(now),
+    updatedAt: timestamp("updated_at").notNull().default(now),
+    deletedAt: timestamp("deleted_at"),
+  },
+  (t) => [
+    index("notes_workspace_created").on(t.workspaceId, t.createdAt),
+    index("notes_container").on(t.containerId, t.updatedAt),
+    index("notes_due").on(t.dueAt).where(sql`due_at IS NOT NULL AND done_at IS NULL AND deleted_at IS NULL`),
+    index("notes_enrich").on(t.enrichState).where(sql`enrich_state <> 'done'`),
+    index("notes_inbox").on(t.workspaceId).where(sql`container_id IS NULL AND deleted_at IS NULL`),
+  ],
+);
+
+export const inboxNote = sql`${notes.containerId} IS NULL AND ${notes.kind} <> 'review'`;
+
+export const noteVersions = sqliteTable(
+  "note_versions",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    noteId: text("note_id").notNull(),
+    version: integer("version").notNull(),
+    title: text("title").notNull(),
+    content: text("content").notNull(),
+    tags: text("tags", { mode: "json" }).$type<string[]>().notNull(),
+    status: text("status", { enum: NOTE_STATUSES }).notNull(),
+    kind: text("kind", { enum: NOTE_KINDS }).notNull(),
+    containerId: text("container_id"),
+    workspaceId: text("workspace_id").notNull(),
+    dueAt: timestamp("due_at"),
+    doneAt: timestamp("done_at"),
+    summary: text("summary"),
+    highlights: text("highlights", { mode: "json" }).$type<string[]>(),
+    reason: text("reason").notNull(),
+    actor: text("actor").notNull(),
+    createdAt: timestamp("created_at").notNull().default(now),
+  },
+  (t) => [uniqueIndex("note_versions_note").on(t.noteId, t.version)],
+);
+
+export const links = sqliteTable(
+  "links",
+  {
+    sourceId: text("source_id").notNull(),
+    targetId: text("target_id").notNull(),
+    type: text("type", { enum: LINK_TYPES }).notNull(),
+    provenance: text("provenance", { enum: LINK_PROVENANCES }).notNull(),
+    weight: real("weight").notNull().default(0.5),
+    note: text("note").notNull().default(""),
+    createdAt: timestamp("created_at").notNull().default(now),
+  },
+  (t) => [primaryKey({ columns: [t.sourceId, t.targetId, t.type] }), index("links_target").on(t.targetId)],
+);
+
+export const accessTokens = sqliteTable("access_tokens", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  tokenHash: text("token_hash").notNull().unique(),
+  workspaceIds: text("workspace_ids", { mode: "json" }).$type<string[] | null>(),
+  defaultWorkspaceId: text("default_workspace_id").notNull(),
+  createdAt: timestamp("created_at").notNull().default(now),
+  lastUsedAt: timestamp("last_used_at"),
+  revokedAt: timestamp("revoked_at"),
+});
+
+export const integrations = sqliteTable("integrations", {
+  id: text("id").primaryKey(),
+  provider: text("provider", { enum: INTEGRATION_PROVIDERS }).notNull(),
+  name: text("name").notNull(),
+  workspaceId: text("workspace_id")
+    .notNull()
+    .references(() => workspaces.id),
+  containerId: text("container_id"),
+  secretEnc: text("secret_enc").notNull(),
+  config: text("config", { mode: "json" }).$type<Record<string, unknown>>().notNull().default(sql`'{}'`),
+  cursor: text("cursor", { mode: "json" }).$type<Record<string, unknown>>().notNull().default(sql`'{}'`),
+  status: text("status", { enum: INTEGRATION_STATUSES }).notNull().default("active"),
+  lastSyncedAt: timestamp("last_synced_at"),
+  lastError: text("last_error"),
+  createdAt: timestamp("created_at").notNull().default(now),
+});
+
+export const integrationItems = sqliteTable(
+  "integration_items",
+  {
+    integrationId: text("integration_id").notNull(),
+    externalId: text("external_id").notNull(),
+    noteId: text("note_id").notNull(),
+    version: text("version").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.integrationId, t.externalId] })],
+);
+
+export const pushSubscriptions = sqliteTable("push_subscriptions", {
+  id: text("id").primaryKey(),
+  endpoint: text("endpoint").notNull().unique(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  createdAt: timestamp("created_at").notNull().default(now),
+  lastOkAt: timestamp("last_ok_at"),
+  failCount: integer("fail_count").notNull().default(0),
+});
+
+export const settings = sqliteTable("settings", {
+  key: text("key").primaryKey(),
+  value: text("value", { mode: "json" }).$type<unknown>().notNull(),
+  updatedAt: timestamp("updated_at").notNull().default(now),
+});
+
+export const events = sqliteTable(
+  "events",
+  {
+    id: text("id").primaryKey(),
+    noteId: text("note_id"),
+    workspaceId: text("workspace_id"),
+    actor: text("actor").notNull(),
+    action: text("action").notNull(),
+    detail: text("detail", { mode: "json" }).$type<Record<string, unknown>>().notNull().default(sql`'{}'`),
+    createdAt: timestamp("created_at").notNull().default(now),
+  },
+  (t) => [index("events_note").on(t.noteId, t.createdAt), index("events_created").on(t.createdAt)],
+);
+
+export const mcpGrants = sqliteTable(
+  "mcp_grants",
+  {
+    userId: text("user_id").notNull(),
+    clientId: text("client_id").notNull(),
+    workspaceIds: text("workspace_ids", { mode: "json" }).$type<string[] | null>(),
+    defaultWorkspaceId: text("default_workspace_id").notNull(),
+    canWrite: integer("can_write", { mode: "boolean" }).notNull(),
+    clientName: text("client_name").notNull(),
+    createdAt: timestamp("created_at").notNull().default(now),
+    updatedAt: timestamp("updated_at").notNull().default(now),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.clientId] })],
+);
+
+export type Workspace = typeof workspaces.$inferSelect;
+export type Container = typeof containers.$inferSelect;
+export type Note = typeof notes.$inferSelect;
+export type NoteVersion = typeof noteVersions.$inferSelect;
+export type Link = typeof links.$inferSelect;
+export type Integration = typeof integrations.$inferSelect;
+
+export * from "./auth-schema.ts";

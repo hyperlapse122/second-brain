@@ -1,0 +1,39 @@
+export const WORKSPACE_KINDS = ["personal", "work", "client", "other"] as const;
+export type WorkspaceKind = (typeof WORKSPACE_KINDS)[number];
+
+export const WORKSPACE_COLORS = ["slate", "violet", "blue", "teal", "green", "amber", "orange", "rose"] as const;
+export type WorkspaceColor = (typeof WORKSPACE_COLORS)[number];
+
+export const LIFECYCLE_STATUSES = ["active", "archived"] as const;
+export type LifecycleStatus = (typeof LIFECYCLE_STATUSES)[number];
+
+export const CONTAINER_KINDS = ["project", "area", "resource"] as const;
+export type ContainerKind = (typeof CONTAINER_KINDS)[number];
+
+export const NOTE_KINDS = [
+  "note",
+  "idea",
+  "decision",
+  "preference",
+  "fact",
+  "task",
+  "reference",
+  "journal",
+  "meeting",
+  "review",
+  "output",
+] as const;
+export type NoteKind = (typeof NOTE_KINDS)[number];
+
+export const NOTE_STATUSES = ["canonical", "draft", "deprecated"] as const;
+export type NoteStatus = (typeof NOTE_STATUSES)[number];
+
+export const ENRICH_STATES = ["pending", "done", "failed"] as const;
+
+export const LINK_TYPES = ["relates_to", "supersedes", "duplicate_of", "part_of", "follows", "contradicts"] as const;
+export type LinkType = (typeof LINK_TYPES)[number];
+
+export const LINK_PROVENANCES = ["explicit", "inferred"] as const;
+
+export const INTEGRATION_PROVIDERS = ["notion", "ical", "imap"] as const;
+export const INTEGRATION_STATUSES = ["active", "error", "paused"] as const;

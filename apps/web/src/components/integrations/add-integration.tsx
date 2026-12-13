@@ -1,0 +1,107 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent } from "react";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
+import { createIntegrationFn } from "@/server/fns/integrations";
+import { nativeSelectClass, TargetSelect, type Target } from "./target-select";
+
+type Provider = "notion" | "ical" | "imap";
+
+export const PROVIDER_LABEL: Record<Provider, string> = { notion: "Notion", ical: "캘린더 (iCal)", imap: "이메일 (IMAP)" };
+
+const SECRET: Record<Provider, { label: string; hint: string; type: string }> = {
+  notion: { label: "내부 통합 토큰", hint: "Notion 설정에서 만든 내부 통합의 토큰입니다. 가져올 페이지를 통합에 공유하세요.", type: "password" },
+  ical: { label: "비공개 iCal 주소", hint: "Google, Outlook, iCloud의 비공개 iCal 주소(https:// 또는 webcal://)입니다.", type: "password" },
+  imap: { label: "앱 비밀번호", hint: "Gmail 또는 iCloud 앱 비밀번호입니다. 계정 비밀번호를 넣지 마세요.", type: "password" },
+};
+
+export function AddIntegration() {
+  const queryClient = useQueryClient();
+  const [provider, setProvider] = useState<Provider>("notion");
+  const [name, setName] = useState("");
+  const [secret, setSecret] = useState("");
+  const [host, setHost] = useState("imap.gmail.com");
+  const [username, setUsername] = useState("");
+  const [target, setTarget] = useState<Target>({ workspaceId: null, containerId: null });
+
+  const create = useMutation({
+    mutationFn: () =>
+      createIntegrationFn({
+        data: {
+          provider,
+          name,
+          workspace: target.workspaceId ?? "",
+          container: target.containerId,
+          secret,
+          config: provider === "imap" ? { host, username } : {},
+        },
+      }),
+    onSuccess: () => {
+      setSecret("");
+      setName("");
+      void queryClient.invalidateQueries({ queryKey: ["integrations"] });
+    },
+  });
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    create.mutate();
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>연결 추가</CardTitle>
+        <CardDescription>각 연결은 하나의 워크스페이스로만 들어갑니다. 연결 전에 자격 증명을 실제로 확인합니다.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form onSubmit={submit} className="grid gap-4">
+          <label className="grid gap-1.5 text-sm">
+            종류
+            <select className={nativeSelectClass} value={provider} onChange={(e) => setProvider(e.target.value as Provider)}>
+              {(Object.keys(PROVIDER_LABEL) as Provider[]).map((p) => (
+                <option key={p} value={p}>{PROVIDER_LABEL[p]}</option>
+              ))}
+            </select>
+          </label>
+          <label className="grid gap-1.5 text-sm">
+            이름 (선택)
+            <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="예: 회사 메일" />
+          </label>
+          {provider === "imap" ? (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="grid gap-1.5 text-sm">
+                서버
+                <Input value={host} onChange={(e) => setHost(e.target.value)} placeholder="imap.gmail.com" required />
+              </label>
+              <label className="grid gap-1.5 text-sm">
+                계정
+                <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="me@example.com" autoComplete="off" required />
+              </label>
+            </div>
+          ) : null}
+          <label className="grid gap-1.5 text-sm">
+            {SECRET[provider].label}
+            <Input type={SECRET[provider].type} value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" required />
+            <span className="text-xs text-muted-foreground">{SECRET[provider].hint}</span>
+          </label>
+          <TargetSelect value={target} onChange={setTarget} />
+          {create.error ? (
+            <Alert variant="destructive">
+              <AlertDescription>{create.error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+          <div>
+            <Button type="submit" disabled={create.isPending || !target.workspaceId}>
+              {create.isPending ? <Spinner /> : null}
+              확인하고 연결
+            </Button>
+          </div>
+        </form>
+      </CardContent>
+    </Card>
+  );
+}
