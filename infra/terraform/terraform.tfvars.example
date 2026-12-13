@@ -1,0 +1,12 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+account_id        = "00000000000000000000000000000000"
+hostname          = "brain.example.com"
+github_repository = "owner/second-brain"
+owner_email       = "you@example.com"
+
+# worker_name     = "second-brain"
+# inbound_email   = "brain@mail.example.com" # subdomain only, see README
+# owner_password  = ""                       # empty generates one
+
+# Prefer the environment: export TF_VAR_anthropic_api_key=sk-ant-...
+# anthropic_api_key = "sk-ant-..."

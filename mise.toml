@@ -6,6 +6,8 @@ idiomatic_version_file_enable_tools = ["pnpm"]
 node = "26"
 "npm:@sentry/dotagents" = "3"
 "npm:@tanstack/intent" = "0.5"
+"npm:cf" = "1"
+terraform = "1"
 
 [env]
 _.path = ["{{config_root}}/node_modules/.bin"]
@@ -17,3 +19,52 @@ postinstall = [
   { run = "intent install" },
   { run = "intent hooks install" },
 ]
+
+[tasks.dev]
+description = "Run the app with the Vite dev server (env from Terraform outputs unless BRAIN_D1_ID is set; see docs/development.md)"
+run = '''
+set -euo pipefail
+if [ -z "${BRAIN_D1_ID:-}" ]; then
+  eval "$(terraform -chdir=infra/terraform output -json brain_env | jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"')"
+fi
+cd apps/web
+pnpm exec cf d1 migrations apply "$BRAIN_D1_ID" --local --dir migrations
+pnpm dev
+'''
+
+[tasks."infra:plan"]
+description = "terraform plan (token from infra/bootstrap.sh; see infra/terraform/README.md)"
+dir = "infra/terraform"
+run = '''
+export CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-$(cat .cf-token 2>/dev/null)}"
+: "${CLOUDFLARE_API_TOKEN:?run infra/bootstrap.sh <account-id> <zone> first}"
+export GITHUB_TOKEN="$(gh auth token)"
+terraform init -input=false
+terraform plan
+'''
+
+[tasks."infra:apply"]
+description = "terraform apply (creates Cloudflare resources and GitHub Actions secrets)"
+dir = "infra/terraform"
+run = '''
+export CLOUDFLARE_API_TOKEN="${CLOUDFLARE_API_TOKEN:-$(cat .cf-token 2>/dev/null)}"
+: "${CLOUDFLARE_API_TOKEN:?run infra/bootstrap.sh <account-id> <zone> first}"
+export GITHUB_TOKEN="$(gh auth token)"
+terraform init -input=false
+terraform apply
+'''
+
+[tasks.deploy]
+description = "Deploy from this machine using Terraform outputs and your `cf auth login` session"
+run = '''
+set -euo pipefail
+tf="$PWD/infra/terraform"
+eval "$(terraform -chdir="$tf" output -json brain_env | jq -r 'to_entries[] | "export \(.key)=\(.value | @sh)"')"
+secrets="$(mktemp)"
+trap 'rm -f "$secrets"' EXIT
+terraform -chdir="$tf" output -json worker_secrets > "$secrets"
+cd apps/web
+pnpm exec cf build
+pnpm exec cf d1 migrations apply "$BRAIN_D1_ID" --dir migrations
+pnpm exec cf deploy --prebuilt --secrets-file "$secrets"
+'''
