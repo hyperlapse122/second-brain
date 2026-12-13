@@ -1,5 +1,5 @@
 import { fetchServerSentEvents, useChat, type UIMessage } from "@tanstack/ai-react";
-import { ArrowUpIcon, BookmarkPlusIcon, SearchIcon, SquareIcon } from "lucide-react";
+import { ArrowUpIcon, BookmarkPlusIcon, FileTextIcon, SearchIcon, SquareIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { NoteMarkdown } from "@/components/markdown";
 import { WsDot } from "@/components/ws-dot";
@@ -18,6 +18,7 @@ import {
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import { useCapture } from "@/lib/use-capture";
 import { useWorkspaceScope } from "@/lib/workspace";
+import { MemoryChange, isWriteTool, type Approval, type ToolCall } from "./memory-change";
 
 const SUGGESTIONS = ["이번 주에 내가 내린 결정은?", "진행 중인 프로젝트의 다음 할 일 정리해 줘", "최근에 기록한 아이디어 중 이어갈 만한 건?"];
 
@@ -28,7 +29,7 @@ function textOf(message: UIMessage): string {
 export function AskChat({ initialQuestion }: { initialQuestion?: string }) {
   const { current, slug, workspaces } = useWorkspaceScope();
   const [threadId] = useState(() => crypto.randomUUID());
-  const { messages, sendMessage, isLoading, error, stop } = useChat({
+  const { messages, sendMessage, isLoading, error, stop, interrupts, resuming } = useChat({
     connection: fetchServerSentEvents("/api/chat"),
     threadId,
     forwardedProps: { workspace: slug },
@@ -43,9 +44,12 @@ export function AskChat({ initialQuestion }: { initialQuestion?: string }) {
     }
   }, [initialQuestion, sendMessage]);
 
+  const approvals = interrupts.filter((i): i is Approval => i.kind === "server-tool-approval");
+  const awaitingApproval = approvals.length > 0;
+
   function submit(text = input) {
     const question = text.trim();
-    if (!question || isLoading) return;
+    if (!question || isLoading || awaitingApproval) return;
     void sendMessage(question);
     setInput("");
   }
@@ -98,6 +102,8 @@ export function AskChat({ initialQuestion }: { initialQuestion?: string }) {
                         question={textOf(messages.slice(0, index).findLast((m) => m.role === "user") ?? message)}
                         streaming={isLoading && index === messages.length - 1}
                         targetWorkspaceId={target?.id}
+                        approvals={approvals}
+                        resuming={resuming}
                       />
                     )}
                   </MessageScrollerItem>
@@ -139,7 +145,7 @@ export function AskChat({ initialQuestion }: { initialQuestion?: string }) {
               }
             }}
             rows={1}
-            placeholder="노트에게 물어보세요"
+            placeholder={awaitingApproval ? "위의 변경 제안에 먼저 답해 주세요" : "노트에게 물어보세요"}
             className="field-sizing-content max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-[0.9375rem] outline-none placeholder:text-muted-foreground"
           />
           {isLoading ? (
@@ -147,7 +153,7 @@ export function AskChat({ initialQuestion }: { initialQuestion?: string }) {
               <SquareIcon className="fill-current" />
             </Button>
           ) : (
-            <Button type="submit" size="icon" aria-label="보내기" disabled={!input.trim()}>
+            <Button type="submit" size="icon" aria-label="보내기" disabled={!input.trim() || awaitingApproval}>
               <ArrowUpIcon />
             </Button>
           )}
@@ -157,41 +163,73 @@ export function AskChat({ initialQuestion }: { initialQuestion?: string }) {
   );
 }
 
+type Segment = { kind: "text"; text: string } | { kind: "reads"; calls: ToolCall[] } | { kind: "write"; call: ToolCall };
+
+/** Parts in stream order: text, runs of read-tool calls folded into one trace, and one card per proposed write. */
+function segmentsOf(message: UIMessage): Segment[] {
+  const out: Segment[] = [];
+  for (const part of message.parts) {
+    const last = out.at(-1);
+    if (part.type === "text" && part.content) {
+      if (last?.kind === "text") last.text += part.content;
+      else out.push({ kind: "text", text: part.content });
+    } else if (part.type === "tool-call" && isWriteTool(part)) {
+      out.push({ kind: "write", call: part });
+    } else if (part.type === "tool-call") {
+      if (last?.kind === "reads") last.calls.push(part);
+      else out.push({ kind: "reads", calls: [part] });
+    }
+  }
+  return out;
+}
+
 function AssistantMessage({
   message,
   question,
   streaming,
   targetWorkspaceId,
+  approvals,
+  resuming,
 }: {
   message: UIMessage;
   question: string;
   streaming: boolean;
   targetWorkspaceId?: string;
+  approvals: Approval[];
+  resuming: boolean;
 }) {
   const capture = useCapture();
   const [saved, setSaved] = useState(false);
   const answer = textOf(message);
-  const searches = message.parts.filter((p) => p.type === "tool-call");
+  const segments = segmentsOf(message);
 
   return (
     <Message align="start">
       <MessageContent className="w-full">
-        {searches.length > 0 ? (
-          <Trace>
-            {searches.map((p) => {
-              const args = p.type === "tool-call" ? safeQuery(p.arguments) : "";
-              return (
-                <TraceLine key={p.type === "tool-call" ? p.id : undefined} status={streaming && !answer ? "running" : undefined}>
-                  <TraceIcon>
-                    <SearchIcon />
-                  </TraceIcon>
-                  <TraceTitle>{args ? `“${args}” 찾아봄` : "노트를 찾는 중"}</TraceTitle>
+        {segments.map((segment, k) => {
+          if (segment.kind === "text") return <NoteMarkdown key={k} source={segment.text} />;
+          if (segment.kind === "write") {
+            return (
+              <MemoryChange
+                key={segment.call.id}
+                part={segment.call}
+                approval={approvals.find((a) => a.toolCallId === segment.call.id)}
+                resuming={resuming}
+              />
+            );
+          }
+          return (
+            <Trace key={k}>
+              {segment.calls.map((p) => (
+                <TraceLine key={p.id} status={p.output === undefined && streaming ? "running" : undefined}>
+                  <TraceIcon>{p.name === "get_note" ? <FileTextIcon /> : <SearchIcon />}</TraceIcon>
+                  <TraceTitle>{traceTitle(p)}</TraceTitle>
                 </TraceLine>
-              );
-            })}
-          </Trace>
-        ) : null}
-        {answer ? <NoteMarkdown source={answer} /> : streaming ? <p className="text-sm text-muted-foreground">생각하는 중…</p> : null}
+              ))}
+            </Trace>
+          );
+        })}
+        {segments.length === 0 && streaming ? <p className="text-sm text-muted-foreground">생각하는 중…</p> : null}
         {!streaming && answer ? (
           <MessageFooter>
             <Button
@@ -219,6 +257,15 @@ function AssistantMessage({
       </MessageContent>
     </Message>
   );
+}
+
+function traceTitle(part: ToolCall): string {
+  if (part.name === "get_note") {
+    if (part.output === undefined) return "노트를 읽는 중";
+    return typeof part.output.title === "string" && part.output.title ? `“${part.output.title}” 읽음` : "노트를 읽음";
+  }
+  const query = safeQuery(part.arguments);
+  return query ? `“${query}” 찾아봄` : "노트를 찾는 중";
 }
 
 function safeQuery(args: unknown): string {

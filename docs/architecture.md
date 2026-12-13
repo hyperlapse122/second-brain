@@ -23,6 +23,10 @@ Building a Second Brain method:
   - **Distill.** Progressive Summarization stores `highlights` (layers 2 and 3) and `summary` (layer 4) for long
     notes.
   - **Express.** "Ask" answers with RAG over the notes the caller may read. The answer can be saved as a new note.
+    In the dashboard chat, Ask also keeps memory current. When the owner says an answer is stale, Claude proposes
+    `update_note`, `deprecate_note`, or `capture_note` (with `supersedes`). Each write is a TanStack AI
+    `needsApproval` tool: the chat shows a diff card and runs the domain function only after 승인. A 되돌리기 button
+    then calls `undoNoteFn`, or `trashNoteFn` for a captured note. MCP `ask` stays read-only.
 - **Weekly Review.** A cron job writes a review note for each active workspace. The review covers:
   - inbox items to process
   - overdue and upcoming tasks
@@ -45,7 +49,7 @@ One Worker serves everything. It is built with TanStack Start and `@cloudflare/v
 | Path | Handler |
 | --- | --- |
 | `/mcp` | MCP Streamable HTTP (`@modelcontextprotocol/server`). better-auth OAuth access tokens protect it; personal access tokens also work. |
-| `/api/auth/*`, `/.well-known/oauth-*` | better-auth: owner sign-in, and the OAuth 2.1 provider of `@better-auth/mcp` with Dynamic Client Registration, PKCE, refresh tokens, and Client ID Metadata Documents. The `/consent` page chooses which workspaces a client may access and whether it is read-only. |
+| `/api/auth/*`, `/.well-known/oauth-*` | better-auth: owner sign-in with a password or a passkey, and the OAuth 2.1 provider of `@better-auth/mcp` with Dynamic Client Registration, PKCE, refresh tokens, and Client ID Metadata Documents. The `/consent` page chooses which workspaces a client may access and whether it is read-only. |
 | `/api/v1/*` | REST for CLI tools, shortcuts, and bookmarklets. It takes a bearer personal access token. |
 | everything else | TanStack Start: SSR dashboard and server functions. The better-auth session cookie authenticates them. |
 | `scheduled` | Every 15 minutes: enrichment retries, integration sync, reminders. Daily: maintenance. Sunday: Weekly Review. |
@@ -55,8 +59,9 @@ Heavy dependencies are imported with `import()` only inside the handler that nee
 
 - the MCP SDK
 - better-auth and its OAuth provider
+- the passkey plugin (WebAuthn), in a second better-auth instance that only `/api/auth/passkey/*` and the account page load
 - the Anthropic adapter (`ai/llm.ts` loads it on first use)
-- TanStack AI (`domain/ask.ts`, `enrich.ts`, and `review.ts` import it; MCP tools, server functions, and
+- TanStack AI (`domain/ask.ts` with `ask-tools.ts`, `enrich.ts`, and `review.ts` import it; MCP tools, server functions, and
   routes load those three modules with `import()` inside the handler that calls them)
 
 A dashboard page load therefore never parses MCP code, and an MCP `recall` never parses TanStack AI.
@@ -72,7 +77,9 @@ Client routes are code split automatically.
 | `APP_ORIGIN`, `OWNER_EMAIL`, `INBOUND_EMAIL` | text | Public origin, the owner's sign-in email, the inbound capture address |
 | secrets | | `OWNER_PASSWORD`, `BETTER_AUTH_SECRET`, `ENCRYPTION_KEY`, `ANTHROPIC_API_KEY`, `VAPID_PRIVATE_KEY` |
 
-OAuth clients, grants, sessions, and tokens live in D1 tables owned by better-auth (`server/db/auth-schema.ts`).
+OAuth clients, grants, sessions, passkeys, and tokens live in D1 tables owned by better-auth (`server/db/auth-schema.ts`).
+
+`OWNER_PASSWORD` sets the owner's password when the account is created, and again only when its value changes. An HMAC of the last applied value is kept in `settings`, so a password changed on the account page survives deploys, and rotating the secret is the recovery path (`docs/development.md`).
 
 ## Data model (D1, Drizzle)
 

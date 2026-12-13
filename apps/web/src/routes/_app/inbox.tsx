@@ -322,10 +322,10 @@ function FocusView({
 type InboxActions = { next: () => void; previous: () => void; accept?: () => void; trash: () => void };
 
 const INBOX_KEYS: Partial<Record<string, keyof InboxActions>> = {
-  j: "next",
-  ArrowRight: "next",
-  k: "previous",
+  j: "previous",
   ArrowLeft: "previous",
+  k: "next",
+  ArrowRight: "next",
   a: "accept",
   "#": "trash",
   Delete: "trash",
@@ -336,7 +336,8 @@ function useInboxHotkeys(actions: InboxActions) {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest("input, textarea, [role=listbox], [role=menu], [contenteditable]")) return;
-    const name = INBOX_KEYS[event.key];
+    // With a Korean IME on, J and K arrive as "ㅓ" and "ㅏ"; the physical key still identifies them.
+    const name = INBOX_KEYS[event.key] ?? (event.code.startsWith("Key") ? INBOX_KEYS[event.code.slice(3).toLowerCase()] : undefined);
     const action = name ? actions[name] : undefined;
     if (!action) return;
     event.preventDefault();
