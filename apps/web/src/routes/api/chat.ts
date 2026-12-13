@@ -18,7 +18,15 @@ export const Route = createFileRoute("/api/chat")({
         const abortController = new AbortController();
         request.signal.addEventListener("abort", () => abortController.abort());
         try {
-          const stream = await askStream(ownerAccess("web", "ask"), { messages: params.messages, threadId: params.threadId, workspace, abortController });
+          const stream = await askStream(ownerAccess("web", "ask"), {
+            messages: params.messages,
+            threadId: params.threadId,
+            runId: params.runId,
+            parentRunId: params.parentRunId,
+            resume: params.resume,
+            workspace,
+            abortController,
+          });
           return toServerSentEventsResponse(stream, { abortController });
         } catch (error) {
           if (error instanceof DomainError) return Response.json({ error: error.message }, { status: httpStatus(error) });

@@ -1,8 +1,16 @@
 export type Parity = { tool: string } | { excluded: string };
 
+const ownerAccount = "Owner-session only: the owner's sign-in credentials and sessions are managed from the dashboard, never by a delegated client.";
+
 const browserOnly = "Browser-only: tied to a device or a login session, which an MCP client has no equivalent of.";
 
 export const SERVER_FN_PARITY: Record<string, Parity> = {
+  getAccountFn: { excluded: `${ownerAccount} It lists passkeys and signed-in devices.` },
+  updateNameFn: { excluded: `${ownerAccount} The display name belongs to the sign-in account.` },
+  renamePasskeyFn: { excluded: `${ownerAccount} A passkey is a sign-in credential.` },
+  deletePasskeyFn: { excluded: `${ownerAccount} A client that could delete passkeys could lock the owner out.` },
+  revokeSessionFn: { excluded: `${ownerAccount} A client must not be able to sign the owner out of a device.` },
+  revokeOtherSessionsFn: { excluded: `${ownerAccount} A client must not be able to sign the owner out of every other device.` },
   getBriefFn: { tool: "brief" },
   listConnectionsFn: { excluded: "Owner-session only: OAuth connections are managed from the owner's dashboard session, never by a delegated client, like access tokens." },
   revokeConnectionFn: { excluded: "Owner-session only: a delegated client must not be able to disconnect other agents or itself." },

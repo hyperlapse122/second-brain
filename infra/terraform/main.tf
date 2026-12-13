@@ -58,6 +58,24 @@ resource "terraform_data" "vectorize" {
   }
 }
 
+resource "terraform_data" "email_routing" {
+  count = local.inbound_enabled ? 1 : 0
+
+  triggers_replace = {
+    account_id    = var.account_id
+    inbound_email = var.inbound_email
+  }
+
+  provisioner "local-exec" {
+    command = "${path.module}/scripts/email-routing.sh"
+    environment = {
+      CLOUDFLARE_ACCOUNT_ID = var.account_id
+      CF_SEND_TELEMETRY     = "false"
+      INBOUND_EMAIL         = var.inbound_email
+    }
+  }
+}
+
 resource "random_password" "owner" {
   length  = 32
   special = false

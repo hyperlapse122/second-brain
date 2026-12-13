@@ -9,6 +9,7 @@ const TABS = [
   { to: "/settings/integrations", label: "연동" },
   { to: "/settings/notifications", label: "알림" },
   { to: "/settings/export", label: "내보내기" },
+  { to: "/settings/account", label: "계정" },
 ] as const;
 
 export const Route = createFileRoute("/_app/settings")({

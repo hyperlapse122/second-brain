@@ -1,6 +1,6 @@
 import { cimd } from "@better-auth/cimd";
 import { mcp } from "@better-auth/mcp";
-import type { BetterAuthOptions } from "better-auth";
+import type { BetterAuthOptions, BetterAuthPlugin } from "better-auth";
 import { jwt } from "better-auth/plugins";
 import type { ClientMetadataResourceFetch } from "@better-auth/oauth-provider";
 import { AUTH_BASE_PATH, CONSENT_PAGE, LOGIN_PAGE, MCP_SCOPES, mcpResource } from "./constants.ts";
@@ -14,10 +14,9 @@ export interface AuthSettings {
   database: BetterAuthOptions["database"];
   fetchClientMetadataResource: ClientMetadataResourceFetch;
   hooks?: BetterAuthOptions["hooks"];
-  extraPlugins?: BetterAuthOptions["plugins"];
 }
 
-export function authOptions(s: AuthSettings) {
+export function authOptions<const P extends BetterAuthPlugin[]>(s: AuthSettings, extraPlugins: P) {
   return {
     appName: "Second Brain",
     baseURL: s.origin,
@@ -44,6 +43,9 @@ export function authOptions(s: AuthSettings) {
       max: 100,
       customRules: {
         "/sign-in/email": { window: 15 * 60, max: 10 },
+        // It checks the current password, so it gets the same guessing budget as sign-in.
+        "/change-password": { window: 15 * 60, max: 10 },
+        "/passkey/verify-authentication": { window: 15 * 60, max: 20 },
         "/oauth2/register": { window: 60 * 60, max: 20 },
       },
     },
@@ -67,7 +69,7 @@ export function authOptions(s: AuthSettings) {
         refreshTokenExpiresIn: 180 * DAY_S,
       }),
       cimd({ fetchClientMetadataResource: s.fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
-      ...(s.extraPlugins ?? []),
+      ...extraPlugins,
     ],
   } satisfies BetterAuthOptions;
 }

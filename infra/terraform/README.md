@@ -81,13 +81,10 @@ not already have one.
 Set `inbound_email` to an address on a subdomain, such as `brain@mail.example.com`. Terraform then passes
 `BRAIN_INBOUND_EMAIL` to CI, and `cf deploy` creates the routing rule for that address.
 
-Enabling Email Routing on a subdomain is a manual step. The provider's `cloudflare_email_routing_dns` resource
-supports only the apex, and its `subdomain` argument is deprecated. `cf email-routing enable` acts on the whole zone.
-Both can change the apex MX records, which belong to another mail provider here, so neither is used.
-
-1. Open Compute > Email Service > Email Routing, select the apex domain, then Settings.
-2. Under Subdomains, add the subdomain. Cloudflare adds records on the subdomain only.
-3. Deploy. Confirm the apex MX records are unchanged.
+Terraform then runs `scripts/email-routing.sh`, which enables Email Routing on that subdomain only, through
+`cf email-routing enable --name <subdomain>`. Cloudflare adds MX and SPF records on the subdomain and leaves the
+apex records alone, so another mail provider can keep the apex. The script refuses an apex address. It runs on
+your `cf auth login` session, because the Terraform token has no Email Routing or DNS permissions.
 
 ## State
 
@@ -119,3 +116,14 @@ Export `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` from the R2 token, then r
 
 `terraform destroy` removes D1, KV, the token, and the GitHub entries. It does not delete the Vectorize index, the
 Worker, or its custom domain. Remove those with `cf vectorize delete` and `cf workers delete`.
+
+## Owner password recovery
+
+The owner can change the dashboard password on the account page, and that change survives deploys. `OWNER_PASSWORD`
+only takes effect when its value changes, so rotating it is how to recover a forgotten password:
+
+1. Generate a new password and push it to the GitHub secrets with `terraform apply -replace=random_password.owner`,
+   using the tokens that `mise run infra:apply` exports. If you set `owner_password` yourself, change that variable and
+   run `mise run infra:apply` instead.
+2. Deploy, either by pushing to `main` or with `mise run deploy`.
+3. Sign in with `terraform output -raw owner_password`. That attempt resets the password and signs out every session.

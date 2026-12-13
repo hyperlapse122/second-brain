@@ -24,6 +24,7 @@ import { Route as AppNotesNoteIdRouteImport } from './routes/_app/notes.$noteId'
 import { Route as AppParaIndexRouteImport } from './routes/_app/para.index'
 import { Route as AppParaContainerIdRouteImport } from './routes/_app/para.$containerId'
 import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings.index'
+import { Route as AppSettingsAccountRouteImport } from './routes/_app/settings.account'
 import { Route as AppSettingsConnectionsRouteImport } from './routes/_app/settings.connections'
 import { Route as AppSettingsExportRouteImport } from './routes/_app/settings.export'
 import { Route as AppSettingsIntegrationsRouteImport } from './routes/_app/settings.integrations'
@@ -104,6 +105,11 @@ const AppSettingsIndexRoute = AppSettingsIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsAccountRoute = AppSettingsAccountRouteImport.update({
+  id: '/account',
+  path: '/account',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 const AppSettingsConnectionsRoute = AppSettingsConnectionsRouteImport.update({
   id: '/connections',
   path: '/connections',
@@ -143,6 +149,7 @@ export interface FileRoutesByFullPath {
   '/api/export': typeof ApiExportRoute
   '/notes/$noteId': typeof AppNotesNoteIdRoute
   '/para/$containerId': typeof AppParaContainerIdRoute
+  '/settings/account': typeof AppSettingsAccountRoute
   '/settings/connections': typeof AppSettingsConnectionsRoute
   '/settings/export': typeof AppSettingsExportRoute
   '/settings/integrations': typeof AppSettingsIntegrationsRoute
@@ -163,6 +170,7 @@ export interface FileRoutesByTo {
   '/': typeof AppIndexRoute
   '/notes/$noteId': typeof AppNotesNoteIdRoute
   '/para/$containerId': typeof AppParaContainerIdRoute
+  '/settings/account': typeof AppSettingsAccountRoute
   '/settings/connections': typeof AppSettingsConnectionsRoute
   '/settings/export': typeof AppSettingsExportRoute
   '/settings/integrations': typeof AppSettingsIntegrationsRoute
@@ -186,6 +194,7 @@ export interface FileRoutesById {
   '/_app/': typeof AppIndexRoute
   '/_app/notes/$noteId': typeof AppNotesNoteIdRoute
   '/_app/para/$containerId': typeof AppParaContainerIdRoute
+  '/_app/settings/account': typeof AppSettingsAccountRoute
   '/_app/settings/connections': typeof AppSettingsConnectionsRoute
   '/_app/settings/export': typeof AppSettingsExportRoute
   '/_app/settings/integrations': typeof AppSettingsIntegrationsRoute
@@ -209,6 +218,7 @@ export interface FileRouteTypes {
     | '/api/export'
     | '/notes/$noteId'
     | '/para/$containerId'
+    | '/settings/account'
     | '/settings/connections'
     | '/settings/export'
     | '/settings/integrations'
@@ -229,6 +239,7 @@ export interface FileRouteTypes {
     | '/'
     | '/notes/$noteId'
     | '/para/$containerId'
+    | '/settings/account'
     | '/settings/connections'
     | '/settings/export'
     | '/settings/integrations'
@@ -251,6 +262,7 @@ export interface FileRouteTypes {
     | '/_app/'
     | '/_app/notes/$noteId'
     | '/_app/para/$containerId'
+    | '/_app/settings/account'
     | '/_app/settings/connections'
     | '/_app/settings/export'
     | '/_app/settings/integrations'
@@ -376,6 +388,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsIndexRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/account': {
+      id: '/_app/settings/account'
+      path: '/account'
+      fullPath: '/settings/account'
+      preLoaderRoute: typeof AppSettingsAccountRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
     '/_app/settings/connections': {
       id: '/_app/settings/connections'
       path: '/connections'
@@ -415,6 +434,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppSettingsRouteChildren {
+  AppSettingsAccountRoute: typeof AppSettingsAccountRoute
   AppSettingsConnectionsRoute: typeof AppSettingsConnectionsRoute
   AppSettingsExportRoute: typeof AppSettingsExportRoute
   AppSettingsIntegrationsRoute: typeof AppSettingsIntegrationsRoute
@@ -424,6 +444,7 @@ interface AppSettingsRouteChildren {
 }
 
 const AppSettingsRouteChildren: AppSettingsRouteChildren = {
+  AppSettingsAccountRoute: AppSettingsAccountRoute,
   AppSettingsConnectionsRoute: AppSettingsConnectionsRoute,
   AppSettingsExportRoute: AppSettingsExportRoute,
   AppSettingsIntegrationsRoute: AppSettingsIntegrationsRoute,

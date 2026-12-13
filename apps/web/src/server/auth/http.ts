@@ -1,4 +1,4 @@
-import { getAuth } from "./auth.ts";
+import { getAuth, getPasskeyAuth } from "./auth.ts";
 import { CORS_HEADERS } from "./cors.ts";
 import { AS_METADATA_PATH, AUTH_BASE_PATH } from "./constants.ts";
 
@@ -24,7 +24,8 @@ export async function handleAuth(request: Request): Promise<Response> {
   if (request.method === "OPTIONS" && publicPath) return new Response(null, { status: 204, headers: CORS_HEADERS });
 
   if (url.pathname === AS_METADATA_PATH || url.pathname === `${AS_METADATA_PATH}/`) url.pathname = `${AS_METADATA_PATH}${AUTH_BASE_PATH}`;
-  const response = await getAuth().handler(url.href === request.url ? request : new Request(url, request));
+  const auth = url.pathname.startsWith(`${AUTH_BASE_PATH}/passkey/`) ? await getPasskeyAuth() : getAuth();
+  const response = await auth.handler(url.href === request.url ? request : new Request(url, request));
   if (!publicPath) return response;
   const headers = new Headers(response.headers);
   for (const [key, value] of Object.entries(CORS_HEADERS)) headers.set(key, value);
