@@ -5,7 +5,10 @@ vi.mock("../db/client.ts", () => ({ db: vi.fn() }));
 vi.mock("./notes.ts", () => ({ loadNote: vi.fn(), moveNote: vi.fn(), trashNote: vi.fn() }));
 vi.mock("./organize.ts", () => ({ ensureContainer: vi.fn(), updateContainer: vi.fn() }));
 
-const { toPlan } = await import("./instruct.ts");
+const { toPlan, instructNote } = await import("./instruct.ts");
+const { loadNote } = await import("./notes.ts");
+const { ensureContainer } = await import("./organize.ts");
+const { fastModel } = await import("../ai/llm.ts");
 
 const options = [
   { id: "pj_imap", kind: "project" as const, name: "imap-mcp", description: "", outcome: "" },
@@ -87,5 +90,14 @@ describe("toPlan", () => {
   it("keeps the name when the model blanks it, and never gives an area an outcome", () => {
     const plan = toPlan({ ...blank, action: "move", containerId: "ar_home", update: { name: " ", description: "공유기, NAS, 메시 Wi-Fi", outcome: "완료" } }, options);
     expect(plan).toMatchObject({ update: { patch: { description: "공유기, NAS, 메시 Wi-Fi" } } });
+  });
+});
+
+describe("instructNote", () => {
+  it("refuses a note in the trash before planning, so no container is made", async () => {
+    vi.mocked(loadNote).mockResolvedValue({ id: "nt_1", workspaceId: "ws_1", deletedAt: 1 } as never);
+    await expect(instructNote({ canWrite: true, workspaces: "all" } as never, "nt_1", "이건 새 프로젝트 X야")).rejects.toThrow(/trash/);
+    expect(fastModel).not.toHaveBeenCalled();
+    expect(ensureContainer).not.toHaveBeenCalled();
   });
 });

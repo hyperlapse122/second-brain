@@ -161,6 +161,8 @@ export async function instructNote(access: Access, id: string, instruction: stri
   if (text.length > MAX_INSTRUCTION_CHARS) throw invalid(`Instruction exceeds ${MAX_INSTRUCTION_CHARS} characters`);
   if (!hasLlm()) throw invalid("AI is not configured, so natural-language filing is unavailable");
   const note = await loadNote(access, id);
+  // Checked before the plan: a create would otherwise make its container and then fail on the move, leaving it empty.
+  if (note.deletedAt) throw invalid("Restore the note from the trash before changing it");
   const plan = await planInstruction(note, text);
   switch (plan.action) {
     case "unclear":
