@@ -57,6 +57,9 @@ export const SERVER_FN_PARITY: Record<string, Parity> = {
   createContainerFn: { tool: "create_container" },
   updateContainerFn: { tool: "update_container" },
   acceptSuggestionFn: { tool: "accept_suggestion" },
+  instructNoteFn: {
+    excluded: "An MCP client is itself a model: it reads the note and calls create_container and move directly, so a tool that wraps a second model call adds nothing.",
+  },
   getPushConfigFn: { excluded: `${browserOnly} It exists to hand the browser the VAPID public key and subscription count.` },
   subscribePushFn: { excluded: `${browserOnly} A push subscription is created by a browser's service worker.` },
   unsubscribePushFn: { excluded: `${browserOnly} A push subscription is removed by the browser that owns it.` },
