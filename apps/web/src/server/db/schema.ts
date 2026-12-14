@@ -161,22 +161,30 @@ export const accessTokens = sqliteTable("access_tokens", {
   revokedAt: timestamp("revoked_at"),
 });
 
-export const integrations = sqliteTable("integrations", {
-  id: text("id").primaryKey(),
-  provider: text("provider", { enum: INTEGRATION_PROVIDERS }).notNull(),
-  name: text("name").notNull(),
-  workspaceId: text("workspace_id")
-    .notNull()
-    .references(() => workspaces.id),
-  containerId: text("container_id"),
-  secretEnc: text("secret_enc").notNull(),
-  config: text("config", { mode: "json" }).$type<Record<string, unknown>>().notNull().default(sql`'{}'`),
-  cursor: text("cursor", { mode: "json" }).$type<Record<string, unknown>>().notNull().default(sql`'{}'`),
-  status: text("status", { enum: INTEGRATION_STATUSES }).notNull().default("active"),
-  lastSyncedAt: timestamp("last_synced_at"),
-  lastError: text("last_error"),
-  createdAt: timestamp("created_at").notNull().default(now),
-});
+export const integrations = sqliteTable(
+  "integrations",
+  {
+    id: text("id").primaryKey(),
+    provider: text("provider", { enum: INTEGRATION_PROVIDERS }).notNull(),
+    name: text("name").notNull(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id),
+    containerId: text("container_id"),
+    secretEnc: text("secret_enc").notNull(),
+    config: text("config", { mode: "json" }).$type<Record<string, unknown>>().notNull().default(sql`'{}'`),
+    cursor: text("cursor", { mode: "json" }).$type<Record<string, unknown>>().notNull().default(sql`'{}'`),
+    status: text("status", { enum: INTEGRATION_STATUSES }).notNull().default("active"),
+    lastSyncedAt: timestamp("last_synced_at"),
+    /** When the latest run started, written before it does any work; a run that died leaves it set. */
+    lastAttemptAt: timestamp("last_attempt_at"),
+    lastError: text("last_error"),
+    /** The `state` of an OAuth login in progress, so the callback finds its integration. Cleared once used. */
+    oauthState: text("oauth_state"),
+    createdAt: timestamp("created_at").notNull().default(now),
+  },
+  (t) => [uniqueIndex("integrations_oauth_state_unique").on(t.oauthState)],
+);
 
 export const integrationItems = sqliteTable(
   "integration_items",

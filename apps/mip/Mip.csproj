@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Mip</RootNamespace>
+    <AssemblyName>Mip</AssemblyName>
+    <MipSdkVersion>1.18.148</MipSdkVersion>
+    <!-- The Ubuntu package ships its .NET 6 wrapper in legacy lib/dotnet, so NuGet restores it with a layout warning. -->
+    <NoWarn>$(NoWarn);NU1701</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="tests/**" />
+    <PackageReference Include="Microsoft.InformationProtection.File.Ubuntu2404" Version="$(MipSdkVersion)" />
+  </ItemGroup>
+
+  <!--
+    Same workaround as Azure-Samples/MipSDK-File-Dotnet Directory.Build.targets: reference the legacy lib/dotnet wrapper
+    explicitly and copy the native release libraries next to the app (build and publish).
+  -->
+  <PropertyGroup Condition="'$(NuGetPackageRoot)' != ''">
+    <MipRoot>$([MSBuild]::EnsureTrailingSlash('$(NuGetPackageRoot)'))microsoft.informationprotection.file.ubuntu2404/$(MipSdkVersion)</MipRoot>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(MipRoot)' != ''">
+    <Reference Include="Microsoft.InformationProtection">
+      <HintPath>$(MipRoot)/lib/dotnet/Microsoft.InformationProtection.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <None Include="$(MipRoot)/dotnet/linux2/native/release/*.so;$(MipRoot)/build/native/bins/release/x86_64/*.so"
+          Link="%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <Target Name="ValidateMipAssets" BeforeTargets="ResolveReferences" Condition="'$(MipRoot)' != ''">
+    <Error Condition="!Exists('$(MipRoot)/lib/dotnet/Microsoft.InformationProtection.dll')"
+           Text="MIP managed wrapper missing from $(MipRoot). Run dotnet restore first." />
+    <Error Condition="!Exists('$(MipRoot)/dotnet/linux2/native/release/libmip_dotnet.so') or !Exists('$(MipRoot)/build/native/bins/release/x86_64/libmip_file_sdk.so')"
+           Text="MIP native libraries missing from $(MipRoot)." />
+  </Target>
+
+</Project>

@@ -50,6 +50,20 @@
       "when": 1797212548379,
       "tag": "0006_ingest_tools",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1797216438145,
+      "tag": "0007_m365_oauth_state",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797218067106,
+      "tag": "0008_integration_last_attempt",
+      "breakpoints": true
     }
   ]
 }

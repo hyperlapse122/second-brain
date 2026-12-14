@@ -1,19 +1,26 @@
 import { connect } from "cloudflare:sockets";
 import { z } from "zod";
 import { ImapSession, imapDate, parseFetch, parseSearch, type Transport } from "./imap-protocol.ts";
-import { mailToNote } from "./mail-note.ts";
+import { mailContext } from "./mail/context.ts";
+import { captureMail, parseMail } from "./mail/pipeline.ts";
+import { mailPolicySchema } from "./mail/policy.ts";
+import { mailMeta } from "./mail-note.ts";
+import { itemProgress } from "./progress.ts";
 import { MAX_ITEMS_PER_RUN, type Provider } from "./types.ts";
 
 const configSchema = z.object({
   host: z.string().trim().min(1),
   port: z.coerce.number().int().min(1).max(65535).default(993),
   username: z.string().trim().min(1),
+  mail: mailPolicySchema.prefault({}),
 });
 type ImapConfig = z.infer<typeof configSchema>;
 
 const DAY = 86_400_000;
 const FIRST_RUN_LOOKBACK_DAYS = 3;
-const MAX_FETCH_BYTES = 262_144;
+/** Body only. With attachments on, a message is fetched whole up to this size; a larger one arrives cut off. */
+const BODY_FETCH_BYTES = 262_144;
+const ATTACHMENT_FETCH_BYTES = 10_000_000;
 const IO_TIMEOUT_MS = 20_000;
 
 async function openTransport(host: string, port: number): Promise<Transport> {
@@ -60,8 +67,10 @@ export const provider: Provider = {
     return { label: config.username };
   },
 
-  async sync({ secret, config: raw, cursor, mirror, now }) {
+  async sync({ integration, secret, config: raw, cursor, mirror, now, saveCursor }) {
     const config = configSchema.parse(raw);
+    const mail = mailContext(integration.workspaceId, config.mail);
+    const fetchBytes = config.mail.attachments ? ATTACHMENT_FETCH_BYTES : BODY_FETCH_BYTES;
     const { session, uidValidity } = await openMailbox(config, secret);
     let created = 0;
     try {
@@ -71,25 +80,27 @@ export const provider: Provider = {
       const found = await session.expectOk(`UID SEARCH UID ${lastUid + 1}:* SINCE ${since}`, "Search");
       // `n:*` always matches the newest message, even when it is older than n.
       const uids = parseSearch(found).filter((uid) => uid > lastUid).slice(0, MAX_ITEMS_PER_RUN);
-      const PostalMime = uids.length ? (await import("postal-mime")).default : null;
+      const progress = itemProgress(cursor, saveCursor);
       for (const uid of uids) {
-        const reply = await session.expectOk(`UID FETCH ${uid} (UID BODY.PEEK[]<0.${MAX_FETCH_BYTES}>)`, "Fetch");
-        const message = parseFetch(reply);
-        if (message && PostalMime) {
-          const note = mailToNote(await PostalMime.parse(message.raw));
-          const externalId = note.messageId ?? `uid:${uidValidity}:${uid}`;
-          if (!note.automated && !(await mirror.has(externalId))) {
-            await mirror.upsert({
-              externalId,
-              version: "1",
-              title: note.title,
-              content: note.content,
-              tags: ["email"],
-              createdAt: note.sentAt && note.sentAt <= now ? note.sentAt : undefined,
-            });
-            created++;
-          }
-        }
+        const kept = await progress.run({ uidValidity, lastUid }, `uid:${uidValidity}:${uid}`, async () => {
+          const reply = await session.expectOk(`UID FETCH ${uid} (UID BODY.PEEK[]<0.${fetchBytes}>)`, "Fetch");
+          const message = parseFetch(reply);
+          if (!message) return false;
+          const parsed = await parseMail(message.raw);
+          const externalId = mailMeta(parsed).messageId ?? `uid:${uidValidity}:${uid}`;
+          const capture = (await mirror.has(externalId)) ? null : await captureMail(parsed, mail);
+          if (!capture) return false;
+          await mirror.upsert({
+            externalId,
+            version: "1",
+            title: capture.title,
+            content: capture.content,
+            tags: capture.tags,
+            createdAt: capture.sentAt && capture.sentAt <= now ? capture.sentAt : undefined,
+          });
+          return true;
+        });
+        if (kept === true) created++;
         lastUid = uid;
       }
       return { cursor: { uidValidity, lastUid }, created, updated: 0, removed: 0 };

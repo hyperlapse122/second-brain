@@ -38,6 +38,34 @@ Building a Second Brain method:
   - **Notion.** Mirrors pages using an internal integration token.
   - **Calendars.** Reads secret iCal URLs from Google, Outlook, or iCloud.
   - **Email over IMAP.** Logs in with an app password over `cloudflare:sockets`.
+  - **Microsoft 365 (Outlook).** One integration per workspace, polling the Graph inbox oldest-first from a cursor of
+    (newest `receivedDateTime`, ids handled at that stamp). It is an Entra **public client** with PKCE and no client
+    secret, so `tenantId` and `clientId` are plain config and a row can be inserted straight into D1 with
+    `secret_enc = ''` and status `signin`. The owner presses 로그인; `/api/integration-oauth/callback` (owner session
+    required, single-use `oauth_state`) redeems the code, reads `/me` for the UPN, and stores the tokens, AES-GCM
+    encrypted in `secret_enc`. Every token write is a compare-and-swap (`integrations/secret.ts`), so a cron sync and a
+    dashboard sync refreshing together cannot erase each other. A refresh that fails with `invalid_grant` sets the row
+    back to `signin`, and scheduled syncs skip it until the owner signs in again.
+  - **One mail pipeline.** IMAP and Microsoft 365 both produce raw RFC 822 bytes (Graph `/me/messages/{id}/$value`) and
+    share `integrations/mail/`: parse, triage, attachments, note text. `config.mail` holds the `MailPolicy`:
+    - **Triage.** `heuristic` skips mail that looks automated. `model` asks a Workers AI Clef decision model
+      (`clef-flash`, `clef`, `clef-2`) whether the mail is worth keeping, with the owner's instructions and a
+      probability threshold. If the model fails, the heuristic decides, so mail is never dropped silently and a sync
+      never fails. Kept notes are tagged `email` and `mail:<category>`.
+    - **Attachments.** With `attachments` on, `env.AI.toMarkdown` turns PDFs, Office files, images, and the like into
+      text under `## 첨부` (20,000 characters per file, 60,000 per mail). IMAP then fetches up to 10 MB per message
+      instead of 256 KB, and Graph reads a message whole up to 10 MB; a larger one becomes a note from its preview.
+      Inline images and unsupported formats are skipped with a reason.
+    - **Progress.** Before the heavy work on a message, the sync stores its position plus the message id and attempt
+      count in `cursor`. A run that dies inside a message (out of memory) is retried once and then skips it, and
+      every run stamps `last_attempt_at` first, so the cron's due list puts an integration whose run died last.
+    - **MIP.** Protected files (`.pfile` wrappers, encrypted Office, IRM PDFs) and protected mail (`.rpmsg`) are found by
+      a pure detector. The `MipDecryptor` Durable Object fronts a Cloudflare Container (`apps/mip`, .NET and the MIP
+      File SDK) with no secrets and no public route; each request sends the file as raw bytes with an RMS access token
+      in a header that the Worker gets from the workspace's live `m365` sign-in. The container can reach only
+      Microsoft hosts (`allowedHosts`), and answers token challenges only from Microsoft sign-in authorities. Any mail in a workspace can therefore be decrypted if that workspace
+      has such a sign-in. Without one, or if the container fails, the file is listed as `보호됨 (복호화 불가)` and the
+      mail is still captured.
   - **Inbound email.** Cloudflare Email Routing delivers mail to the Worker's `email()` handler.
 
   Agents, shortcuts, and bookmarklets capture through the REST API. `integrations/` ships agent session hooks: they
@@ -88,6 +116,7 @@ One Worker serves everything. It is built with TanStack Start and `@cloudflare/v
 | Path | Handler |
 | --- | --- |
 | `/mcp` | MCP Streamable HTTP (`@modelcontextprotocol/server`). better-auth OAuth access tokens protect it; personal access tokens also work. |
+| `/api/integration-oauth/callback` | The owner's Microsoft 365 sign-in: the redirect target (owner session required, single-use `oauth_state`). Registered on the Entra app as a public-client redirect URI. |
 | `/api/mcp-oauth/callback`, `/api/mcp-oauth/client-metadata` | The owner's OAuth login to a remote MCP server: the redirect target (owner session required) and the public CIMD JSON. |
 | `/api/auth/*`, `/.well-known/oauth-*` | better-auth: owner sign-in with a password or a passkey, and the OAuth 2.1 provider of `@better-auth/mcp` with Dynamic Client Registration, PKCE, refresh tokens, and Client ID Metadata Documents. The `/consent` page chooses which workspaces a client may access and whether it is read-only. |
 | `/api/v1/*` | REST for CLI tools, shortcuts, and bookmarklets. It takes a bearer personal access token. |
@@ -114,8 +143,9 @@ Client routes are code split automatically.
 | --- | --- | --- |
 | `DB` | D1 | All relational data, plus the FTS5 trigram index |
 | `VECTORIZE` | Vectorize | 1024-dimension cosine vectors from `@cf/baai/bge-m3`, with a `workspace_id` metadata index |
-| `AI` | Workers AI | Embeddings and reranking |
+| `AI` | Workers AI | Embeddings and reranking, Clef mail triage, `toMarkdown` for attachments |
 | `BROWSER` | Browser Run | `fetch_page` for ingest and Ask (Quick Actions `markdown`) |
+| `MipDecryptor` | Durable Object + Container | MIP decryption (`apps/mip`, `standard-1`, sleeps after 5 minutes). Reached through `ctx.exports`, optional at runtime |
 | `APP_ORIGIN`, `OWNER_EMAIL`, `INBOUND_EMAIL` | text | Public origin, the owner's sign-in email, the inbound capture address |
 | secrets | | `OWNER_PASSWORD`, `BETTER_AUTH_SECRET`, `ENCRYPTION_KEY`, `ANTHROPIC_API_KEY`, `VAPID_PRIVATE_KEY` |
 
@@ -141,8 +171,10 @@ links(source_id, target_id, type: relates_to|supersedes|duplicate_of|part_of|fol
       weight, created_at) PK(source_id, target_id, type)
 access_tokens(id, name, token_hash UNIQUE, workspace_ids JSON | NULL = all, default_workspace_id,
               created_at, last_used_at, revoked_at)
-integrations(id, provider: notion|ical|imap, name, workspace_id, container_id, secret_enc (AES-GCM),
-             config JSON, cursor JSON, status: active|error|paused, last_synced_at, last_error, created_at)
+integrations(id, provider: notion|ical|imap|m365, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365
+             row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy), cursor JSON,
+             status: active|error|paused|signin, last_synced_at, last_attempt_at, last_error, oauth_state UNIQUE,
+             created_at)
 integration_items(integration_id, external_id, note_id, version) PK(integration_id, external_id)
 push_subscriptions(id, endpoint UNIQUE, p256dh, auth, created_at, last_ok_at, fail_count)
 mcp_servers(id, name, url, auth_kind: headers|oauth, headers_enc (AES-GCM JSON), oauth_enc (AES-GCM JSON),
@@ -195,7 +227,7 @@ If Vectorize fails, the keyword arm still answers.
 
 | Path | Owns |
 | --- | --- |
-| `server.ts` | Worker entry: routes auth, MCP, REST, Start; `scheduled`; `email` |
+| `server.ts` | Worker entry: routes auth, MCP, REST, Start; `scheduled`; `email`; the `MipDecryptor` class |
 | `server/db/` | Drizzle schema and client. Migrations live in `apps/web/migrations` |
 | `server/domain/` | Business logic. Every exported function takes `Access` first. No HTTP, no MCP. |
 | `server/views.ts` | JSON views of domain results, shared by MCP `structuredContent` and REST |
@@ -206,6 +238,6 @@ If Vectorize fails, the keyword arm still answers.
 | `server/auth/` | better-auth setup, owner account, MCP grants and consent, the `/mcp` guard |
 | `server/mcp/`, `server/rest/` | MCP tools (with a parity test against server functions), REST API |
 | `server/tools/` | Ingest and Ask tools: Browser Run `fetch_page`, MCP server registry and clients, note sources |
-| `server/integrations/`, `server/push/`, `server/jobs/` | Notion, iCal, IMAP, inbound email; Web Push; cron |
+| `server/integrations/`, `server/push/`, `server/jobs/` | Notion, iCal, IMAP, Microsoft 365, inbound email; the shared mail pipeline in `integrations/mail/`; Web Push; cron |
 | `routes/` | Dashboard. `_app.tsx` is the signed-in layout; `login.tsx` is public |
 | `components/ui/` | shadcn/ui primitives |

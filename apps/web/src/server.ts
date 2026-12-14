@@ -1,6 +1,11 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
 import { isAuthPath } from "./server/auth/constants.ts";
 
+// A Durable Object class must be exported from the entry module for the platform to find it.
+export { MipDecryptor } from "./server/integrations/mail/mip-decryptor.ts";
+// The container's egress filter: MipDecryptor routes the container's outbound requests through it.
+export { ContainerProxy } from "@cloudflare/containers";
+
 const start = createServerEntry({ fetch: (request, opts) => handler.fetch(request, opts) });
 
 // Scripts are not restricted here, because TanStack Start hydrates through inline scripts.

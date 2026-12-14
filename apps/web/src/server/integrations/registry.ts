@@ -7,6 +7,7 @@ const loaders: Record<ProviderName, () => Promise<{ provider: Provider }>> = {
   notion: () => import("./notion.ts"),
   ical: () => import("./ical.ts"),
   imap: () => import("./imap.ts"),
+  m365: () => import("./m365.ts"),
 };
 
 export async function loadProvider(name: ProviderName): Promise<Provider> {

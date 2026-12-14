@@ -8,14 +8,15 @@ import { Spinner } from "@/components/ui/spinner";
 import { createIntegrationFn } from "@/server/fns/integrations";
 import { nativeSelectClass, TargetSelect, type Target } from "./target-select";
 
-type Provider = "notion" | "ical" | "imap";
+type Provider = "notion" | "ical" | "imap" | "m365";
 
-export const PROVIDER_LABEL: Record<Provider, string> = { notion: "Notion", ical: "캘린더 (iCal)", imap: "이메일 (IMAP)" };
+export const PROVIDER_LABEL: Record<Provider, string> = { notion: "Notion", ical: "캘린더 (iCal)", imap: "이메일 (IMAP)", m365: "Microsoft 365 (Outlook)" };
 
 const SECRET: Record<Provider, { label: string; hint: string; type: string }> = {
   notion: { label: "내부 통합 토큰", hint: "Notion 설정에서 만든 내부 통합의 토큰입니다. 가져올 페이지를 통합에 공유하세요.", type: "password" },
   ical: { label: "비공개 iCal 주소", hint: "Google, Outlook, iCloud의 비공개 iCal 주소(https:// 또는 webcal://)입니다.", type: "password" },
   imap: { label: "앱 비밀번호", hint: "Gmail 또는 iCloud 앱 비밀번호입니다. 계정 비밀번호를 넣지 마세요.", type: "password" },
+  m365: { label: "", hint: "", type: "password" },
 };
 
 export function AddIntegration() {
@@ -25,6 +26,8 @@ export function AddIntegration() {
   const [secret, setSecret] = useState("");
   const [host, setHost] = useState("imap.gmail.com");
   const [username, setUsername] = useState("");
+  const [tenantId, setTenantId] = useState("");
+  const [clientId, setClientId] = useState("");
   const [target, setTarget] = useState<Target>({ workspaceId: null, containerId: null });
 
   const create = useMutation({
@@ -36,7 +39,7 @@ export function AddIntegration() {
           workspace: target.workspaceId ?? "",
           container: target.containerId,
           secret,
-          config: provider === "imap" ? { host, username } : {},
+          config: provider === "imap" ? { host, username } : provider === "m365" ? { tenantId, clientId } : {},
         },
       }),
     onSuccess: () => {
@@ -83,11 +86,29 @@ export function AddIntegration() {
               </label>
             </div>
           ) : null}
-          <label className="grid gap-1.5 text-sm">
-            {SECRET[provider].label}
-            <Input type={SECRET[provider].type} value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" required />
-            <span className="text-xs text-muted-foreground">{SECRET[provider].hint}</span>
-          </label>
+          {provider === "m365" ? (
+            <>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="grid gap-1.5 text-sm">
+                  테넌트 ID
+                  <Input value={tenantId} onChange={(e) => setTenantId(e.target.value)} placeholder="GUID 또는 contoso.onmicrosoft.com" autoComplete="off" required />
+                </label>
+                <label className="grid gap-1.5 text-sm">
+                  클라이언트(앱) ID
+                  <Input value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="00000000-0000-0000-0000-000000000000" autoComplete="off" required />
+                </label>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                비밀 값은 필요 없습니다. Entra 앱은 공용 클라이언트(PKCE)로 등록하세요. 연결한 뒤 목록에서 로그인하면 메일을 읽기 시작합니다.
+              </p>
+            </>
+          ) : (
+            <label className="grid gap-1.5 text-sm">
+              {SECRET[provider].label}
+              <Input type={SECRET[provider].type} value={secret} onChange={(e) => setSecret(e.target.value)} autoComplete="off" required />
+              <span className="text-xs text-muted-foreground">{SECRET[provider].hint}</span>
+            </label>
+          )}
           <TargetSelect value={target} onChange={setTarget} />
           {create.error ? (
             <Alert variant="destructive">
@@ -97,7 +118,7 @@ export function AddIntegration() {
           <div>
             <Button type="submit" disabled={create.isPending || !target.workspaceId}>
               {create.isPending ? <Spinner /> : null}
-              확인하고 연결
+              {provider === "m365" ? "연결" : "확인하고 연결"}
             </Button>
           </div>
         </form>

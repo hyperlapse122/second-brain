@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <!-- No git metadata is needed in the binary, and SourceLink rejects SHA-256 git repositories. -->
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <EnableSourceLink>false</EnableSourceLink>
+  </PropertyGroup>
+</Project>
