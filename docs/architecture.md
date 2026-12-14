@@ -29,6 +29,11 @@ Building a Second Brain method:
     `update_note`, `deprecate_note`, or `capture_note` (with `supersedes`). Each write is a TanStack AI
     `needsApproval` tool: the chat shows a diff card and runs the domain function only after 승인. A 되돌리기 button
     then calls `undoNoteFn`, or `trashNoteFn` for a captured note. MCP `ask` stays read-only.
+  - **Persistence.** Dashboard conversations live in D1, not browser storage: `withPersistence` writes the
+    transcript on the server and `reconstructChat` serves it back on mount, so a reload and a second device show the
+    same thread. The Ask page lists recent conversations (newest 50, titled by the first question) and deletes one with
+    its transcript. A pending approval does not survive: the stored turn drops its unanswered tool call (a transcript
+    that still ends that way shows 중단됨), and a reply still streaming is not rejoined. MCP `ask` is ephemeral.
 - **Weekly Review.** A cron job writes a review note for each active workspace. The review covers:
   - inbox items to process
   - overdue and upcoming tasks
@@ -167,6 +172,7 @@ Heavy dependencies are imported with `import()` only inside the handler that nee
 - the MCP client (`@tanstack/ai-mcp`), imported by `server/tools/mcp-servers.ts` only when a run has an enabled server
 - TanStack AI (`domain/ask.ts` with `ask-tools.ts`, `enrich.ts`, and `review.ts` import it; MCP tools, server functions, and
   routes load those three modules with `import()` inside the handler that calls them)
+- `@tanstack/ai-persistence` (`routes/api/chat.ts` and `server/ai/ask-persistence.ts`, loaded by `import()` in the route)
 
 A dashboard page load therefore never parses MCP code, and an MCP `recall` never parses TanStack AI.
 Client routes are code split automatically.
@@ -217,6 +223,8 @@ mcp_servers(id, name, url, auth_kind: headers|oauth, headers_enc (AES-GCM JSON),
             enabled, last_error, last_checked_at, created_at)
 note_sources(note_id, ref, via: web|mcp, url, title, content, fetched_at) PK(note_id, ref)
 events(id, note_id, workspace_id, actor, action, detail JSON, created_at) — feeds history and undo
+ask_threads(id UNIQUE, title, created_at, updated_at)
+ask_messages(thread_id → ask_threads ON DELETE cascade, seq, message JSON) PK(thread_id, seq)
 ```
 
 ## Core types
@@ -267,7 +275,7 @@ If Vectorize fails, the keyword arm still answers.
 | `server/domain/` | Business logic. Every exported function takes `Access` first. No HTTP, no MCP. |
 | `server/views.ts` | JSON views of domain results, shared by MCP `structuredContent` and REST |
 | `shared/` | Dependency-free code for server and client: enums, Seoul time |
-| `server/ai/` | Workers AI embeddings and reranking; Anthropic models via TanStack AI |
+| `server/ai/` | Workers AI embeddings and reranking; Anthropic models via TanStack AI; the Ask transcript store over D1 (`ask-persistence.ts`) |
 | `server/lib/` | Crypto, ids, the session check for server routes |
 | `server/fns/` | TanStack Start server functions. Each uses the `ownerOnly` middleware, then calls the domain layer |
 | `server/auth/` | better-auth setup, owner account, MCP grants and consent, the `/mcp` guard |

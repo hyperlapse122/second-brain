@@ -1,4 +1,5 @@
 import { fetchServerSentEvents, useChat, type UIMessage } from "@tanstack/ai-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon, BookmarkPlusIcon, FileTextIcon, SearchIcon, SquareIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { NoteMarkdown } from "@/components/markdown";
@@ -15,6 +16,7 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
+import { Spinner } from "@/components/ui/spinner";
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import { useCapture } from "@/lib/use-capture";
 import { useWorkspaceScope } from "@/lib/workspace";
@@ -26,30 +28,40 @@ function textOf(message: UIMessage): string {
   return message.parts.map((p) => (p.type === "text" ? p.content : "")).join("");
 }
 
-export function AskChat({ initialQuestion }: { initialQuestion?: string }) {
+export function AskChat({ threadId, initialQuestion }: { threadId: string; initialQuestion?: string }) {
   const { current, slug, workspaces } = useWorkspaceScope();
-  const [threadId] = useState(() => crypto.randomUUID());
-  const { messages, sendMessage, isLoading, error, stop, interrupts, resuming } = useChat({
+  const { messages, sendMessage, isLoading, isHydrating, error, stop, interrupts, resuming } = useChat({
     connection: fetchServerSentEvents("/api/chat"),
     threadId,
+    // The transcript lives in D1: a reload and a second device both hydrate it from the server.
+    persistence: true,
     forwardedProps: { workspace: slug },
   });
   const [input, setInput] = useState("");
   const sentInitial = useRef(false);
+  const queryClient = useQueryClient();
 
   useEffect(() => {
-    if (initialQuestion && !sentInitial.current) {
-      sentInitial.current = true;
-      void sendMessage(initialQuestion);
-    }
-  }, [initialQuestion, sendMessage]);
+    // Asking before the hydrate lands would post the question into an empty transcript.
+    if (!initialQuestion || isHydrating || sentInitial.current) return;
+    sentInitial.current = true;
+    void sendMessage(initialQuestion);
+  }, [initialQuestion, isHydrating, sendMessage]);
+
+  // A run writes the thread and its title, so the list is stale when a send starts and again when it settles.
+  const wasLoading = useRef(false);
+  useEffect(() => {
+    if (wasLoading.current === isLoading) return;
+    wasLoading.current = isLoading;
+    void queryClient.invalidateQueries({ queryKey: ["ask-threads"] });
+  }, [isLoading, queryClient]);
 
   const approvals = interrupts.filter((i): i is Approval => i.kind === "server-tool-approval");
   const awaitingApproval = approvals.length > 0;
 
   function submit(text = input) {
     const question = text.trim();
-    if (!question || isLoading || awaitingApproval) return;
+    if (!question || isLoading || isHydrating || awaitingApproval) return;
     void sendMessage(question);
     setInput("");
   }
@@ -58,7 +70,12 @@ export function AskChat({ initialQuestion }: { initialQuestion?: string }) {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      {messages.length === 0 ? (
+      {isHydrating ? (
+        <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
+          <Spinner />
+          대화를 불러오는 중…
+        </div>
+      ) : messages.length === 0 ? (
         <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center gap-6 px-4 pb-10">
           <div className="flex flex-col gap-2">
             <h2 className="text-xl font-semibold">무엇이 궁금하세요?</h2>
@@ -145,7 +162,8 @@ export function AskChat({ initialQuestion }: { initialQuestion?: string }) {
               }
             }}
             rows={1}
-            placeholder={awaitingApproval ? "위의 변경 제안에 먼저 답해 주세요" : "노트에게 물어보세요"}
+            placeholder={isHydrating ? "대화를 불러오는 중…" : awaitingApproval ? "위의 변경 제안에 먼저 답해 주세요" : "노트에게 물어보세요"}
+            disabled={isHydrating}
             className="field-sizing-content max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-[0.9375rem] outline-none placeholder:text-muted-foreground"
           />
           {isLoading ? (
@@ -153,7 +171,7 @@ export function AskChat({ initialQuestion }: { initialQuestion?: string }) {
               <SquareIcon className="fill-current" />
             </Button>
           ) : (
-            <Button type="submit" size="icon" aria-label="보내기" disabled={!input.trim() || awaitingApproval}>
+            <Button type="submit" size="icon" aria-label="보내기" disabled={!input.trim() || isHydrating || awaitingApproval}>
               <ArrowUpIcon />
             </Button>
           )}
@@ -215,6 +233,7 @@ function AssistantMessage({
                 part={segment.call}
                 approval={approvals.find((a) => a.toolCallId === segment.call.id)}
                 resuming={resuming}
+                streaming={streaming}
               />
             );
           }

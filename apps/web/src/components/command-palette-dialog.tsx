@@ -80,7 +80,11 @@ export default function CommandPaletteDialog({ open, onOpenChange }: { open: boo
               <CommandItem
                 value="__ask"
                 onSelect={() => {
-                  void navigate({ to: "/ask", search: (prev: Record<string, unknown>) => ({ ...prev, q: query.trim() }) });
+                  // A palette question starts its own conversation, so drop any thread the URL still carries.
+                  void navigate({
+                    to: "/ask",
+                    search: ({ thread: _current, ...prev }: Record<string, unknown>) => ({ ...prev, q: query.trim() }),
+                  });
                   setOpen(false);
                 }}
               >

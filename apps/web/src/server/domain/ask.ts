@@ -1,4 +1,6 @@
 import { chat, type ModelMessage, type RunAgentResumeItem, type UIMessage } from "@tanstack/ai";
+import { withPersistence } from "@tanstack/ai-persistence";
+import { askPersistence } from "../ai/ask-persistence.ts";
 import { hasLlm, smartModel } from "../ai/llm.ts";
 import { openToolkit } from "../tools/toolkit.ts";
 import { readScope, type Access } from "./access.ts";
@@ -96,5 +98,6 @@ export async function askStream(access: Access, { workspace, resume, ...run }: A
     systemPrompts: [(access.canWrite ? ASK_SYSTEM_PROMPT + KEEP_MEMORY_CURRENT : ASK_SYSTEM_PROMPT) + guide],
     tools: [...askTools(access, { workspace, write: true }), ...toolkit.tools],
     mcp: toolkit.mcp,
+    middleware: [withPersistence(askPersistence())],
   });
 }

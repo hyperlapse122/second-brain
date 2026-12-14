@@ -238,6 +238,9 @@ importers:
       '@tanstack/ai-mcp':
         specifier: 1.4.0
         version: 1.4.0(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      '@tanstack/ai-persistence':
+        specifier: ^1.2.0
+        version: 1.2.0(@tanstack/ai@1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7))(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)))
       '@tanstack/ai-react':
         specifier: ^1.4.0
         version: 1.4.0(@opentelemetry/api@1.10.0)(@tanstack/ai@1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)
@@ -1861,6 +1864,15 @@ packages:
       '@tanstack/ai-harness': ^0.8.0
     peerDependenciesMeta:
       '@tanstack/ai-harness':
+        optional: true
+
+  '@tanstack/ai-persistence@1.2.0':
+    resolution: {integrity: sha512-ut7Sv4YkSCZKxMRVFaTVhLsWIyan3dkI0KCkiFiq3jbSLLMNniHqFKfgSEsps64WZ+qnfch4xKcJLUqr6qwF+w==}
+    peerDependencies:
+      '@tanstack/ai': ^1.10.1
+      vitest: ^4.1.10
+    peerDependenciesMeta:
+      vitest:
         optional: true
 
   '@tanstack/ai-react@1.4.0':
@@ -5391,6 +5403,13 @@ snapshots:
     transitivePeerDependencies:
       - '@opentelemetry/api'
       - zod
+
+  '@tanstack/ai-persistence@1.2.0(@tanstack/ai@1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7))(vitest@5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)))':
+    dependencies:
+      '@tanstack/ai': 1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7)
+      '@tanstack/ai-utils': 1.1.0
+    optionalDependencies:
+      vitest: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.12)(vite@8.4.2(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15))
 
   '@tanstack/ai-react@1.4.0(@opentelemetry/api@1.10.0)(@tanstack/ai@1.13.1(@opentelemetry/api@1.10.0)(zod@4.6.7))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(zod@4.6.7)':
     dependencies:

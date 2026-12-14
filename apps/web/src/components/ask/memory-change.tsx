@@ -28,7 +28,7 @@ export function isWriteTool(part: ToolCall): boolean {
   return WRITE_TOOLS.has(part.name);
 }
 
-type Phase = "drafting" | "proposed" | "applying" | "applied" | "rejected" | "failed" | "undone";
+type Phase = "drafting" | "proposed" | "applying" | "applied" | "rejected" | "failed" | "undone" | "interrupted";
 
 function proposalOf(part: ToolCall): Proposal | null {
   let input = part.input;
@@ -43,13 +43,15 @@ function proposalOf(part: ToolCall): Proposal | null {
   return { tool: part.name, input, output } as Proposal;
 }
 
-function phaseOf(part: ToolCall, approval: Approval | undefined, undone: boolean): Phase {
+function phaseOf(part: ToolCall, approval: Approval | undefined, undone: boolean, streaming: boolean): Phase {
   if (undone) return "undone";
   if (part.approval?.approved === false) return "rejected";
   if (part.state === "error" || (part.output && typeof part.output === "object" && "error" in part.output)) return "failed";
   if (part.output !== undefined) return "applied";
   if (approval) return "proposed";
   if (part.approval?.approved === true) return "applying";
+  // Approvals live in memory only, so a reload mid-proposal leaves a tool call that nothing will ever answer.
+  if (!streaming) return "interrupted";
   return "drafting";
 }
 
@@ -67,9 +69,10 @@ const PHASE_LABEL: Record<Phase, string> = {
   rejected: "거절함",
   failed: "실패",
   undone: "되돌림",
+  interrupted: "중단됨",
 };
 
-export function MemoryChange({ part, approval, resuming }: { part: ToolCall; approval?: Approval; resuming: boolean }) {
+export function MemoryChange({ part, approval, resuming, streaming }: { part: ToolCall; approval?: Approval; resuming: boolean; streaming: boolean }) {
   const proposal = proposalOf(part);
   const qc = useQueryClient();
   const undoNote = useServerFn(undoNoteFn);
@@ -92,7 +95,7 @@ export function MemoryChange({ part, approval, resuming }: { part: ToolCall; app
   });
   if (!proposal) return null;
 
-  const phase = phaseOf(part, approval, undo.isSuccess);
+  const phase = phaseOf(part, approval, undo.isSuccess, streaming);
   const heading = HEADINGS[proposal.tool];
   const Icon = heading.icon;
   const error = part.output && typeof part.output === "object" && "error" in part.output ? String(part.output.error) : null;
@@ -114,6 +117,9 @@ export function MemoryChange({ part, approval, resuming }: { part: ToolCall; app
         {proposal.input?.reason ? <p className="text-muted-foreground">{proposal.input.reason}</p> : null}
         <ProposalBody proposal={proposal} toolCallId={part.id} live={phase === "proposed"} />
         {error ? <p className="text-destructive">{error}</p> : null}
+        {phase === "interrupted" ? (
+          <p className="text-muted-foreground">새로고침으로 승인 대기 상태가 끝났어요. 다시 물어보면 새로 제안해요.</p>
+        ) : null}
         {undo.error ? <p className="text-destructive">되돌리지 못했어요: {undo.error.message}</p> : null}
       </div>
       {phase === "proposed" || (phase === "applied" && proposal.output) ? (
