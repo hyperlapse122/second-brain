@@ -60,7 +60,7 @@ describe("triageChat", () => {
 });
 
 describe("readChatPolicy", () => {
-  it("reads a config with no policy, or a broken one, as keep-everything", () => {
+  it("reads a config with no policy, or a broken one, as the model default", () => {
     expect(readChatPolicy({}).triage.mode).toBe("model");
     expect(readChatPolicy({ chat: { triage: { threshold: "high" } } }).triage.mode).toBe("model");
     expect(readChatPolicy({ chat: { triage: { mode: "model" } } }).triage.mode).toBe("model");

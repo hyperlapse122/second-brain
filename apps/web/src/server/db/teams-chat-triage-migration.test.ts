@@ -19,6 +19,9 @@ describe("0012_teams_chat_triage_model", () => {
     ["partial", "teams", { chat: { triage: { threshold: 0.7 } } }],
     ["all", "teams", { chat: { triage: { mode: "all", instructions: "x" } } }],
     ["mail", "m365", { mail: { triage: { mode: "heuristic" } } }],
+    ["nullChat", "teams", { chat: null }],
+    ["stringChat", "teams", { chat: "x" }],
+    ["nullTriage", "teams", { chat: { triage: null, other: 1 } }],
   ];
 
   it("sets chat.triage.mode to model on every Teams row, keeps its other fields, and leaves other providers alone", () => {
@@ -29,7 +32,17 @@ describe("0012_teams_chat_triage_model", () => {
       partial: { chat: { triage: { threshold: 0.7, mode: "model" } } },
       all: { chat: { triage: { mode: "model", instructions: "x" } } },
       mail: { mail: { triage: { mode: "heuristic" } } },
+      nullChat: { chat: { triage: { mode: "model" } } },
+      stringChat: { chat: { triage: { mode: "model" } } },
+      nullTriage: { chat: { triage: { mode: "model" }, other: 1 } },
     });
+  });
+
+  it("skips a row whose config is not valid JSON instead of failing", () => {
+    const { db } = migrate([]);
+    db.exec("INSERT INTO integrations (id, provider, config) VALUES ('broken', 'teams', 'not json')");
+    db.exec(sql);
+    expect(db.prepare("SELECT config FROM integrations").get()).toEqual({ config: "not json" });
   });
 
   it("gives the same result when it runs twice", () => {

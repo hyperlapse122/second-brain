@@ -243,6 +243,24 @@ describe("teams sync", () => {
       expect(mirror.items.get("teams:A:2026-12-09")!.tags).toEqual(["teams", "teams:oneonone"]);
     });
 
+    it("drops a day only bots wrote when a row with no chat policy has no model binding", async () => {
+      const bot = (id: string, created: string): GraphChatMessage => ({ ...m(id, created, "빌드 실패"), from: { application: { displayName: "CI" } } });
+      graph([chatA], { A: [bot("1", "2026-12-08T01:00:00Z")] });
+      const mirror = memoryMirror();
+      expect(await run({ cursor: {} }, mirror)).toMatchObject({ created: 0 });
+      expect(mirror.items.size).toBe(0);
+    });
+
+    it("falls back to the heuristic when the model throws, keeping a day a person wrote", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      graph([chatA], { A: dataA });
+      decider.run = async () => {
+        throw new Error("503");
+      };
+      const mirror = memoryMirror();
+      expect(await run({ cursor: {} }, mirror)).toMatchObject({ created: 2 });
+    });
+
     it("keeps every day with today's tags, and never asks the model, in all mode", async () => {
       graph([chatA], { A: dataA });
       const ask = vi.fn();

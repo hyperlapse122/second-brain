@@ -104,7 +104,7 @@ const model = z.enum(DECISION_MODELS);
 const instructions = z.string().trim().max(2000);
 const threshold = z.number().min(0).max(1);
 
-/** `{ mode, model, instructions, threshold }` with defaults, so a row that predates the policy behaves as before. */
+/** `{ mode, model, instructions, threshold }` with defaults, so a row without the policy reads as `defaultMode`. */
 export function triageSchema<const M extends readonly [string, ...string[]]>(modes: M, defaultMode: M[number]) {
   return z
     .object({

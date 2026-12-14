@@ -1,5 +1,6 @@
 -- The chat policy now defaults to the decision model. Switch every existing Teams row to it, keeping other chat and triage fields.
--- json_set creates no missing parent objects, so build $.chat and $.chat.triage first. Setting the same value again changes nothing.
+-- json_set cannot write through a `chat` or `triage` that is present but not an object (null, a string), so each is reset to {} first.
+-- Rows whose config is not valid JSON are skipped, so one broken row cannot fail the migration and block the deploy. Running it again changes nothing.
 UPDATE `integrations`
 SET `config` = json_set(
   json_set(
@@ -8,4 +9,4 @@ SET `config` = json_set(
   ),
   '$.chat.triage.mode', 'model'
 )
-WHERE `provider` = 'teams';
+WHERE `provider` = 'teams' AND json_valid(`config`);
