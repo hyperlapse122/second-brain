@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { toBase64Url } from "../lib/crypto.ts";
+import type { M365Provider } from "../../shared/enums.ts";
 import { mailPolicySchema } from "./mail/policy.ts";
 import type { PatchSecret } from "./secret.ts";
 
@@ -30,6 +31,8 @@ export const m365ConfigSchema = z.object({
   mail: mailPolicySchema.prefault({}),
 });
 export type M365Config = z.infer<typeof m365ConfigSchema>;
+/** A Teams row has no mailbox, so it has no mail policy. */
+export const teamsConfigSchema = m365ConfigSchema.omit({ mail: true });
 
 export const m365TokensSchema = z.object({ refreshToken: z.string(), accessToken: z.string(), expiresAt: z.number(), scope: z.string() });
 
@@ -44,15 +47,31 @@ export type M365Secret = z.infer<typeof m365SecretSchema>;
 export const parseM365Secret = (plain: string): M365Secret => (plain ? m365SecretSchema.parse(JSON.parse(plain)) : {});
 export const serializeM365Secret = (secret: M365Secret): string => JSON.stringify(secret);
 
-/** One authorize request asks consent for Graph, Azure RMS, and the MIP sync service; the token it returns is for Graph. */
-export const LOGIN_SCOPE =
-  "openid profile offline_access User.Read Mail.Read https://aadrm.com/user_impersonation https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read";
-/**
- * The code redemption asks for Graph alone: Entra refuses a token request whose scopes span several resources. The
- * consent the authorize step granted for RMS and the sync service stays on the refresh token for `resource()` to use.
- */
-export const REDEEM_SCOPE = "openid profile offline_access User.Read Mail.Read";
-export const GRAPH_SCOPE = "User.Read Mail.Read offline_access";
+interface M365Scopes {
+  /** What the authorize request asks consent for. */
+  login: string;
+  /**
+   * What the code redemption asks for. Entra refuses a token request whose scopes span several resources, so it names
+   * Graph alone; the consent the authorize step granted for other resources stays on the refresh token.
+   */
+  redeem: string;
+  /** What a refresh asks for to get a Graph access token. */
+  graph: string;
+}
+
+export const M365_SCOPES: Record<M365Provider, M365Scopes> = {
+  // One authorize request also asks consent for Azure RMS and the MIP sync service; the token it returns is for Graph.
+  m365: {
+    login: "openid profile offline_access User.Read Mail.Read https://aadrm.com/user_impersonation https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read",
+    redeem: "openid profile offline_access User.Read Mail.Read",
+    graph: "User.Read Mail.Read offline_access",
+  },
+  teams: {
+    login: "openid profile offline_access User.Read Chat.Read",
+    redeem: "openid profile offline_access User.Read Chat.Read",
+    graph: "User.Read Chat.Read offline_access",
+  },
+};
 /** Entra v2 refresh tokens are multi-resource: a refresh with one resource's scope returns that resource's token. */
 export const MIP_SCOPES = {
   "https://aadrm.com": "https://aadrm.com/user_impersonation",
@@ -98,6 +117,8 @@ export interface M365TokenDeps {
   /** The decrypted secret this run read. */
   secret: M365Secret;
   patch: PatchSecret;
+  /** The Graph scope a refresh asks for: `M365_SCOPES[provider].graph`. */
+  graphScope: string;
   now: () => number;
   fetchImpl?: typeof fetch;
 }
@@ -118,7 +139,7 @@ export class M365Tokens {
     const tokens = this.secret.tokens;
     if (!tokens) throw new SigninRequiredError();
     if (!force && tokens.expiresAt - EXPIRY_SKEW_MS > this.deps.now()) return tokens.accessToken;
-    const issued = await requestToken(this.deps.config, { grant_type: "refresh_token", refresh_token: tokens.refreshToken, scope: GRAPH_SCOPE }, this.deps.fetchImpl);
+    const issued = await requestToken(this.deps.config, { grant_type: "refresh_token", refresh_token: tokens.refreshToken, scope: this.deps.graphScope }, this.deps.fetchImpl);
     const next = {
       refreshToken: issued.refresh_token ?? tokens.refreshToken,
       accessToken: issued.access_token,
@@ -159,12 +180,12 @@ export class M365Tokens {
 }
 
 /** The token-endpoint form that trades an authorization code for tokens. */
-export const codeRedemption = (input: { code: string; redirectUri: string; verifier: string }): Record<string, string> => ({
+export const codeRedemption = (input: { code: string; redirectUri: string; verifier: string; scope: string }): Record<string, string> => ({
   grant_type: "authorization_code",
   code: input.code,
   redirect_uri: input.redirectUri,
   code_verifier: input.verifier,
-  scope: REDEEM_SCOPE,
+  scope: input.scope,
 });
 
 /** PKCE S256: the challenge is the base64url SHA-256 of the verifier (RFC 7636). */
@@ -172,14 +193,14 @@ export async function pkceChallenge(verifier: string): Promise<string> {
   return toBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
 }
 
-export function buildAuthorizeUrl(input: { tenantId: string; clientId: string; redirectUri: string; state: string; challenge: string; loginHint?: string }): string {
+export function buildAuthorizeUrl(input: { tenantId: string; clientId: string; redirectUri: string; state: string; challenge: string; scope: string; loginHint?: string }): string {
   const url = new URL(authorityUrl(input.tenantId, "authorize"));
   url.search = new URLSearchParams({
     client_id: input.clientId,
     response_type: "code",
     redirect_uri: input.redirectUri,
     response_mode: "query",
-    scope: LOGIN_SCOPE,
+    scope: input.scope,
     state: input.state,
     code_challenge: input.challenge,
     code_challenge_method: "S256",

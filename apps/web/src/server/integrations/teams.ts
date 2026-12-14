@@ -1,0 +1,81 @@
+import { GraphClient } from "./graph-client.ts";
+import { M365_SCOPES, M365Tokens, parseM365Secret, teamsConfigSchema } from "./m365-auth.ts";
+import { llmSummarizer } from "./mail/context.ts";
+import { summarizeMail } from "./mail/summary.ts";
+import type { MirrorResult } from "./mirror.ts";
+import { itemProgress } from "./progress.ts";
+import { buildTeamsNote, changedDays, dayTranscript, listCandidates, listChanged, listDay, noteTags, noteTitle, readTeamsCursor, type GetPage, type TeamsCursor } from "./teams-graph.ts";
+import { MAX_ITEMS_PER_RUN, type Provider } from "./types.ts";
+
+const latestTime = (a: string, b: string | undefined | null) => (b && Date.parse(b) > Date.parse(a) ? b : a);
+
+/**
+ * Mirrors the owner's Teams chats, one note per chat per Seoul day. A chat's note is rebuilt from the whole day each
+ * time something in it changes, so an edit or a deletion reaches the note too; the version tells an unchanged day apart.
+ */
+export const provider: Provider = {
+  needsSignin: true,
+  parseConfig: (raw) => teamsConfigSchema.parse(raw),
+
+  // There is nothing to check against Microsoft before the owner signs in; the sign-in itself proves the tenant and client.
+  async validate(_secret, raw) {
+    const config = teamsConfigSchema.parse(raw);
+    return { label: config.upn ?? config.tenantId };
+  },
+
+  async sync({ config: rawConfig, secret, cursor: rawCursor, mirror, now, patchSecret, saveCursor }) {
+    const config = teamsConfigSchema.parse(rawConfig);
+    const client = new GraphClient(new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, graphScope: M365_SCOPES.teams.graph, now: () => Date.now() }));
+    const getPage: GetPage = async (url) => (await client.json<never>(url)) ?? {};
+    const summarize = llmSummarizer("chat");
+    const progress = itemProgress(rawCursor, saveCursor);
+
+    let cursor: TeamsCursor = readTeamsCursor(rawCursor, now);
+    const { candidates, complete } = await listCandidates(cursor, getPage);
+    if (!complete) console.error("teams sync: more active chats than one run walks; the oldest wait for a later run");
+
+    const tally: Record<"created" | "updated", number> = { created: 0, updated: 0 };
+    let days = 0;
+    let handledAll = complete;
+    for (const { chat, previewAt } of candidates) {
+      // A chat that was started is finished, so its mark never sits halfway through its days.
+      if (days >= MAX_ITEMS_PER_RUN) {
+        handledAll = false;
+        break;
+      }
+      const mark = cursor.chats[chat.id] ?? cursor.since;
+      const changed = await listChanged(chat.id, mark, getPage);
+      if (changed.truncated) console.error("teams sync: a chat changed more than one run reads; its oldest changes are not mirrored", chat.id);
+      for (const day of changedDays(changed.messages)) {
+        days++;
+        const result = await progress.run({ ...cursor }, `${chat.id}:${day}`, async (): Promise<MirrorResult | null> => {
+          const transcript = dayTranscript(await listDay(chat.id, day, getPage));
+          if (!transcript) return null;
+          const title = noteTitle(chat, config.upn, day);
+          const summary = await summarizeMail({ subject: title, body: transcript.text, original: transcript.text }, summarize);
+          return mirror.upsert({
+            externalId: `teams:${chat.id}:${day}`,
+            version: transcript.version,
+            title,
+            content: buildTeamsNote({ chat, upn: config.upn, day, summary, transcript: transcript.text }),
+            original: transcript.text,
+            externalUrl: chat.webUrl ?? null,
+            locator: { chatId: chat.id },
+            tags: noteTags(chat),
+            createdAt: transcript.firstAt <= now ? transcript.firstAt : undefined,
+          });
+        });
+        if (result === "created" || result === "updated") tally[result]++;
+      }
+      // The preview time is in the mark too, so a chat whose changes read back empty still leaves the candidates.
+      const next = changed.messages.reduce((m, msg) => latestTime(m, msg.lastModifiedDateTime), latestTime(mark, new Date(previewAt).toISOString()));
+      cursor = { ...cursor, chats: { ...cursor.chats, [chat.id]: next } };
+    }
+
+    if (handledAll && candidates.length > 0) {
+      const since = new Date(Math.max(...candidates.map((c) => c.previewAt))).toISOString();
+      cursor = { since, chats: Object.fromEntries(Object.entries(cursor.chats).filter(([, mark]) => Date.parse(mark) > Date.parse(since))) };
+    }
+    return { cursor: { ...cursor }, created: tally.created, updated: tally.updated, removed: 0 };
+  },
+};

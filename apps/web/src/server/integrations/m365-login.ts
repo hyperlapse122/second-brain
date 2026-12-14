@@ -4,8 +4,9 @@ import { db } from "../db/client.ts";
 import { integrations, type Integration } from "../db/schema.ts";
 import { assertFullAccess, type Access } from "../domain/access.ts";
 import { invalid, notFound } from "../domain/errors.ts";
+import { isM365Provider, type M365Provider } from "../../shared/enums.ts";
 import { decryptString, randomToken } from "../lib/crypto.ts";
-import { buildAuthorizeUrl, codeRedemption, m365ConfigSchema, parseM365Secret, pkceChallenge, REDEEM_SCOPE, requestToken, serializeM365Secret } from "./m365-auth.ts";
+import { buildAuthorizeUrl, codeRedemption, M365_SCOPES, m365ConfigSchema, parseM365Secret, pkceChallenge, requestToken, serializeM365Secret } from "./m365-auth.ts";
 import { GRAPH } from "./m365-graph.ts";
 import { patchIntegrationSecret } from "./secret.ts";
 
@@ -14,11 +15,11 @@ export const INTEGRATION_OAUTH_CALLBACK_PATH = "/api/integration-oauth/callback"
 
 const assertManage = (access: Access) => assertFullAccess(access, "manage integrations");
 
-async function loadM365(id: string): Promise<Integration> {
+async function loadM365(id: string): Promise<Integration & { provider: M365Provider }> {
   const row = await db().select().from(integrations).where(eq(integrations.id, id)).get();
   if (!row) throw notFound(`Integration ${id}`);
-  if (row.provider !== "m365") throw invalid("This integration does not sign in with Microsoft");
-  return row;
+  if (!isM365Provider(row.provider)) throw invalid("This integration does not sign in with Microsoft");
+  return { ...row, provider: row.provider };
 }
 
 /**
@@ -36,7 +37,7 @@ export async function startM365Login(access: Access, id: string, origin: string)
   // One UPDATE writes the verifier and the state, so the callback never finds a state without its verifier.
   await patchIntegrationSecret(id, (current) => serializeM365Secret({ ...parseM365Secret(current), pending: { verifier, redirectUri } }), { oauthState: state });
   return {
-    authorizationUrl: buildAuthorizeUrl({ tenantId: config.tenantId, clientId: config.clientId, redirectUri, state, challenge: await pkceChallenge(verifier), ...(config.upn ? { loginHint: config.upn } : {}) }),
+    authorizationUrl: buildAuthorizeUrl({ tenantId: config.tenantId, clientId: config.clientId, redirectUri, state, challenge: await pkceChallenge(verifier), scope: M365_SCOPES[row.provider].login, ...(config.upn ? { loginHint: config.upn } : {}) }),
   };
 }
 
@@ -50,17 +51,19 @@ export async function finishM365Login(access: Access, input: { state: string; co
   const row = await db().update(integrations).set({ oauthState: null }).where(eq(integrations.oauthState, input.state)).returning().get();
   if (!row) return null;
   try {
+    if (!isM365Provider(row.provider)) throw new Error("This integration does not sign in with Microsoft");
+    const scopes = M365_SCOPES[row.provider];
     const config = m365ConfigSchema.parse(row.config);
     const pending = parseM365Secret(row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "").pending;
     if (!pending) throw new Error("No sign-in is in progress for this integration");
-    const issued = await requestToken(config, codeRedemption({ code: input.code, redirectUri: pending.redirectUri, verifier: pending.verifier }));
+    const issued = await requestToken(config, codeRedemption({ code: input.code, redirectUri: pending.redirectUri, verifier: pending.verifier, scope: scopes.redeem }));
     if (!issued.refresh_token) throw new Error("Microsoft returned no refresh token; the offline_access consent is missing");
     const me = await fetch(`${GRAPH}/me?$select=userPrincipalName,mail`, { headers: { authorization: `Bearer ${issued.access_token}` }, signal: AbortSignal.timeout(20_000) });
     if (!me.ok) throw new Error(`Reading the signed-in account failed (${me.status})`);
     const profile = (await me.json()) as { userPrincipalName?: string; mail?: string };
     const upn = profile.userPrincipalName ?? profile.mail;
     if (!upn) throw new Error("Microsoft did not name the signed-in account");
-    const tokens = { refreshToken: issued.refresh_token, accessToken: issued.access_token, expiresAt: Date.now() + issued.expires_in * 1000, scope: issued.scope ?? REDEEM_SCOPE };
+    const tokens = { refreshToken: issued.refresh_token, accessToken: issued.access_token, expiresAt: Date.now() + issued.expires_in * 1000, scope: issued.scope ?? scopes.redeem };
     await patchIntegrationSecret(row.id, () => serializeM365Secret({ tokens }));
     await db()
       .update(integrations)

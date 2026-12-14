@@ -4,7 +4,8 @@ import { readCapped } from "../lib/read-capped.ts";
 import { mailContext } from "./mail/context.ts";
 import { parseMail } from "./mail/pipeline.ts";
 import { mirrorMail, reconcileMail } from "./mail/sync.ts";
-import { m365ConfigSchema, M365Tokens, parseM365Secret, SigninRequiredError } from "./m365-auth.ts";
+import { GraphClient } from "./graph-client.ts";
+import { M365_SCOPES, m365ConfigSchema, M365Tokens, parseM365Secret } from "./m365-auth.ts";
 import {
   advance,
   byInternetIdUrl,
@@ -21,15 +22,7 @@ import {
   type GraphPage,
 } from "./m365-graph.ts";
 import { itemProgress } from "./progress.ts";
-import { MAX_ITEMS_PER_RUN, timeoutSignal, type MailLocation, type MailPresence, type MailRef, type MailSource, type Provider, type SourceContext } from "./types.ts";
-
-class GraphError extends Error {}
-
-async function graphError(response: Response): Promise<GraphError> {
-  const body = (await response.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
-  const retry = response.status === 429 ? ` (retry after ${response.headers.get("retry-after") ?? "?"}s)` : "";
-  return new GraphError(`Microsoft Graph answered ${response.status}${body.error?.code ? ` ${body.error.code}` : ""}${retry}`);
-}
+import { MAX_ITEMS_PER_RUN, type MailLocation, type MailPresence, type MailRef, type MailSource, type Provider, type SourceContext } from "./types.ts";
 
 /** Where Graph keeps one message: its immutable id. */
 const locatorSchema = z.object({ id: z.string().min(1) });
@@ -46,30 +39,19 @@ export class GraphMailSource implements MailSource {
   /** Entries `locate` saw, so `read` can fall back to a preview for a message too large to download. */
   private readonly seen = new Map<string, GraphMessage>();
 
-  constructor(private readonly tokens: M365Tokens) {}
+  private readonly graph: GraphClient;
 
-  /** One Graph call; a 401 means the access token went stale early, so it refreshes once and tries again. Null on 404. */
-  private async call(url: string): Promise<Response | null> {
-    const send = async (force: boolean) =>
-      fetch(url, { headers: { authorization: `Bearer ${await this.tokens.graph(force)}`, ...IMMUTABLE_IDS }, signal: timeoutSignal() });
-    let response = await send(false);
-    if (response.status === 401) {
-      response = await send(true);
-      if (response.status === 401) throw new SigninRequiredError();
-    }
-    if (response.status === 404) return null;
-    if (!response.ok) throw await graphError(response);
-    return response;
+  constructor(tokens: M365Tokens) {
+    this.graph = new GraphClient(tokens, IMMUTABLE_IDS);
   }
 
-  async json<T>(url: string): Promise<T | null> {
-    const response = await this.call(url);
-    return response ? ((await response.json()) as T) : null;
+  json<T>(url: string): Promise<T | null> {
+    return this.graph.json<T>(url);
   }
 
   /** The whole message, or a stand-in made from its list entry when it is too large to download. Null on 404. */
   async mail(message: GraphMessage): Promise<Email | null> {
-    const response = await this.call(mimeUrl(message.id));
+    const response = await this.graph.call(mimeUrl(message.id));
     if (!response) return null;
     const mime = await readCapped(response, MAX_MIME_BYTES);
     return mime ? parseMail(mime) : previewMail(message);
@@ -113,7 +95,7 @@ export class GraphMailSource implements MailSource {
 
 function openSource({ secret, config: raw, patchSecret }: SourceContext): GraphMailSource {
   const config = m365ConfigSchema.parse(raw);
-  return new GraphMailSource(new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, now: () => Date.now() }));
+  return new GraphMailSource(new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, graphScope: M365_SCOPES.m365.graph, now: () => Date.now() }));
 }
 
 export const provider: Provider = {
