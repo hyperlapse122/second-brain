@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { CONTAINER_KINDS } from "../../shared/enums.ts";
 
-/** The model's description of a container that does not exist yet. Shared by natural-language filing and inbox suggestions. */
+/** The model's description of a container that does not exist yet. */
 export const NewContainerShape = z.object({
   kind: z.enum(CONTAINER_KINDS).meta({
     description:

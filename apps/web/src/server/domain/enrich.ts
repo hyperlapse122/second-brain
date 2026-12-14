@@ -107,10 +107,14 @@ export function toSuggestion(
   };
 }
 
-/** New containers other unfiled notes already propose, so one topic is proposed under one name and created once. */
+/**
+ * New containers other unfiled notes already propose, so one topic is proposed under one name and created once. A note
+ * that may use tools sees only proposals made for notes it is no less trusted than, so text a mail planted in a proposal
+ * never reaches a prompt that can call the owner's tools.
+ */
 async function pendingProposals(note: Note): Promise<Array<{ kind: string; name: string }>> {
   const rows = await db()
-    .select({ suggestion: notes.suggestion })
+    .select({ suggestion: notes.suggestion, source: notes.source })
     .from(notes)
     .where(
       and(
@@ -124,8 +128,10 @@ async function pendingProposals(note: Note): Promise<Array<{ kind: string; name:
     .orderBy(desc(notes.updatedAt))
     .limit(100);
   const seen = new Map<string, { kind: string; name: string }>();
-  for (const { suggestion } of rows) {
+  const armed = trustOf(note) !== "untrusted";
+  for (const { suggestion, source } of rows) {
     if (suggestion?.type !== "new") continue;
+    if (armed && trustOf({ source }) === "untrusted") continue;
     const { kind, name } = suggestion.container;
     const key = `${kind}:${name.toLowerCase()}`;
     if (!seen.has(key)) seen.set(key, { kind, name });

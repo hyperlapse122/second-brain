@@ -302,6 +302,8 @@ export async function acceptSuggestion(access: Access, id: string): Promise<Note
   const suggestion = note.suggestion;
   if (!suggestion) throw invalid("No suggestion to accept");
   assertCanWrite(access);
+  // Checked before a new container is made, so a trashed note never leaves an empty one behind.
+  if (note.deletedAt) throw invalid("Restore the note from the trash before changing it");
   const containerId =
     suggestion.type === "existing"
       ? ((await resolveContainer(note.workspaceId, suggestion.containerId))?.id ?? null)

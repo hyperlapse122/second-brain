@@ -57,8 +57,7 @@ interface Proposal {
   kind: ContainerKind;
   name: string;
   isNew: boolean;
-  /** Names the destination in the toast after accepting. */
-  label: string;
+  toastLabel: string;
 }
 
 function proposalOf(note: Row, containerById: Map<string, ContainerOption>): Proposal | undefined {
@@ -70,11 +69,11 @@ function proposalOf(note: Row, containerById: Map<string, ContainerOption>): Pro
     const made = [...containerById.values()].find(
       (c) => c.workspaceId === note.workspaceId && c.kind === kind && c.name.toLowerCase() === name.toLowerCase(),
     );
-    if (made) return { kind, name: made.name, isNew: false, label: made.name };
-    return { kind, name, isNew: true, label: `새 ${CONTAINER_KIND_LABEL[kind]} ${name}` };
+    if (made) return { kind, name: made.name, isNew: false, toastLabel: made.name };
+    return { kind, name, isNew: true, toastLabel: `새 ${CONTAINER_KIND_LABEL[kind]} ${name}` };
   }
   const c = containerById.get(s.containerId);
-  return c ? { kind: c.kind, name: c.name, isNew: false, label: c.name } : undefined;
+  return c ? { kind: c.kind, name: c.name, isNew: false, toastLabel: c.name } : undefined;
 }
 
 function InboxPage() {
@@ -185,7 +184,7 @@ function FocusView({
   useInboxHotkeys({
     next: () => setIndex(Math.min(safeIndex + 1, notes.length - 1)),
     previous: () => setIndex(Math.max(safeIndex - 1, 0)),
-    accept: proposal ? () => organize.mutate({ type: "accept", id: note.id, label: proposal.label }) : undefined,
+    accept: proposal ? () => organize.mutate({ type: "accept", id: note.id, label: proposal.toastLabel }) : undefined,
     trash: () => organize.mutate({ type: "trash", id: note.id }),
     instruct: () => instructionInput.current?.focus(),
   });
@@ -286,7 +285,7 @@ function FocusView({
                   </>
                 )}
               </span>
-              <Button size="sm" className="ml-auto" onClick={() => organize.mutate({ type: "accept", id: note.id, label: proposal.label })}>
+              <Button size="sm" className="ml-auto" onClick={() => organize.mutate({ type: "accept", id: note.id, label: proposal.toastLabel })}>
                 {proposal.isNew ? "새로 만들어 보내기" : "제안대로 보내기"} <Kbd className="ml-1">A</Kbd>
               </Button>
             </div>
@@ -450,7 +449,7 @@ function InboxRowActions({
   return (
     <>
       {proposal ? (
-        <Button size="sm" variant="secondary" onClick={() => organize.mutate({ type: "accept", id: note.id, label: proposal.label })}>
+        <Button size="sm" variant="secondary" onClick={() => organize.mutate({ type: "accept", id: note.id, label: proposal.toastLabel })}>
           {proposal.isNew ? <PlusIcon data-icon="inline-start" /> : <SparklesIcon data-icon="inline-start" />}
           {proposal.isNew ? `새 ${CONTAINER_KIND_LABEL[proposal.kind]} ‘${proposal.name}’` : proposal.name}
         </Button>

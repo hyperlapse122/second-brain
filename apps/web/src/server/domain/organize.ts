@@ -126,25 +126,35 @@ export async function createContainer(access: Access, input: ContainerInput): Pr
     .get();
 }
 
-/** Reuses a same-named container of that kind, so a retried or repeated request never makes a second one. */
+/**
+ * Reuses an active container of that kind and name, so a retried or repeated request never makes a second one. The
+ * check and the insert are one statement: two notes accepting the same proposal at once still get one container.
+ */
 export async function ensureContainer(
   access: Access,
   workspaceId: string,
   input: NewContainer,
 ): Promise<{ container: Container; created: boolean }> {
-  const existing = await db()
-    .select()
-    .from(containers)
-    .where(
-      and(
-        eq(containers.workspaceId, workspaceId),
-        eq(containers.kind, input.kind),
-        sql`lower(${containers.name}) = lower(${input.name})`,
-      ),
-    )
-    .get();
-  if (existing) return { container: existing, created: false };
-  return { container: await createContainer(access, { workspace: workspaceId, ...input }), created: true };
+  assertCanWrite(access);
+  const workspace = await resolveWorkspace(access, workspaceId, "write");
+  const name = input.name.trim().slice(0, 120);
+  if (!name) throw invalid("Name is required");
+  const id = newId(CONTAINER_ID_PREFIX[input.kind]);
+  const sameName = and(
+    eq(containers.workspaceId, workspace.id),
+    eq(containers.kind, input.kind),
+    eq(containers.status, "active"),
+    sql`lower(${containers.name}) = lower(${name})`,
+  );
+  await db()
+    .insert(containers)
+    .select(
+      sql`SELECT ${id}, ${workspace.id}, ${input.kind}, ${name}, ${input.description}, ${input.outcome}, NULL, 'active', ${Date.now()}, ${Date.now()}
+        WHERE NOT EXISTS (SELECT 1 FROM ${containers} WHERE ${sameName})`,
+    );
+  const container = await db().select().from(containers).where(sameName).orderBy(containers.createdAt, containers.id).get();
+  if (!container) throw notFound("Container");
+  return { container, created: container.id === id };
 }
 
 export async function getContainer(access: Access, id: string): Promise<Container> {
