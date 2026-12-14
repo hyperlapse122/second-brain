@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "b106913b-c5c1-447b-88d6-63e8a11f4a70",
+  "id": "0e005a5f-b689-4b88-8510-552fa710f2fc",
   "prevId": "79c4b69d-e69d-4fb3-829a-ad01af5e446d",
   "tables": {
     "access_tokens": {
@@ -316,6 +316,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "source_deprecated": {
+          "name": "source_deprecated",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
         }
       },
       "indexes": {

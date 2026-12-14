@@ -5,7 +5,8 @@ import type { Access } from "./access.ts";
 import { linkNotes } from "./links.ts";
 import { MAX_CONTENT_CHARS, captureNote, getNoteDetail, loadNote, transitionNote, updateNote } from "./notes.ts";
 import { recall } from "./recall.ts";
-import { MAIL_PROVIDERS } from "../../shared/enums.ts";
+import { isMailSource } from "../../shared/enums.ts";
+import { readNoteOriginal } from "./mail-original.ts";
 
 const noteId = z.string().min(1).max(64);
 const reason = z.string().min(1).max(200).describe("One short sentence, in the owner's language, saying why this change is needed");
@@ -77,7 +78,7 @@ function getNoteTool(access: Access) {
       tags: note.tags,
       updatedAt: new Date(note.updatedAt).toISOString(),
       content: note.content,
-      ...(MAIL_PROVIDERS.has(note.source) ? { mail: "This note is a summary. Call read_original_mail for the email itself." } : {}),
+      ...(isMailSource(note.source) ? { mail: "This note is a summary. Call read_original_mail for the email itself." } : {}),
       links: links.map((l) => ({ type: l.type, direction: l.sourceId === id ? "out" : "in", id: l.other.id, title: l.other.title })),
     };
   });
@@ -87,18 +88,11 @@ function readOriginalMailTool(access: Access) {
   return toolDefinition({
     name: "read_original_mail",
     description:
-      "Read the original email behind a mail note, attachments included, fetched from the mailbox now. Mail notes store only a summary; call this when the answer needs the email's exact wording or details. A long email comes in windows: call again with `offset` set to the returned `nextOffset`.",
-    inputSchema: z.object({ id: noteId, offset: z.number().int().min(0).optional() }),
-  }).server(async ({ id, offset }) => {
-    try {
-      const { readNoteOriginal } = await import("../integrations/mail/original.ts");
-      const read = await readNoteOriginal(access, id, { offset });
-      if (read.state === "none") return { error: "This note was not made from an email." };
-      if (read.state === "gone") return { error: "The mailbox no longer has this email; the note is now deprecated. Only its summary remains." };
-      return read;
-    } catch (error) {
-      return { error: `The mailbox could not be read: ${error instanceof Error ? error.message : String(error)}` };
-    }
+      "Read the original email behind a mail note, attachments included, fetched from the mailbox now. Mail notes store only a summary; call this when the answer needs the email's exact wording or details.",
+    inputSchema: z.object({ id: noteId }),
+  }).server(async ({ id }) => {
+    const original = await readNoteOriginal(access, id);
+    return original.found ? { text: original.text, url: original.url } : { error: original.message };
   });
 }
 

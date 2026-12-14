@@ -2,8 +2,8 @@ import type { Email } from "postal-mime";
 import { z } from "zod";
 import { readCapped } from "../lib/read-capped.ts";
 import { mailContext } from "./mail/context.ts";
-import { captureMail, parseMail } from "./mail/pipeline.ts";
-import { reconcileMail } from "./mail/reconcile.ts";
+import { parseMail } from "./mail/pipeline.ts";
+import { mirrorMail, reconcileMail } from "./mail/sync.ts";
 import { m365ConfigSchema, M365Tokens, parseM365Secret, SigninRequiredError } from "./m365-auth.ts";
 import {
   advance,
@@ -21,7 +21,7 @@ import {
   type GraphPage,
 } from "./m365-graph.ts";
 import { itemProgress } from "./progress.ts";
-import { MAX_ITEMS_PER_RUN, timeoutSignal, type MailLocation, type MailRef, type MailSource, type Provider, type SourceContext } from "./types.ts";
+import { MAX_ITEMS_PER_RUN, timeoutSignal, type MailLocation, type MailPresence, type MailRef, type MailSource, type Provider, type SourceContext } from "./types.ts";
 
 class GraphError extends Error {}
 
@@ -37,9 +37,14 @@ const locatorSchema = z.object({ id: z.string().min(1) });
 /** The id an external id carries when the mail had no Message-ID header. */
 const graphIdOf = (externalId: string) => (externalId.startsWith("m365:") ? externalId.slice("m365:".length) : null);
 
-/** One signed-in Graph session: reads new mail for the sync, and reads originals back for the brain. */
+/**
+ * One signed-in Graph session. The sync lists and reads new mail through `json` and `mail`; the `MailSource` side
+ * finds a mirrored mail again by its immutable id. Graph keeps no session open, so `close` has nothing to do.
+ */
 export class GraphMailSource implements MailSource {
   private deletedItems: Promise<string | null> | undefined;
+  /** Entries `locate` saw, so `read` can fall back to a preview for a message too large to download. */
+  private readonly seen = new Map<string, GraphMessage>();
 
   constructor(private readonly tokens: M365Tokens) {}
 
@@ -62,10 +67,11 @@ export class GraphMailSource implements MailSource {
     return response ? ((await response.json()) as T) : null;
   }
 
-  /** The whole message, or a stand-in made from its list entry when it is too large to download. */
-  async mail(message: GraphMessage): Promise<Email> {
+  /** The whole message, or a stand-in made from its list entry when it is too large to download. Null on 404. */
+  async mail(message: GraphMessage): Promise<Email | null> {
     const response = await this.call(mimeUrl(message.id));
-    const mime = response ? await readCapped(response, MAX_MIME_BYTES) : null;
+    if (!response) return null;
+    const mime = await readCapped(response, MAX_MIME_BYTES);
     return mime ? parseMail(mime) : previewMail(message);
   }
 
@@ -77,34 +83,22 @@ export class GraphMailSource implements MailSource {
     return (this.deletedItems ??= this.json<{ id: string }>(DELETED_ITEMS_URL).then((folder) => folder?.id ?? null));
   }
 
-  /** The message as it is now, or null when it is gone or sits in Deleted Items. */
-  private async find(ref: MailRef): Promise<GraphMessage | null> {
-    const id = locatorSchema.safeParse(ref.locator).data?.id ?? graphIdOf(ref.externalId);
-    const message = id
-      ? await this.json<GraphMessage>(messageUrl(id))
+  async locate(ref: MailRef): Promise<MailPresence> {
+    const stored = locatorSchema.safeParse(ref.locator).data?.id;
+    // A mail mirrored without a Message-ID before ids were immutable is known by an id that a move changes.
+    const legacy = stored ? null : graphIdOf(ref.externalId);
+    const message = stored ?? legacy
+      ? await this.json<GraphMessage>(messageUrl((stored ?? legacy)!))
       : ((await this.json<GraphPage>(byInternetIdUrl(ref.externalId)))?.value?.[0] ?? null);
-    if (!message) return null;
-    return message.parentFolderId && message.parentFolderId === (await this.deletedItemsId()) ? null : message;
+    if (!message) return legacy ? { state: "unknown" } : { state: "gone" };
+    if (message.parentFolderId && message.parentFolderId === (await this.deletedItemsId())) return { state: "gone" };
+    this.seen.set(message.id, message);
+    return { state: "present", at: this.location(message) };
   }
 
-  async read(ref: MailRef): Promise<{ mail: Email; at: MailLocation } | null> {
-    const message = await this.find(ref);
-    return message ? { mail: await this.mail(message), at: this.location(message) } : null;
-  }
-
-  async probe(refs: readonly MailRef[]): Promise<Map<string, MailLocation | null>> {
-    const seen = new Map<string, MailLocation | null>();
-    for (const ref of refs) {
-      try {
-        const message = await this.find(ref);
-        seen.set(ref.externalId, message ? this.location(message) : null);
-      } catch (error) {
-        // A sign-in that is gone stops the whole check; anything else only skips this mail until the next run.
-        if (error instanceof SigninRequiredError) throw error;
-        console.error("Graph check failed", error instanceof Error ? error.message : error);
-      }
-    }
-    return seen;
+  async read(at: MailLocation): Promise<Email | null> {
+    const { id } = locatorSchema.parse(at.locator);
+    return this.mail(this.seen.get(id) ?? { id, receivedDateTime: "" });
   }
 
   async close(): Promise<void> {}
@@ -125,9 +119,7 @@ export const provider: Provider = {
     return { label: config.upn ?? config.tenantId };
   },
 
-  async openMailSource(ctx) {
-    return openSource(ctx);
-  },
+  openMailSource: async (ctx) => openSource(ctx),
 
   async sync(ctx) {
     const { integration, config: raw, cursor: rawCursor, mirror, now, saveCursor } = ctx;
@@ -143,21 +135,8 @@ export const provider: Provider = {
       const externalId = externalIdOf(message);
       if (!(await mirror.has(externalId))) {
         const kept = await progress.run({ ...cursor }, message.id, async () => {
-          const at = source.location(message);
-          const capture = await captureMail(await source.mail(message), mail, { id: externalId, url: at.url });
-          if (!capture) return false;
-          await mirror.upsert({
-            externalId,
-            version: "1",
-            title: capture.title,
-            content: capture.content,
-            original: capture.original,
-            externalUrl: at.url,
-            locator: at.locator,
-            tags: capture.tags,
-            createdAt: capture.sentAt && capture.sentAt <= now ? capture.sentAt : undefined,
-          });
-          return true;
+          const read = await source.mail(message);
+          return read ? mirrorMail(mirror, read, mail, { externalId, at: source.location(message), now }) : false;
         });
         if (kept === true) created++;
       }

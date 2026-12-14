@@ -127,6 +127,12 @@ export class ImapSession {
     return { uidValidity: parseUidValidity(reply) };
   }
 
+  /** Like `examine`, but a mailbox the server refuses (deleted, renamed) is null instead of an error. */
+  async tryExamine(mailbox: string): Promise<{ uidValidity: number } | null> {
+    const reply = await this.command(`EXAMINE ${quote(mailbox)}`);
+    return reply.status === "OK" ? { uidValidity: parseUidValidity(reply) } : null;
+  }
+
   async logout(): Promise<void> {
     try {
       await this.command("LOGOUT");

@@ -1,9 +1,10 @@
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { integrationItems, notes, type Integration, type NoteKind } from "../db/schema.ts";
 import { ownerAccess } from "../domain/access.ts";
 import { captureNote, trashNote, updateNote, writeNote } from "../domain/notes.ts";
-import type { MailLocation, MailRef } from "./types.ts";
+import { presenceChange } from "./mail/presence.ts";
+import type { MailPresence, MailRef } from "./types.ts";
 
 export interface MirrorItem {
   externalId: string;
@@ -91,56 +92,36 @@ export class Mirror {
       .where(and(eq(integrationItems.integrationId, this.integration.id), eq(integrationItems.externalId, externalId)));
   }
 
-  /** The mirrored mails that have gone longest without a check, never-checked ones first. Mails already gone are left out. */
+  /** The mirrored mails that have gone longest without a check, never-checked ones first. Gone ones stay in the rotation, so a restored mail is noticed. */
   async stalest(limit: number): Promise<MailRef[]> {
     return db()
       .select({ externalId: integrationItems.externalId, locator: integrationItems.locator })
       .from(integrationItems)
-      .where(and(eq(integrationItems.integrationId, this.integration.id), isNull(integrationItems.goneAt)))
+      .where(eq(integrationItems.integrationId, this.integration.id))
       .orderBy(asc(integrationItems.checkedAt))
       .limit(limit);
   }
 
   /**
-   * Records that the source still has the item, where it is now, and the page that opens it. A note this mirror
-   * deprecated because the item was gone comes back as canonical. Running it twice changes nothing more.
+   * Records one presence check: the mail's new place and link, or that it is gone, deprecating its note; a mail that
+   * comes back restores a note this mirror deprecated. The note is written before the row, so a run that fails in
+   * between repeats the whole change next time.
    */
-  async markPresent(externalId: string, at: MailLocation, now = Date.now()): Promise<void> {
+  async recordPresence(externalId: string, presence: MailPresence, now = Date.now()): Promise<void> {
     const existing = await this.find(externalId);
     if (!existing) return;
     const note = await db().select().from(notes).where(eq(notes.id, existing.noteId)).get();
-    if (note && !note.deletedAt) {
-      if (at.url && at.url !== note.externalUrl) await db().update(notes).set({ externalUrl: at.url }).where(eq(notes.id, note.id));
-      if (existing.goneAt && note.status === "deprecated") await writeNote(this.access, note, { status: "canonical" }, "source-restored");
+    const live = note && !note.deletedAt ? note : null;
+    const change = presenceChange(existing, live?.status ?? null, presence, now);
+    if (live && change.at?.url && change.at.url !== live.externalUrl) {
+      await db().update(notes).set({ externalUrl: change.at.url }).where(eq(notes.id, live.id));
     }
-    // Cleared last: a run that fails above still sees the item as gone, and restores the note next time.
+    if (live && change.note) {
+      await writeNote(this.access, live, { status: change.note === "deprecate" ? "deprecated" : "canonical" }, change.note === "deprecate" ? "source-deleted" : "source-restored");
+    }
     await db()
       .update(integrationItems)
-      .set({ locator: at.locator, checkedAt: now, goneAt: null })
-      .where(and(eq(integrationItems.integrationId, this.integration.id), eq(integrationItems.externalId, externalId)));
-  }
-
-  /**
-   * Records that the source no longer has the item, and deprecates its note: the summary stays, but the original it
-   * points to is gone. The first check that saw it gone keeps its stamp, so a repeat changes nothing.
-   */
-  async markGone(externalId: string, now = Date.now()): Promise<void> {
-    const existing = await this.find(externalId);
-    if (!existing || existing.goneAt) return;
-    const note = await db().select().from(notes).where(eq(notes.id, existing.noteId)).get();
-    if (note && !note.deletedAt && note.status === "canonical") await writeNote(this.access, note, { status: "deprecated" }, "source-deleted");
-    // Stamped last: a run that fails above leaves the item unmarked, so the next check deprecates the note again.
-    await db()
-      .update(integrationItems)
-      .set({ checkedAt: now, goneAt: now })
-      .where(and(eq(integrationItems.integrationId, this.integration.id), eq(integrationItems.externalId, externalId)));
-  }
-
-  /** Records a check that could not tell, so the item goes to the back of the queue instead of blocking it. */
-  async markChecked(externalId: string, now = Date.now()): Promise<void> {
-    await db()
-      .update(integrationItems)
-      .set({ checkedAt: now })
+      .set(change.item)
       .where(and(eq(integrationItems.integrationId, this.integration.id), eq(integrationItems.externalId, externalId)));
   }
 

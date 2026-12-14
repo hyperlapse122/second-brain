@@ -36,8 +36,11 @@ export type LinkType = (typeof LINK_TYPES)[number];
 export const LINK_PROVENANCES = ["explicit", "inferred"] as const;
 
 export const INTEGRATION_PROVIDERS = ["notion", "ical", "imap", "m365"] as const;
+export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
 /** The providers whose notes stand for a mail in a mailbox: they store a summary and read the original back. */
-export const MAIL_PROVIDERS: ReadonlySet<string> = new Set<(typeof INTEGRATION_PROVIDERS)[number]>(["imap", "m365"]);
+export const MAIL_PROVIDERS = ["imap", "m365"] as const satisfies readonly IntegrationProvider[];
+/** Whether a note's `source` is a mailbox, so its content is a summary of an email. */
+export const isMailSource = (source: string): boolean => (MAIL_PROVIDERS as readonly string[]).includes(source);
 /** How the ingest agent got a note source. */
 export const SOURCE_VIAS = ["web", "mcp"] as const;
 export type SourceVia = (typeof SOURCE_VIAS)[number];

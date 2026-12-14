@@ -28,14 +28,19 @@ export interface GraphMessage {
 export interface GraphCursor {
   since: string;
   atSince: string[];
+  /** Ids in `atSince` are immutable ids. A cursor saved before holds regular ids, which a listing no longer returns. */
+  ids: "immutable";
 }
 
 export const toGraphTime = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
 export function readCursor(raw: Record<string, unknown>, now: number): GraphCursor {
   const since = typeof raw.since === "string" && Number.isFinite(Date.parse(raw.since)) ? raw.since : null;
-  if (!since) return { since: toGraphTime(now - FIRST_RUN_LOOKBACK_DAYS * DAY), atSince: [] };
-  return { since, atSince: Array.isArray(raw.atSince) ? raw.atSince.filter((id): id is string => typeof id === "string") : [] };
+  if (!since) return { since: toGraphTime(now - FIRST_RUN_LOOKBACK_DAYS * DAY), atSince: [], ids: "immutable" };
+  const atSince = Array.isArray(raw.atSince) ? raw.atSince.filter((id): id is string => typeof id === "string") : [];
+  // Regular ids cannot be matched against immutable ones. The old cursor's stamp was handled, so start just after it.
+  if (raw.ids !== "immutable" && atSince.length) return { since: toGraphTime(Date.parse(since) + 1000), atSince: [], ids: "immutable" };
+  return { since, atSince, ids: "immutable" };
 }
 
 /** The oldest unhandled messages first, so a backlog drains over several runs the way IMAP's UID order does. */
@@ -92,10 +97,10 @@ export async function listFresh(cursor: GraphCursor, limit: number, getPage: (ur
 }
 
 export function advance(cursor: GraphCursor, message: GraphMessage): GraphCursor {
-  if (message.receivedDateTime === cursor.since) return { since: cursor.since, atSince: [...cursor.atSince, message.id] };
+  if (message.receivedDateTime === cursor.since) return { ...cursor, atSince: [...cursor.atSince, message.id] };
   // Only ever forward: a message older than the cursor (a late arrival) must not rewind it.
   if (Date.parse(message.receivedDateTime) < Date.parse(cursor.since)) return cursor;
-  return { since: message.receivedDateTime, atSince: [message.id] };
+  return { ...cursor, since: message.receivedDateTime, atSince: [message.id] };
 }
 
 /** The Message-ID header, as an IMAP mailbox would carry it, so a mail has one identity whichever way it is read. */

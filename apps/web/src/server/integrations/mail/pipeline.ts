@@ -4,7 +4,7 @@ import { addr, mailBody, mailHeader, mailMeta, recipients } from "../mail-note.t
 import { isInlineImage, MAX_ATTACHMENT_BYTES, PROTECTED_LOCKED, readAttachments, TOO_LARGE, type AttachmentInput, type AttachmentOutcome, type MarkdownConverter } from "./attachments.ts";
 import { detectMip } from "./mip-detect.ts";
 import { decodeCodePage, type MipResolver, type RpmsgContents } from "./mip.ts";
-import { buildMailNote, buildMailOriginal } from "./note.ts";
+import { buildMailNote, buildMailOriginal, type MailLink } from "./note.ts";
 import type { MailPolicy } from "./policy.ts";
 import { rtfToText } from "./rtf.ts";
 import { summarizeMail, type MailSummarizer } from "./summary.ts";
@@ -31,12 +31,6 @@ export interface MailCapture {
   tags: string[];
   sentAt: number | null;
   decision: MailDecision;
-}
-
-/** How the note points back at the mail: its id, and a page that opens it when the provider has one. */
-export interface MailLink {
-  id: string;
-  url: string | null;
 }
 
 const NO_NAME = "(이름 없음)";
@@ -67,7 +61,7 @@ interface OpenedMail {
   meta: ReturnType<typeof mailMeta>;
   body: string;
   files: AttachmentInput[];
-  protectedMail?: "decrypted";
+  protectedMail?: "decrypted" | undefined;
   /** A protected mail that could not be opened; listed with the attachments. */
   locked: AttachmentOutcome[];
 }
@@ -98,8 +92,8 @@ async function readFiles({ files, locked }: OpenedMail, ctx: MailContext): Promi
   return [...locked, ...read];
 }
 
-const originalText = (mail: Email, opened: OpenedMail, attachments: AttachmentOutcome[]) =>
-  buildMailOriginal({ header: mailHeader(mail), body: opened.body, ...(opened.protectedMail ? { protectedMail: opened.protectedMail } : {}), attachments });
+const originalText = (header: string, { body, protectedMail }: OpenedMail, attachments: AttachmentOutcome[]) =>
+  buildMailOriginal({ header, body, protectedMail, attachments });
 
 /**
  * The part of a mail pipeline that both IMAP and Microsoft 365 share, after each has parsed its raw MIME: decrypt a
@@ -123,18 +117,13 @@ export async function captureMail(mail: Email, ctx: MailContext, link: MailLink)
   );
   if (!decision.keep) return null;
 
+  const header = mailHeader(mail);
   const attachments = await readFiles(opened, ctx);
-  const original = originalText(mail, opened, attachments);
+  const original = originalText(header, opened, attachments);
   const summary = await summarizeMail({ subject: opened.meta.title, body: opened.body, original }, ctx.summarize);
   return {
     title: opened.meta.title,
-    content: buildMailNote({
-      header: mailHeader(mail),
-      link,
-      summary,
-      ...(opened.protectedMail ? { protectedMail: opened.protectedMail } : {}),
-      attachments,
-    }),
+    content: buildMailNote({ header, link, summary, protectedMail: opened.protectedMail, attachments }),
     original,
     tags: decision.category ? ["email", `mail:${decision.category}`] : ["email"],
     sentAt: opened.meta.sentAt,
@@ -145,7 +134,7 @@ export async function captureMail(mail: Email, ctx: MailContext, link: MailLink)
 /** The whole mail as text, read again from its source: what `captureMail` summarized, without the triage. */
 export async function renderOriginal(mail: Email, ctx: MailContext): Promise<string> {
   const opened = await openMail(mail, ctx);
-  return originalText(mail, opened, await readFiles(opened, ctx));
+  return originalText(mailHeader(mail), opened, await readFiles(opened, ctx));
 }
 
 /** Parses raw RFC 822 bytes. Loaded on first use, because most syncs have nothing new to parse. */

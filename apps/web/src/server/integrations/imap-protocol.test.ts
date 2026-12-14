@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ImapSession, imapDate, parseFetch, parseSearch, quote, type Transport } from "./imap-protocol.ts";
+import { ImapSession, imapDate, parseFetch, parseList, parseSearch, quote, type Reply, type Transport } from "./imap-protocol.ts";
 
 const enc = new TextEncoder();
 
@@ -80,4 +80,15 @@ describe("helpers", () => {
   });
   it("formats IMAP dates", () => expect(imapDate(Date.UTC(2026, 2, 5))).toBe("5-Mar-2026"));
   it("refuses line breaks in arguments", () => expect(() => quote("a\r\nb")).toThrow());
+});
+
+describe("parseList", () => {
+  const reply = (lines: string[]): Reply => ({ status: "OK", text: "OK", untagged: lines.map((text) => ({ text, literals: [] })) });
+
+  it("reads quoted and atom names with their flags, and skips a name sent as a literal", () => {
+    expect(parseList(reply(['* LIST (\\HasNoChildren \\Archive) "." Archive', '* LIST (\\Noselect) NIL "Odd \\"name\\""', '* LIST () "/" {12}']))).toEqual([
+      { name: "Archive", flags: ["\\HasNoChildren", "\\Archive"] },
+      { name: 'Odd "name"', flags: ["\\Noselect"] },
+    ]);
+  });
 });

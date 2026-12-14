@@ -58,12 +58,15 @@ Building a Second Brain method:
       keeps the first 800 characters of the body. So a long mail never overflows a note.
     - **Originals on demand.** `integration_items.locator` keeps where the mailbox has the mail (an IMAP mailbox,
       UIDVALIDITY, and UID; an immutable Graph id). Enrichment, Ask's `read_original_mail`, and MCP `get` with
-      `original: true` read the mail back through the provider's `MailSource` and render it whole, in 30,000-character
-      windows for readers. The first enrichment after a sync gets the original in memory instead.
-    - **Deletion.** Each sync checks the 20 mirrored mails checked longest ago (`checked_at`). A mail the mailbox no
-      longer has deprecates its note and sets `gone_at`; a mail that comes back restores the note to canonical. IMAP
-      looks in INBOX and the `\All`/`\Archive` special-use mailboxes and counts a `\Deleted` or trashed mail as gone;
-      Graph counts a 404 or a message in Deleted Items as gone. A check that fails decides nothing.
+      `original: true` find the mail through the provider's `MailSource` and render it whole; the body and attachment
+      caps keep it under about 140,000 characters. Reading never changes a note. The first enrichment after a sync gets
+      the original in memory instead of reading the mailbox again.
+    - **Deletion.** Each sync checks the 20 mirrored mails checked longest ago (`checked_at`), gone ones included, and
+      sorts each into present, gone, or unknown. Gone deprecates the note and sets `source_deprecated`; a mail that
+      comes back restores only a note so marked, so a note the owner deprecated stays deprecated. IMAP follows a moved
+      mail by Message-ID through INBOX, archives, and every other folder, and calls it gone only when it is nowhere or
+      only in trash or junk; a mail it cannot search for everywhere is unknown. Graph calls a 404 or a message in
+      Deleted Items gone. Unknown changes nothing, and a session that throws ends the check for that run.
     - **Attachments.** With `attachments` on, `env.AI.toMarkdown` turns PDFs, Office files, images, and the like into
       text for the original (20,000 characters per file, 60,000 per mail). IMAP then fetches up to 10 MB per message
       instead of 256 KB, and Graph reads a message whole up to 10 MB; a larger one becomes a note from its preview.
@@ -187,7 +190,7 @@ integrations(id, provider: notion|ical|imap|m365, name, workspace_id, container_
              row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy), cursor JSON,
              status: active|error|paused|signin, last_synced_at, last_attempt_at, last_error, oauth_state UNIQUE,
              created_at)
-integration_items(integration_id, external_id, note_id, version, locator JSON, checked_at, gone_at)
+integration_items(integration_id, external_id, note_id, version, locator JSON, checked_at, gone_at, source_deprecated)
                   PK(integration_id, external_id), INDEX(note_id)
 push_subscriptions(id, endpoint UNIQUE, p256dh, auth, created_at, last_ok_at, fail_count)
 mcp_servers(id, name, url, auth_kind: headers|oauth, headers_enc (AES-GCM JSON), oauth_enc (AES-GCM JSON),

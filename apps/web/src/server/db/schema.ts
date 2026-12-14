@@ -197,8 +197,10 @@ export const integrationItems = sqliteTable(
     locator: text("locator", { mode: "json" }).$type<Record<string, unknown>>(),
     /** When the source last confirmed the original still exists. */
     checkedAt: timestamp("checked_at"),
-    /** When the source reported the original deleted; its note is then deprecated. */
+    /** When the source reported the original deleted. */
     goneAt: timestamp("gone_at"),
+    /** Set when this mirror deprecated the note because the original was gone, so only that deprecation is undone. */
+    sourceDeprecated: integer("source_deprecated", { mode: "boolean" }).notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.integrationId, t.externalId] }), index("integration_items_note").on(t.noteId)],
 );

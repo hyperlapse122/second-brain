@@ -4,7 +4,7 @@ import { z } from "zod";
 import { fastModel, hasLlm } from "../ai/llm.ts";
 import { db } from "../db/client.ts";
 import { INTEGRATION_PROVIDERS, NOTE_KINDS, containers, links, notes, type Note } from "../db/schema.ts";
-import { MAIL_PROVIDERS } from "../../shared/enums.ts";
+import { isMailSource } from "../../shared/enums.ts";
 import { readMailOriginal } from "../integrations/mail/original.ts";
 import { replaceNoteSources, type CollectedSource } from "../tools/sources.ts";
 import { openToolkit } from "../tools/toolkit.ts";
@@ -78,7 +78,7 @@ type Classification = z.infer<typeof Classification>;
  * the mailbox cannot be reached or no longer has the mail, the stored summary is what there is.
  */
 async function originalOf(note: Note): Promise<string | null> {
-  if (!MAIL_PROVIDERS.has(note.source)) return null;
+  if (!isMailSource(note.source)) return null;
   try {
     const read = await readMailOriginal(note.id);
     return read?.state === "found" ? read.text : null;
@@ -88,7 +88,7 @@ async function originalOf(note: Note): Promise<string | null> {
   }
 }
 
-async function classify(note: Note, nowIso: string, original: string | null): Promise<{ classification: Classification; sources: CollectedSource[] | null }> {
+async function classify(note: Note, nowIso: string, original: string | null, long: boolean): Promise<{ classification: Classification; sources: CollectedSource[] | null }> {
   const options = await db()
     .select({ id: containers.id, kind: containers.kind, name: containers.name, description: containers.description })
     .from(containers)
@@ -105,7 +105,6 @@ async function classify(note: Note, nowIso: string, original: string | null): Pr
           mcp: trust === "owner",
         });
   const armed = Boolean(toolkit && (toolkit.tools.length > 0 || toolkit.mcp));
-  const long = (original ?? note.content).length >= DISTILL_MIN_CHARS;
   const prompt = [
     `Current time: ${nowIso} (the owner lives in Asia/Seoul).`,
     "Classify this memory from a personal knowledge base organized with Tiago Forte's PARA method.",
@@ -121,11 +120,9 @@ async function classify(note: Note, nowIso: string, original: string | null): Pr
     "<note>",
     note.title ? `Title: ${note.title}` : "",
     note.externalUrl ? `Link: ${note.externalUrl}` : "",
-    original ? `Summary:\n${note.content.slice(0, CLASSIFY_CHARS)}` : note.content.slice(0, CLASSIFY_CHARS),
+    note.content.slice(0, CLASSIFY_CHARS),
     "</note>",
-    original
-      ? `<original_email>\nThe note summarizes this email. Take highlights from here, verbatim.\n${original.slice(0, ORIGINAL_CLASSIFY_CHARS)}\n</original_email>`
-      : "",
+    original ? `<original_email>\nThe note summarizes this email. Take highlights from here, verbatim.\n${original.slice(0, ORIGINAL_CLASSIFY_CHARS)}\n</original_email>` : "",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -192,17 +189,18 @@ export async function enrichNote(noteId: string, { force = false, original: give
   if (!note || note.deletedAt || (note.enrichState === "done" && !force)) return;
   try {
     const original = given ?? (await originalOf(note));
+    const long = (original ?? note.content).length >= DISTILL_MIN_CHARS;
     const changes: Partial<Note> = {};
     let sources: CollectedSource[] | null = null;
     if (hasLlm()) {
-      const result = await classify(note, new Date().toISOString(), original);
+      const result = await classify(note, new Date().toISOString(), original, long);
       const c = result.classification;
       sources = result.sources;
       if (!note.title) changes.title = c.title.slice(0, 200);
       if (note.kind === "note") changes.kind = c.kind;
       changes.tags = normalizeTags([...note.tags, ...c.tags]);
       if (note.dueAt === null && c.dueAt) changes.dueAt = parseIsoDate(c.dueAt);
-      const distill = (original ?? note.content).length >= DISTILL_MIN_CHARS || (sources?.length ?? 0) > 0;
+      const distill = long || (sources?.length ?? 0) > 0;
       if (distill && c.summary && (force || !note.summary)) {
         changes.summary = c.summary;
         changes.highlights = c.highlights.slice(0, 5);

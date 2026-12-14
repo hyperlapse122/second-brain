@@ -36,15 +36,20 @@ export interface MailLocation {
   url: string | null;
 }
 
-/** An open connection to one mailbox, for reading originals back and checking which mails still exist. */
+/**
+ * Whether a mailbox still has a mail. `unknown` is a check that could not tell (a mail known only by a UID that a new
+ * UIDVALIDITY voided, a folder the search did not reach), which must never count as gone.
+ */
+export type MailPresence = { state: "present"; at: MailLocation } | { state: "gone" } | { state: "unknown" };
+
+/**
+ * One open mailbox session. A sync reads new mail through it; the brain uses it to find a mirrored mail again and
+ * read its original. A thrown error means the session itself failed, so the caller stops using it.
+ */
 export interface MailSource {
-  /** The mail, parsed, or null when the mailbox no longer has it (deleted, or in the trash). */
-  read(ref: MailRef): Promise<{ mail: Email; at: MailLocation } | null>;
-  /**
-   * Where each mail is now; null for a mail the mailbox no longer has. A ref left out of the map could not be
-   * checked this time (a transient error), which is not the same as gone.
-   */
-  probe(refs: readonly MailRef[]): Promise<Map<string, MailLocation | null>>;
+  locate(ref: MailRef): Promise<MailPresence>;
+  /** The mail at a place `locate` returned, parsed; null when it moved away in between. */
+  read(at: MailLocation): Promise<Email | null>;
   close(): Promise<void>;
 }
 

@@ -34,28 +34,29 @@ afterEach(() => vi.unstubAllGlobals());
 describe("GraphMailSource", () => {
   it("counts a 404 and a message in Deleted Items as gone, and keeps the web link of one still filed", async () => {
     const calls = graph({ A: message("A", "inbox"), B: message("B", "trash") });
-    const seen = await new GraphMailSource(tokens).probe([
-      { externalId: "<A@x>", locator: { id: "A" } },
-      { externalId: "<B@x>", locator: { id: "B" } },
-      { externalId: "<C@x>", locator: { id: "C" } },
-    ]);
-    expect(seen.get("<A@x>")).toEqual({ locator: { id: "A" }, url: "https://outlook/A" });
-    expect(seen.get("<B@x>")).toBeNull();
-    expect(seen.get("<C@x>")).toBeNull();
+    const source = new GraphMailSource(tokens);
+    expect(await source.locate({ externalId: "<A@x>", locator: { id: "A" } })).toEqual({ state: "present", at: { locator: { id: "A" }, url: "https://outlook/A" } });
+    expect(await source.locate({ externalId: "<B@x>", locator: { id: "B" } })).toEqual({ state: "gone" });
+    expect(await source.locate({ externalId: "<C@x>", locator: { id: "C" } })).toEqual({ state: "gone" });
     expect(calls.every((c) => c.prefer === 'IdType="ImmutableId"')).toBe(true);
   });
 
   it("finds a mail mirrored before its id was kept by its Message-ID, and reads it whole", async () => {
     graph({ A: message("A", "archive") });
-    const read = await new GraphMailSource(tokens).read({ externalId: "<A@x>", locator: null });
-    expect(read?.at.locator).toEqual({ id: "A" });
-    expect(read?.mail.text?.trim()).toBe("body of A");
+    const source = new GraphMailSource(tokens);
+    const presence = await source.locate({ externalId: "<A@x>", locator: null });
+    if (presence.state !== "present") throw new Error("not found");
+    expect(presence.at.locator).toEqual({ id: "A" });
+    expect((await source.read(presence.at))?.text?.trim()).toBe("body of A");
   });
 
-  it("leaves a mail unchecked when Graph fails for another reason", async () => {
-    vi.spyOn(console, "error").mockImplementation(() => undefined);
+  it("cannot call a mail known only by a pre-immutable id gone, since a move changes that id", async () => {
+    graph({});
+    expect(await new GraphMailSource(tokens).locate({ externalId: "m365:old-regular-id", locator: null })).toEqual({ state: "unknown" });
+  });
+
+  it("throws on any other Graph failure, so the check stops instead of guessing", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({}, { status: 503 })));
-    const seen = await new GraphMailSource(tokens).probe([{ externalId: "<A@x>", locator: { id: "A" } }]);
-    expect(seen.size).toBe(0);
+    await expect(new GraphMailSource(tokens).locate({ externalId: "<A@x>", locator: { id: "A" } })).rejects.toThrow("503");
   });
 });
