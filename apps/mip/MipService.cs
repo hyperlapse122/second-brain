@@ -129,10 +129,17 @@ public sealed class MipService : IDisposable
             ApplicationName = "second-brain",
             ApplicationVersion = "1.0",
         };
-        var configuration = new MipConfiguration(appInfo, mipPath, Microsoft.InformationProtection.LogLevel.Warning, false, CacheStorageType.InMemory)
+        var configuration = new MipConfiguration(appInfo, mipPath, Microsoft.InformationProtection.LogLevel.Error, false, CacheStorageType.InMemory)
         {
             // A file count and size of zero turns the SDK's own log files off.
             LoggerConfigurationOverride = new LoggerConfiguration(0, 0, false),
+            // Keep telemetry and audit events off the disk.
+            DiagnosticOverride = new DiagnosticConfiguration
+            {
+                IsLocalCachingEnabled = false,
+                IsTraceLoggingEnabled = false,
+                IsMinimalTelemetryEnabled = true,
+            },
         };
         var context = MIP.CreateMipContext(configuration);
         var profile = await MIP.LoadFileProfileAsync(
