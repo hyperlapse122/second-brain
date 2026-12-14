@@ -55,7 +55,10 @@ export function AskHistory({ currentId, onNavigate }: { currentId: string; onNav
           variant="ghost"
           size="icon-sm"
           aria-label="새 대화"
-          onClick={() => void navigate({ to: "/ask", search: newThreadSearch, replace: true })}
+          onClick={() => {
+            onNavigate?.();
+            void navigate({ to: "/ask", search: newThreadSearch, replace: true });
+          }}
         >
           <PlusIcon />
         </Button>
