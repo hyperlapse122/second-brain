@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Spinner } from "@/components/ui/spinner";
 import { workspacesQuery } from "@/lib/queries";
 import { deleteIntegrationFn, listIntegrationsFn, pauseIntegrationFn, startM365LoginFn, syncIntegrationFn } from "@/server/fns/integrations";
+import { isM365Provider } from "@/shared/enums";
 import { PROVIDER_LABEL } from "./add-integration";
 import { MailSettings } from "./mail-settings";
 
@@ -67,7 +68,7 @@ export function IntegrationList() {
               ) : null}
               {item.mail ? <MailSettings key={item.id} item={{ id: item.id, name: item.name, mail: item.mail }} /> : null}
               <div className="flex flex-wrap gap-2">
-                {item.provider === "m365" ? (
+                {isM365Provider(item.provider) ? (
                   <Button size="sm" variant={item.status === "signin" ? "default" : "outline"} disabled={login.isPending && login.variables === item.id} onClick={() => login.mutate(item.id)}>
                     {login.isPending && login.variables === item.id ? <Spinner /> : null}
                     {item.status === "signin" ? "로그인" : "다시 로그인"}
