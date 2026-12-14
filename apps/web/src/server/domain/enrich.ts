@@ -109,8 +109,8 @@ export function toSuggestion(
 
 /**
  * New containers other unfiled notes already propose, so one topic is proposed under one name and created once. A note
- * that may use tools sees only proposals made for notes it is no less trusted than, so text a mail planted in a proposal
- * never reaches a prompt that can call the owner's tools.
+ * that may use tools skips proposals made for untrusted notes, so text a mail planted in a proposal never reaches a
+ * prompt that can call tools.
  */
 async function pendingProposals(note: Note): Promise<Array<{ kind: string; name: string }>> {
   const rows = await db()
