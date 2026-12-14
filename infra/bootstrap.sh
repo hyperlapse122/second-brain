@@ -33,7 +33,7 @@ mint second-brain-terraform \
   "$(ids "Zone Read" "Workers Routes Write")" >"$dir/.cf-token"
 
 ci="$(mint second-brain-ci \
-  "$(ids "Workers Scripts Write" "D1 Write" "Workers KV Storage Read" "Vectorize Read" "Account Settings Read" "Email Routing Account Rules Read")" \
+  "$(ids "Workers Scripts Write" "Workers Containers Write" "D1 Write" "Workers KV Storage Read" "Vectorize Read" "Account Settings Read" "Email Routing Account Rules Read")" \
   "$(ids "Zone Read" "Workers Routes Write" "Email Routing Rules Write")")"
 printf 'ci_api_token = "%s"\n' "$ci" >"$dir/ci-token.auto.tfvars"
 echo "Wrote $dir/.cf-token and $dir/ci-token.auto.tfvars" >&2
