@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import type { ModelMessage } from "@tanstack/ai";
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import {
   CONTAINER_KINDS,
@@ -295,6 +296,27 @@ export const mcpGrants = sqliteTable(
     updatedAt: timestamp("updated_at").notNull().default(now),
   },
   (t) => [primaryKey({ columns: [t.userId, t.clientId] })],
+);
+
+// Ask conversations survive a reload and reach another device through D1, not browser storage.
+export const askThreads = sqliteTable("ask_threads", {
+  id: text("id").primaryKey(),
+  title: text("title").notNull().default(""),
+  createdAt: timestamp("created_at").notNull().default(now),
+  updatedAt: timestamp("updated_at").notNull().default(now),
+});
+
+// One row per message, not one JSON column per thread: a long transcript must never grow into a single D1 statement.
+export const askMessages = sqliteTable(
+  "ask_messages",
+  {
+    threadId: text("thread_id")
+      .notNull()
+      .references(() => askThreads.id, { onDelete: "cascade" }),
+    seq: integer("seq").notNull(),
+    message: text("message", { mode: "json" }).$type<ModelMessage>().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.threadId, t.seq] })],
 );
 
 export type Workspace = typeof workspaces.$inferSelect;

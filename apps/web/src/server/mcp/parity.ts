@@ -77,6 +77,12 @@ export const SERVER_FN_PARITY: Record<string, Parity> = {
   listTokensFn: { tool: "list_tokens" },
   createTokenFn: { tool: "create_token" },
   revokeTokenFn: { tool: "revoke_token" },
+  listAskThreadsFn: {
+    excluded: "Owner-session only: the thread list indexes the owner's dashboard conversations, and an MCP `ask` call is ephemeral with no thread of its own.",
+  },
+  deleteAskThreadFn: {
+    excluded: "Owner-session only: deleting a conversation would reach into the owner's dashboard transcripts, which no delegated client owns.",
+  },
 };
 
 export const API_ROUTE_PARITY: Record<string, Parity> = {

@@ -4,6 +4,16 @@ import { isSessionValid } from "@/server/lib/session";
 export const Route = createFileRoute("/api/chat")({
   server: {
     handlers: {
+      // Mount-time hydrate for the server-authoritative client: the transcript lives in D1, not browser storage.
+      GET: async ({ request }) => {
+        if (!(await isSessionValid(request))) return Response.json({ error: "Sign in first" }, { status: 401 });
+        const [{ reconstructChat }, { askPersistence }] = await Promise.all([
+          import("@tanstack/ai-persistence"),
+          import("@/server/ai/ask-persistence"),
+        ]);
+        // This brain has one owner, so the session gate above is the authorization boundary; thread ids are UUIDs.
+        return reconstructChat(askPersistence(), request, { authorize: () => true });
+      },
       POST: async ({ request }) => {
         if (!(await isSessionValid(request))) return Response.json({ error: "Sign in first" }, { status: 401 });
 

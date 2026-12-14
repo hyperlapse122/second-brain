@@ -1,4 +1,5 @@
 import { queryOptions, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { listAskThreadsFn } from "@/server/fns/ask";
 import { getBriefFn } from "@/server/fns/brief";
 import { listNotesFn, getNoteFn, noteHistoryFn } from "@/server/fns/notes";
 import { getContainerFn, listContainersFn, listWorkspacesFn } from "@/server/fns/organize";
@@ -33,6 +34,8 @@ export const reviewsQuery = (workspace?: string) =>
   queryOptions({ queryKey: ["reviews", workspace ?? "all"], queryFn: () => listReviewsFn({ data: { workspace } }) });
 
 export type RecallFilter = Omit<Parameters<typeof recallFn>[0]["data"], "query" | "limit">;
+
+export const askThreadsQuery = () => queryOptions({ queryKey: ["ask-threads"], queryFn: () => listAskThreadsFn() });
 
 export const recallQuery = (query: string, filter: RecallFilter = {}) =>
   queryOptions({
