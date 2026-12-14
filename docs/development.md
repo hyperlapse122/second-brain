@@ -67,3 +67,16 @@ the other way round.
 ## Checks
 
 From `apps/web`: `pnpm typecheck` (it generates the Worker types first), `pnpm test`, and `pnpm exec cf build`.
+
+## Schema changes
+
+Generate a migration with `pnpm exec drizzle-kit generate` from `apps/web`. On a push to `main`, CI applies the
+migrations first and deploys the new Worker second. Between those steps the old Worker runs on the new schema, and
+Drizzle names every column it selects. A migration must therefore leave everything the deployed Worker reads in place.
+
+- **Add** columns and tables in the same release as the code that uses them.
+- **Remove or rename** a column or table in a later release, after the deployed Worker has stopped reading it.
+
+`pnpm test` fails on a migration that contains `DROP COLUMN`, `DROP TABLE`, or `RENAME` unless the file has a
+`-- contract:` line that says why the deployed Worker no longer reads what it removes. Because every migration keeps
+the old Worker working, a failed Deploy step leaves the site up on the old Worker. Fix the cause and rerun the workflow.
