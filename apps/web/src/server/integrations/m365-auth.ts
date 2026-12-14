@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { toBase64Url } from "../lib/crypto.ts";
 import { mailPolicySchema } from "./mail/policy.ts";
 import type { PatchSecret } from "./secret.ts";
 
@@ -150,4 +151,27 @@ export class M365Tokens {
     }
     return issued.access_token;
   }
+}
+
+/** PKCE S256: the challenge is the base64url SHA-256 of the verifier (RFC 7636). */
+export async function pkceChallenge(verifier: string): Promise<string> {
+  return toBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+}
+
+export function buildAuthorizeUrl(input: { tenantId: string; clientId: string; redirectUri: string; state: string; challenge: string; loginHint?: string }): string {
+  const url = new URL(authorityUrl(input.tenantId, "authorize"));
+  url.search = new URLSearchParams({
+    client_id: input.clientId,
+    response_type: "code",
+    redirect_uri: input.redirectUri,
+    response_mode: "query",
+    scope: LOGIN_SCOPE,
+    state: input.state,
+    code_challenge: input.challenge,
+    code_challenge_method: "S256",
+    // 다시 로그인 really asks again (another account, new consent) instead of quietly reusing the browser's session.
+    prompt: "select_account",
+    ...(input.loginHint ? { login_hint: input.loginHint } : {}),
+  }).toString();
+  return url.href;
 }

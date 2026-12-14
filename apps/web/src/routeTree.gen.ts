@@ -31,6 +31,7 @@ import { Route as AppSettingsIntegrationsRouteImport } from './routes/_app/setti
 import { Route as AppSettingsNotificationsRouteImport } from './routes/_app/settings.notifications'
 import { Route as AppSettingsTokensRouteImport } from './routes/_app/settings.tokens'
 import { Route as AppSettingsToolsRouteImport } from './routes/_app/settings.tools'
+import { Route as ApiIntegrationOauthCallbackRouteImport } from './routes/api/integration-oauth.callback'
 import { Route as ApiMcpOauthCallbackRouteImport } from './routes/api/mcp-oauth.callback'
 import { Route as ApiMcpOauthClientMetadataRouteImport } from './routes/api/mcp-oauth.client-metadata'
 
@@ -144,6 +145,12 @@ const AppSettingsToolsRoute = AppSettingsToolsRouteImport.update({
   path: '/tools',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const ApiIntegrationOauthCallbackRoute =
+  ApiIntegrationOauthCallbackRouteImport.update({
+    id: '/api/integration-oauth/callback',
+    path: '/api/integration-oauth/callback',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiMcpOauthCallbackRoute = ApiMcpOauthCallbackRouteImport.update({
   id: '/api/mcp-oauth/callback',
   path: '/api/mcp-oauth/callback',
@@ -175,6 +182,7 @@ export interface FileRoutesByFullPath {
   '/settings/notifications': typeof AppSettingsNotificationsRoute
   '/settings/tokens': typeof AppSettingsTokensRoute
   '/settings/tools': typeof AppSettingsToolsRoute
+  '/api/integration-oauth/callback': typeof ApiIntegrationOauthCallbackRoute
   '/api/mcp-oauth/callback': typeof ApiMcpOauthCallbackRoute
   '/api/mcp-oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
   '/notes/': typeof AppNotesIndexRoute
@@ -199,6 +207,7 @@ export interface FileRoutesByTo {
   '/settings/notifications': typeof AppSettingsNotificationsRoute
   '/settings/tokens': typeof AppSettingsTokensRoute
   '/settings/tools': typeof AppSettingsToolsRoute
+  '/api/integration-oauth/callback': typeof ApiIntegrationOauthCallbackRoute
   '/api/mcp-oauth/callback': typeof ApiMcpOauthCallbackRoute
   '/api/mcp-oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
   '/notes': typeof AppNotesIndexRoute
@@ -226,6 +235,7 @@ export interface FileRoutesById {
   '/_app/settings/notifications': typeof AppSettingsNotificationsRoute
   '/_app/settings/tokens': typeof AppSettingsTokensRoute
   '/_app/settings/tools': typeof AppSettingsToolsRoute
+  '/api/integration-oauth/callback': typeof ApiIntegrationOauthCallbackRoute
   '/api/mcp-oauth/callback': typeof ApiMcpOauthCallbackRoute
   '/api/mcp-oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
   '/_app/notes/': typeof AppNotesIndexRoute
@@ -253,6 +263,7 @@ export interface FileRouteTypes {
     | '/settings/notifications'
     | '/settings/tokens'
     | '/settings/tools'
+    | '/api/integration-oauth/callback'
     | '/api/mcp-oauth/callback'
     | '/api/mcp-oauth/client-metadata'
     | '/notes/'
@@ -277,6 +288,7 @@ export interface FileRouteTypes {
     | '/settings/notifications'
     | '/settings/tokens'
     | '/settings/tools'
+    | '/api/integration-oauth/callback'
     | '/api/mcp-oauth/callback'
     | '/api/mcp-oauth/client-metadata'
     | '/notes'
@@ -303,6 +315,7 @@ export interface FileRouteTypes {
     | '/_app/settings/notifications'
     | '/_app/settings/tokens'
     | '/_app/settings/tools'
+    | '/api/integration-oauth/callback'
     | '/api/mcp-oauth/callback'
     | '/api/mcp-oauth/client-metadata'
     | '/_app/notes/'
@@ -316,6 +329,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   ApiChatRoute: typeof ApiChatRoute
   ApiExportRoute: typeof ApiExportRoute
+  ApiIntegrationOauthCallbackRoute: typeof ApiIntegrationOauthCallbackRoute
   ApiMcpOauthCallbackRoute: typeof ApiMcpOauthCallbackRoute
   ApiMcpOauthClientMetadataRoute: typeof ApiMcpOauthClientMetadataRoute
 }
@@ -476,6 +490,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsToolsRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/api/integration-oauth/callback': {
+      id: '/api/integration-oauth/callback'
+      path: '/api/integration-oauth/callback'
+      fullPath: '/api/integration-oauth/callback'
+      preLoaderRoute: typeof ApiIntegrationOauthCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/mcp-oauth/callback': {
       id: '/api/mcp-oauth/callback'
       path: '/api/mcp-oauth/callback'
@@ -551,6 +572,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   ApiChatRoute: ApiChatRoute,
   ApiExportRoute: ApiExportRoute,
+  ApiIntegrationOauthCallbackRoute: ApiIntegrationOauthCallbackRoute,
   ApiMcpOauthCallbackRoute: ApiMcpOauthCallbackRoute,
   ApiMcpOauthClientMetadataRoute: ApiMcpOauthClientMetadataRoute,
 }

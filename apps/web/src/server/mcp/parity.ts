@@ -7,6 +7,9 @@ const browserOnly = "Browser-only: tied to a device or a login session, which an
 const mcpServers =
   "Owner-session only: an MCP server entry holds the owner's credentials for another system and decides what unattended ingest may call there, so a delegated client must not add, widen, or read one.";
 
+const integrationLogin =
+  "Owner-session only: signing in to Microsoft 365 happens in the owner's browser, and the resulting tokens grant mailbox access that a delegated client must not start or redirect.";
+
 export const SERVER_FN_PARITY: Record<string, Parity> = {
   getToolsStatusFn: { excluded: mcpServers },
   createMcpServerFn: { excluded: mcpServers },
@@ -29,6 +32,7 @@ export const SERVER_FN_PARITY: Record<string, Parity> = {
   syncIntegrationFn: { tool: "sync_integration" },
   pauseIntegrationFn: { tool: "set_integration_paused" },
   deleteIntegrationFn: { tool: "delete_integration" },
+  startM365LoginFn: { excluded: integrationLogin },
   getInboundSettingsFn: { tool: "get_inbound_email" },
   saveInboundSettingsFn: { tool: "set_inbound_email" },
   listNotesFn: { tool: "list_recent" },
@@ -70,6 +74,7 @@ export const API_ROUTE_PARITY: Record<string, Parity> = {
   chat: { tool: "ask" },
   export: { tool: "export_brain" },
   "mcp-oauth.client-metadata": { excluded: "Public CIMD JSON that remote OAuth servers fetch; it carries no data from the brain." },
+  "integration-oauth.callback": { excluded: "Browser-only: the OAuth redirect that finishes the owner's Microsoft 365 sign-in." },
   "mcp-oauth.callback": { excluded: "Browser-only: the OAuth redirect that finishes the owner's sign-in to a remote MCP server." },
 };
 

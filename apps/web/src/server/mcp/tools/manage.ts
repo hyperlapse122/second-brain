@@ -68,7 +68,7 @@ export function registerManageTools({ access, tool }: ToolContext): void {
     "list_integrations",
     {
       title: "List integrations",
-      description: "List connected external sources (Notion, iCal feeds, IMAP mailboxes) that mirror into notes: provider, target workspace, status, last sync, and last error. Owner-only. Credentials are never returned.",
+      description: "List connected external sources (Notion, iCal feeds, IMAP and Microsoft 365 mailboxes) that mirror into notes: provider, target workspace, status, last sync, and last error. Owner-only. Credentials are never returned.",
       input: z.object({}),
       manage: true,
     },
@@ -85,14 +85,14 @@ export function registerManageTools({ access, tool }: ToolContext): void {
     {
       title: "Connect an integration",
       description:
-        "Connect an external source that mirrors into notes of one workspace: notion (secret = integration token), ical (secret = the feed URL), or imap (secret = the mailbox password; config needs host, port, username). Owner-only. The credential is passed in this tool call's arguments, so it appears in the conversation transcript; only call this when the user has chosen to hand it over. The credential is validated against the live service before saving. Run sync_integration afterward for a first import.",
+        "Connect an external source that mirrors into notes of one workspace: notion (secret = integration token), ical (secret = the feed URL), imap (secret = the mailbox password; config needs host, port, username), or m365 (Microsoft 365 / Outlook mail; no secret, config needs tenantId and clientId; the row starts as signin and the owner presses 로그인 in the dashboard). Owner-only. The credential is passed in this tool call's arguments, so it appears in the conversation transcript; only call this when the user has chosen to hand it over. The credential is validated against the live service before saving. Run sync_integration afterward for a first import (m365: after the owner signs in).",
       input: z.object({
         provider: z.enum(INTEGRATION_PROVIDERS),
         name: z.string().trim().max(80).default("").describe("Display name; empty uses the account label."),
         workspace: z.string().min(1).describe("Workspace slug or id that receives the notes."),
         container: z.string().nullable().optional().describe("Container id or name in that workspace; omit for the Inbox."),
-        secret: z.string().min(1).max(4000),
-        config: z.record(z.string(), z.unknown()).default({}).describe("Non-secret settings, such as imap host, port, username."),
+        secret: z.string().max(4000).default("").describe("The credential. Leave empty for m365, which signs in through the owner's browser."),
+        config: z.record(z.string(), z.unknown()).default({}).describe("Non-secret settings, such as imap host, port, username, or m365 tenantId and clientId."),
       }),
       manage: true,
       write: true,

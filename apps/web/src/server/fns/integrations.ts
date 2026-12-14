@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { INTEGRATION_PROVIDERS } from "../db/schema.ts";
 import { ownerOnly } from "./middleware.ts";
@@ -14,7 +15,8 @@ export const createIntegrationFn = createServerFn({ method: "POST" })
       name: z.string().trim().max(80),
       workspace: z.string().min(1),
       container: z.string().nullable().optional(),
-      secret: z.string().min(1).max(4000),
+      // Empty for a source that signs in through OAuth (Microsoft 365).
+      secret: z.string().max(4000).default(""),
       config: z.record(z.string(), z.unknown()).default({}),
     }),
   )
@@ -25,6 +27,14 @@ export const syncIntegrationFn = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1) }))
   .middleware([ownerOnly])
   .handler(async ({ context, data }) => (await import("../integrations/service.ts")).syncIntegration(context.access, data.id));
+
+export const startM365LoginFn = createServerFn({ method: "POST" })
+  .validator(z.object({ id: z.string().min(1) }))
+  .middleware([ownerOnly])
+  .handler(async ({ context, data }) => {
+    const { startM365Login } = await import("../integrations/m365-login.ts");
+    return startM365Login(context.access, data.id, new URL(getRequest().url).origin);
+  });
 
 export const pauseIntegrationFn = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1), paused: z.boolean() }))

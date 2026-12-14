@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { authorityUrl, LOGIN_SCOPE, M365Tokens, m365ConfigSchema, parseM365Secret, requestToken, serializeM365Secret, SigninRequiredError, type M365Secret } from "./m365-auth.ts";
+import { authorityUrl, buildAuthorizeUrl, LOGIN_SCOPE, M365Tokens, m365ConfigSchema, parseM365Secret, pkceChallenge, requestToken, serializeM365Secret, SigninRequiredError, type M365Secret } from "./m365-auth.ts";
 import { advance, externalIdOf, inboxUrl, previewMail, readCapped, readCursor, selectFresh, toGraphTime, type GraphCursor, type GraphMessage } from "./m365-graph.ts";
 
 const TENANT = "7b5f3fb3-fa67-4870-aa34-d9dfa4e18bad";
@@ -188,5 +188,27 @@ describe("oversize messages", () => {
     const mail = previewMail({ id: "g", receivedDateTime: "2026-12-01T00:00:00Z", subject: "Big", bodyPreview: "hello", from: { emailAddress: { name: "Ann", address: "ann@x.com" } } });
     expect(mail).toMatchObject({ subject: "Big", date: "2026-12-01T00:00:00Z", from: { name: "Ann", address: "ann@x.com" }, attachments: [] });
     expect(mail.text).toContain("hello");
+  });
+});
+
+describe("sign-in request", () => {
+  it("derives the PKCE S256 challenge of the RFC 7636 example", async () => {
+    expect(await pkceChallenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")).toBe("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+  });
+
+  it("builds the authorize URL of a public client: PKCE S256, state, one consent for every resource, no secret", () => {
+    const url = new URL(buildAuthorizeUrl({ tenantId: TENANT, clientId: CLIENT, redirectUri: "https://brain.h82.dev/api/integration-oauth/callback", state: "st", challenge: "ch" }));
+    expect(url.origin + url.pathname).toBe(`https://login.microsoftonline.com/${TENANT}/oauth2/v2.0/authorize`);
+    const q = url.searchParams;
+    expect(Object.fromEntries(q)).toMatchObject({
+      client_id: CLIENT,
+      response_type: "code",
+      redirect_uri: "https://brain.h82.dev/api/integration-oauth/callback",
+      state: "st",
+      code_challenge: "ch",
+      code_challenge_method: "S256",
+      scope: LOGIN_SCOPE,
+    });
+    expect(q.has("client_secret")).toBe(false);
   });
 });

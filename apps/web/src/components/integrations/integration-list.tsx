@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { workspacesQuery } from "@/lib/queries";
-import { deleteIntegrationFn, listIntegrationsFn, pauseIntegrationFn, syncIntegrationFn } from "@/server/fns/integrations";
+import { deleteIntegrationFn, listIntegrationsFn, pauseIntegrationFn, startM365LoginFn, syncIntegrationFn } from "@/server/fns/integrations";
 import { PROVIDER_LABEL } from "./add-integration";
 
 const STATUS = { active: "정상", error: "오류", paused: "일시중지", signin: "로그인 필요" } as const;
@@ -20,6 +20,11 @@ export function IntegrationList() {
   };
   const sync = useMutation({ mutationFn: (id: string) => syncIntegrationFn({ data: { id } }), onSettled: refresh });
   const pause = useMutation({ mutationFn: (v: { id: string; paused: boolean }) => pauseIntegrationFn({ data: v }), onSettled: refresh });
+  const login = useMutation({
+    mutationFn: (id: string) => startM365LoginFn({ data: { id } }),
+    // The browser leaves for Microsoft's page and returns to the callback route.
+    onSuccess: ({ authorizationUrl }) => window.location.assign(authorizationUrl),
+  });
   const remove = useMutation({ mutationFn: (id: string) => deleteIntegrationFn({ data: { id } }), onSettled: refresh });
   const workspaceName = (id: string) => workspaces.data?.find((w) => w.id === id)?.name ?? id;
 
@@ -54,8 +59,19 @@ export function IntegrationList() {
               {result && !result.error ? (
                 <p className="text-xs text-muted-foreground">추가 {result.created} · 수정 {result.updated} · 삭제 {result.removed}</p>
               ) : null}
-              <div className="flex gap-2">
-                <Button size="sm" variant="outline" disabled={syncing} onClick={() => sync.mutate(item.id)}>
+              {login.error && login.variables === item.id ? (
+                <Alert variant="destructive">
+                  <AlertDescription>{login.error.message}</AlertDescription>
+                </Alert>
+              ) : null}
+              <div className="flex flex-wrap gap-2">
+                {item.provider === "m365" ? (
+                  <Button size="sm" variant={item.status === "signin" ? "default" : "outline"} disabled={login.isPending && login.variables === item.id} onClick={() => login.mutate(item.id)}>
+                    {login.isPending && login.variables === item.id ? <Spinner /> : null}
+                    {item.status === "signin" ? "로그인" : "다시 로그인"}
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="outline" disabled={syncing || item.status === "signin"} onClick={() => sync.mutate(item.id)}>
                   {syncing ? <Spinner /> : null}
                   지금 동기화
                 </Button>
