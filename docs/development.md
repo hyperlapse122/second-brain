@@ -66,4 +66,4 @@ the other way round.
 
 ## Checks
 
-From `apps/web`: `pnpm exec cf workers types`, then `pnpm typecheck`, `pnpm test`, and `pnpm exec cf build`.
+From `apps/web`: `pnpm typecheck` (it generates the Worker types first), `pnpm test`, and `pnpm exec cf build`.

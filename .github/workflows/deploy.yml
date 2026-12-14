@@ -36,7 +36,6 @@ jobs:
           install_args: node pnpm
       - run: pnpm install --frozen-lockfile
         working-directory: .
-      - run: pnpm exec cf workers types
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm exec cf build

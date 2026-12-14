@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "cf workers types && tsc --noEmit",
     "test": "vitest run",
     "deploy": "cf deploy",
     "auth:schema": "auth generate --config scripts/auth.schema.ts --adapter drizzle --dialect sqlite --output src/server/db/auth-schema.ts -y"
