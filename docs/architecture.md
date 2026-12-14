@@ -53,10 +53,11 @@ Building a Second Brain method:
     the newest last-message time handled plus, per chat, the newest `lastModifiedDateTime` already mirrored. It is not
     a mail source: there is no deletion probe and no original to read back from a mailbox.
     `config.chat` holds the chat policy, which exists to keep small talk (잡담) out of the brain. Its `triage.mode` is
-    `all` (the default: every day with a readable message, as before the policy existed), `heuristic` (skip days that
-    only bots or apps wrote), or `model` (the Clef decision model with the same model, instructions, and threshold
-    fields as mail, judging one chat day on its transcript; the model sees the first and last 3,000 characters of a long
-    day). A day is kept when the keep probability reaches the threshold, with one gate and no category-based drop; a
+    `model` (the default: the Clef decision model with the same model, instructions, and threshold fields as mail,
+    judging one chat day on its transcript; the model sees the first and last 3,000 characters of a long day),
+    `heuristic` (skip days that only bots or apps wrote), or `all` (every day with a readable message). Migration
+    `0012_teams_chat_triage_model` switched every existing Teams row to `model`, keeping its other chat and triage
+    fields. A day is kept when the keep probability reaches the threshold, with one gate and no category-based drop; a
     failing model falls back to the heuristic. Chat categories are `action_required`, `decision_or_update`, `meeting`,
     `document`, `notification`, `small_talk`, `personal`, and a kept note is tagged `chat:<category>`. The decision
     runs once, when the note would be created, and before the summary, so a dropped day costs no summary. An edit of
