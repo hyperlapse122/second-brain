@@ -38,6 +38,11 @@ describe("listCandidates", () => {
     expect(complete).toBe(true);
   });
 
+  it("walks past a chat that has no message yet", async () => {
+    const { candidates } = await listCandidates(cursor, pages({ value: [{ id: "empty", chatType: "group", lastMessagePreview: null }, chat("c3", "2026-12-08T00:00:00Z")] }));
+    expect(candidates.map((c) => c.chat.id)).toEqual(["c3"]);
+  });
+
   it("says so when the page cap cut the walk short", async () => {
     const endless: GetPage = async () => ({ value: [chat("x", "2026-12-08T00:00:00Z")], "@odata.nextLink": "again" }) as never;
     expect((await listCandidates(cursor, endless)).complete).toBe(false);

@@ -102,8 +102,10 @@ export async function listCandidates(cursor: TeamsCursor, getPage: GetPage): Pro
     const page: Page<GraphChat> = await getPage<GraphChat>(url);
     for (const chat of page.value ?? []) {
       const previewAt = Date.parse(chat.lastMessagePreview?.createdDateTime ?? "");
+      // A chat with no message yet has no place in the order, so it must not end the walk.
+      if (Number.isNaN(previewAt)) continue;
       // Newest first, so the first chat at or before `since` ends the walk.
-      if (!(previewAt > since)) return { candidates: candidates.sort((a, b) => a.previewAt - b.previewAt), complete: true };
+      if (previewAt <= since) return { candidates: candidates.sort((a, b) => a.previewAt - b.previewAt), complete: true };
       if (previewAt > Date.parse(cursor.chats[chat.id] ?? cursor.since)) candidates.push({ chat, previewAt });
     }
     url = page["@odata.nextLink"];
