@@ -32,7 +32,7 @@ describe("withoutPendingToolCall", () => {
     expect(withoutPendingToolCall(transcript)).toEqual([user("노트 고쳐줘"), calls("c1"), result("c1"), answer("곧 고칠게요")]);
   });
 
-  it("keeps a half-answered turn when only one call of two is open", () => {
+  it("drops a turn when only one of its two calls has a result", () => {
     const transcript = [user("두 개 고쳐줘"), calls("c1", "c2"), result("c1")];
     expect(withoutPendingToolCall(transcript)).toEqual([user("두 개 고쳐줘")]);
   });

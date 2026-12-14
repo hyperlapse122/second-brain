@@ -31,9 +31,9 @@ Building a Second Brain method:
     then calls `undoNoteFn`, or `trashNoteFn` for a captured note. MCP `ask` stays read-only.
   - **Persistence.** Dashboard conversations live in D1, not browser storage: `withPersistence` writes the
     transcript on the server and `reconstructChat` serves it back on mount, so a reload and a second device show the
-    same thread. The sidebar lists recent conversations (newest 50, titled by the first question) and deletes one with
-    its transcript. A pending approval does not survive: the stored turn drops its unanswered tool call and the card
-    shows 중단됨, and a reply still streaming is not rejoined. MCP `ask` is ephemeral.
+    same thread. The Ask page lists recent conversations (newest 50, titled by the first question) and deletes one with
+    its transcript. A pending approval does not survive: the stored turn drops its unanswered tool call (a transcript
+    that still ends that way shows 중단됨), and a reply still streaming is not rejoined. MCP `ask` is ephemeral.
 - **Weekly Review.** A cron job writes a review note for each active workspace. The review covers:
   - inbox items to process
   - overdue and upcoming tasks

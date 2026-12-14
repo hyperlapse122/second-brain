@@ -21,8 +21,10 @@ import { cn } from "@/lib/utils";
 import type { AskThreadRow } from "@/server/domain/ask-threads";
 import { deleteAskThreadFn } from "@/server/fns/ask";
 
+export type AskSearch = { q?: string; thread?: string };
+
 /** Plain `/ask` and "새 대화" both start a fresh thread, so a new question never lands in the conversation that was open. */
-export function newThreadSearch(prev: Record<string, unknown>) {
+export function newThreadSearch(prev: AskSearch): AskSearch {
   return { ...prev, q: undefined, thread: crypto.randomUUID() };
 }
 

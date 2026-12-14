@@ -61,7 +61,7 @@ export function AskChat({ threadId, initialQuestion }: { threadId: string; initi
 
   function submit(text = input) {
     const question = text.trim();
-    if (!question || isLoading || awaitingApproval) return;
+    if (!question || isLoading || isHydrating || awaitingApproval) return;
     void sendMessage(question);
     setInput("");
   }
@@ -162,7 +162,8 @@ export function AskChat({ threadId, initialQuestion }: { threadId: string; initi
               }
             }}
             rows={1}
-            placeholder={awaitingApproval ? "위의 변경 제안에 먼저 답해 주세요" : "노트에게 물어보세요"}
+            placeholder={isHydrating ? "대화를 불러오는 중…" : awaitingApproval ? "위의 변경 제안에 먼저 답해 주세요" : "노트에게 물어보세요"}
+            disabled={isHydrating}
             className="field-sizing-content max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-[0.9375rem] outline-none placeholder:text-muted-foreground"
           />
           {isLoading ? (
@@ -170,7 +171,7 @@ export function AskChat({ threadId, initialQuestion }: { threadId: string; initi
               <SquareIcon className="fill-current" />
             </Button>
           ) : (
-            <Button type="submit" size="icon" aria-label="보내기" disabled={!input.trim() || awaitingApproval}>
+            <Button type="submit" size="icon" aria-label="보내기" disabled={!input.trim() || isHydrating || awaitingApproval}>
               <ArrowUpIcon />
             </Button>
           )}
