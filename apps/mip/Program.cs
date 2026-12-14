@@ -27,7 +27,6 @@ app.Use(async (context, next) =>
     catch (Exception ex) when (!context.Response.HasStarted)
     {
         var error = ex as MipHttpException ?? ErrorMapper.Map(ex, null);
-        context.Response.Headers.Remove(Transport.Protected);
         context.Response.StatusCode = error.Status;
         await context.Response.WriteAsJsonAsync(new ErrorResponse(error.Message, error.Code, error.Resource), json);
     }
