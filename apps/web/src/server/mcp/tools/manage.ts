@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { INTEGRATION_PROVIDERS } from "../../db/schema.ts";
 import { mailPolicyPatchSchema } from "../../integrations/mail/policy.ts";
-import { chatPolicyPatchSchema, type ChatPolicy } from "../../integrations/teams-triage.ts";
+import type { TriageSettings } from "../../integrations/decision.ts";
+import { chatPolicyPatchSchema } from "../../integrations/teams-triage.ts";
 import { createToken, listTokens, revokeToken } from "../../domain/tokens.ts";
 import { brainImportSchema, EXPORT_FORMAT, exportBrain, importBrain, type BrainExport } from "../../domain/transfer.ts";
 import { iso } from "../../views.ts";
@@ -121,7 +122,7 @@ export function registerManageTools({ access, tool }: ToolContext): void {
       const { updateIntegration } = await import("../../integrations/service.ts");
       const { id, ...patch } = a;
       const i = await updateIntegration(access, id, patch);
-      const modelNote = (t: ChatPolicy["triage"]) => (t.mode === "model" ? ` (${t.model}, threshold ${t.threshold})` : "");
+      const modelNote = (t: TriageSettings) => (t.mode === "model" ? ` (${t.model}, threshold ${t.threshold})` : "");
       const policy = [
         i.mail ? ` · triage ${i.mail.triage.mode}${modelNote(i.mail.triage)} · attachments ${i.mail.attachments ? "on" : "off"}` : "",
         i.chat ? ` · chat triage ${i.chat.triage.mode}${modelNote(i.chat.triage)}` : "",

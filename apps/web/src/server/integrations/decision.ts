@@ -32,7 +32,7 @@ export interface Decision<C extends string> {
   keep: boolean;
   pKeep: number;
   category: C | null;
-  /** The decision model's name, or `heuristic`. */
+  /** The decision model's name, `heuristic`, or `all` (returned by triageChat in all mode). */
   model: string;
 }
 

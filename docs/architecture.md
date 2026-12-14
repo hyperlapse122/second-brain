@@ -61,7 +61,8 @@ Building a Second Brain method:
     `document`, `notification`, `small_talk`, `personal`, and a kept note is tagged `chat:<category>`. The decision
     runs once, when the note would be created, and before the summary, so a dropped day costs no summary. An edit of
     a kept day rebuilds it without asking again. A dropped day is not recorded, so each later change to it asks the
-    model again and a day that grows meaningful can then be kept.
+    model again and a day that grows meaningful can then be kept. Switching the mode later does not bring dropped days
+    back: a skipped day returns only when a message in it changes.
   - **One mail pipeline.** IMAP and Microsoft 365 both produce raw RFC 822 bytes (Graph `/me/messages/{id}/$value`) and
     share `integrations/mail/`: parse, triage, attachments, summary, note text. `config.mail` holds the `MailPolicy`:
     - **Triage.** `heuristic` skips mail that looks automated. `model` asks a Workers AI Clef decision model
