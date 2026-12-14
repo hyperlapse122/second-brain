@@ -23,20 +23,24 @@ const note = {
 describe("reconcileNote", () => {
   it("saves only the fields the model changed, guarded by the version it read", async () => {
     vi.mocked(loadNote).mockResolvedValue(note as never);
-    vi.mocked(chat).mockResolvedValue({ title: null, summary: "12/8 2차 미팅, ERP 항목 확정.", highlights: null, content: "  12/8 2차 미팅. ERP 항목 확정.  " } as never);
+    vi.mocked(chat).mockResolvedValue({ title: "", summary: "12/8 2차 미팅, ERP 항목 확정.", highlights: [], content: "12/8 2차 미팅. ERP 항목 확정." } as never);
     vi.mocked(updateNote).mockResolvedValue({ ...note, version: 8 } as never);
 
-    await reconcileNote(owner, "nt_1", "  ERP 항목 확정됨 ");
+    const result = await reconcileNote(owner, "nt_1", "  ERP 항목 확정됨 ");
 
-    expect(updateNote).toHaveBeenCalledWith(
-      owner,
-      "nt_1",
-      { title: undefined, summary: "12/8 2차 미팅, ERP 항목 확정.", highlights: undefined, content: "  12/8 2차 미팅. ERP 항목 확정.  " },
-      7,
-    );
+    expect(result.changed).toBe(true);
+    expect(updateNote).toHaveBeenCalledWith(owner, "nt_1", { summary: "12/8 2차 미팅, ERP 항목 확정.", content: "12/8 2차 미팅. ERP 항목 확정." }, 7);
     const prompt = JSON.stringify(vi.mocked(chat).mock.calls[0]![0].messages);
     expect(prompt).toContain("<instruction>ERP 항목 확정됨</instruction>");
     expect(prompt).toContain(note.content);
+  });
+
+  it("writes nothing when the model returns the note as it was", async () => {
+    vi.mocked(updateNote).mockClear();
+    vi.mocked(loadNote).mockResolvedValue(note as never);
+    vi.mocked(chat).mockResolvedValue({ title: note.title, summary: null, highlights: note.highlights, content: null } as never);
+    expect(await reconcileNote(owner, "nt_1", "그대로")).toEqual({ note, changed: false });
+    expect(updateNote).not.toHaveBeenCalled();
   });
 
   it("refuses a trashed note before calling the model", async () => {

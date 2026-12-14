@@ -49,11 +49,14 @@ const tidyNote = (c: NoteChanges): NoteChanges => ({
   content: c.content?.trim() ? c.content.slice(0, 100_000) : null,
 });
 
+const RECONCILE_RULE =
+  "The instruction may instead be new information or a correction rather than a command. Then reconcile it with the note: work it into the place where it belongs, rewrite or remove whatever it makes outdated, and bring the summary and highlights in line with the new body. Never just tack it onto the end.";
+
 async function proposeChanges<S extends z.ZodType>(what: string, schema: S, input: RewriteInput): Promise<z.infer<S>> {
   const prompt = [
     `The owner of a personal knowledge base organized with Tiago Forte's PARA method is editing ${what}.`,
     "Change the fields below as the instruction says. Return a new value only for a field the instruction changes, and null for every other field.",
-    "The instruction may instead be new information or a correction rather than a command. Then reconcile it with the note: work it into the place where it belongs, rewrite or remove whatever it makes outdated, and bring the summary and highlights in line with the new body. Never just tack it onto the end.",
+    ...(input.target === "note" ? [RECONCILE_RULE] : []),
     "Write in the language the fields are already written in.",
     `Today is ${seoulDate(Date.now())} (Asia/Seoul). Turn relative dates in the instruction, such as today or next week, into absolute dates.`,
     `<fields>${JSON.stringify(input.fields)}</fields>`,
@@ -75,10 +78,6 @@ export type RewriteInput =
 
 export type RewriteChanges<T extends RewriteInput["target"]> = { container: ContainerChanges; note: NoteChanges }[T];
 
-/**
- * Turns the owner's natural-language instruction into changes to an edit form's fields, null for each field left alone.
- * It saves nothing: the form shows the result and the owner saves it through the usual path.
- */
 function cleanInstruction(access: Access, text: string, max: number): string {
   assertCanWrite(access);
   const instruction = text.trim();
@@ -88,6 +87,10 @@ function cleanInstruction(access: Access, text: string, max: number): string {
   return instruction;
 }
 
+/**
+ * Turns the owner's natural-language instruction into changes to an edit form's fields, null for each field left alone.
+ * It saves nothing: the form shows the result and the owner saves it through the usual path.
+ */
 export async function rewriteDraft<T extends RewriteInput>(access: Access, input: T): Promise<RewriteChanges<T["target"]>> {
   const request = { ...input, instruction: cleanInstruction(access, input.instruction, MAX_REWRITE_INSTRUCTION_CHARS) };
   const changes =
@@ -100,14 +103,19 @@ export async function rewriteDraft<T extends RewriteInput>(access: Access, input
 /**
  * Folds new information or a correction into a note and saves the result, so the note stays one current document
  * instead of growing a tail of dated additions. The write fails as stale if the note changed while the model worked.
+ * A blank field from the model counts as unchanged: a reconcile adds to a note, and the owner can clear a field by editing.
  */
-export async function reconcileNote(access: Access, id: string, text: string): Promise<Note> {
+export async function reconcileNote(access: Access, id: string, text: string): Promise<{ note: Note; changed: boolean }> {
   const instruction = cleanInstruction(access, text, MAX_RECONCILE_CHARS);
   const note = await loadNote(access, id);
   if (note.deletedAt) throw invalid("Restore the note from the trash before changing it");
   const fields = { title: note.title, summary: note.summary, highlights: note.highlights, content: note.content };
-  const { title, summary, highlights, content } = tidyNote(await proposeChanges("a note", NoteChanges, { target: "note", fields, instruction }));
-  // updateNote leaves an undefined field alone, which is what null means here.
-  const patch: NotePatch = { title: title ?? undefined, summary: summary ?? undefined, highlights: highlights ?? undefined, content: content ?? undefined };
-  return updateNote(access, id, patch, note.version);
+  const changes = tidyNote(await proposeChanges("a note", NoteChanges, { target: "note", fields, instruction }));
+  const patch: NotePatch = {};
+  for (const key of ["title", "summary", "highlights", "content"] as const) {
+    const value = changes[key];
+    if (value?.length && JSON.stringify(value) !== JSON.stringify(fields[key])) Object.assign(patch, { [key]: value });
+  }
+  if (Object.keys(patch).length === 0) return { note, changed: false };
+  return { note: await updateNote(access, id, patch, note.version), changed: true };
 }

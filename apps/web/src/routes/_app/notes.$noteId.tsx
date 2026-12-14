@@ -28,10 +28,10 @@ import { useWorkspaceScope } from "@/lib/workspace";
 import type { getNoteFn } from "@/server/fns/notes";
 import {
   moveNoteFn,
+  reconcileNoteFn,
   resolveNoteFn,
   restoreNoteFn,
   trashNoteFn,
-  reconcileNoteFn,
   undoNoteFn,
   updateNoteFn,
 } from "@/server/fns/notes";
@@ -205,7 +205,7 @@ function NotePage() {
                 </section>
               ) : null}
 
-              {!trashed ? <ReconcileBox note={note} /> : null}
+              {!trashed ? <ReconcileBox id={note.id} /> : null}
             </>
           )}
         </article>
@@ -340,22 +340,22 @@ function NoteMeta({ detail, disabled }: { detail: Detail; disabled: boolean }) {
   );
 }
 
-function ReconcileBox({ note }: { note: Detail["note"] }) {
+function ReconcileBox({ id }: { id: string }) {
   const [text, setText] = useState("");
   const mutation = useBrainMutation(reconcileNoteFn, {
-    success: (result) =>
-      result.version === note.version
+    success: ({ changed }) =>
+      !changed
         ? { title: "바꿀 곳을 찾지 못했어요", description: "무엇을 더하거나 고칠지 조금 더 구체적으로 적어 주세요.", type: "warning" }
         : { title: "AI가 노트를 고쳤어요", description: "마음에 들지 않으면 기록 내역에서 되돌릴 수 있어요.", timeout: 4000 },
     errorTitle: "고치지 못했어요",
-    invalidate: noteKeys(note.id),
-    onSuccess: (result) => {
-      if (result.version !== note.version) setText("");
+    invalidate: noteKeys(id),
+    onSuccess: ({ changed }) => {
+      if (changed) setText("");
     },
   });
   const pending = mutation.isPending;
   const submit = () => {
-    if (text.trim() && !pending) mutation.mutate({ id: note.id, text: text.trim() });
+    if (text.trim() && !pending) mutation.mutate({ id, text: text.trim() });
   };
   return (
     <form

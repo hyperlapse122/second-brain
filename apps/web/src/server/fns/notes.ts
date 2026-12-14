@@ -83,9 +83,12 @@ export const updateNoteFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => toRow(await updateNote(context.access, data.id, data.patch, data.expectedVersion)));
 
 export const reconcileNoteFn = createServerFn({ method: "POST" })
-  .validator(z.object({ id, text: z.string().trim().min(1).max(MAX_RECONCILE_CHARS) }))
+  .validator(z.object({ id, text: z.string().min(1).max(MAX_RECONCILE_CHARS) }))
   .middleware([ownerOnly])
-  .handler(async ({ context, data }) => toRow(await reconcileNote(context.access, data.id, data.text)));
+  .handler(async ({ context, data }) => {
+    const { note, changed } = await reconcileNote(context.access, data.id, data.text);
+    return { note: toRow(note), changed };
+  });
 
 export const moveNoteFn = createServerFn({ method: "POST" })
   .validator(z.object({ id, workspace: z.string().optional(), container: z.string().nullable().optional() }))
