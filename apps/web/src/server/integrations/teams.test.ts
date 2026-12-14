@@ -23,7 +23,7 @@ const m = (id: string, created: string, text: string, modified = created): Graph
 });
 
 /** A tenant with chats and messages; answers the three kinds of Graph request the sync makes. */
-function graph(chats: GraphChat[], messages: Record<string, GraphChatMessage[]>, refused: string[] = []) {
+function graph(chats: GraphChat[], messages: Record<string, GraphChatMessage[]>, refused: string[] = [], emptyDays = false) {
   const urls: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -36,6 +36,7 @@ function graph(chats: GraphChat[], messages: Record<string, GraphChatMessage[]>,
       const all = messages[id] ?? [];
       const gt = /lastModifiedDateTime gt (\S+)/.exec(url)?.[1];
       const lt = /createdDateTime lt (\S+)/.exec(url)?.[1];
+      if (lt && emptyDays) return Response.json({}, { status: 404 });
       const picked = gt ? all.filter((x) => x.lastModifiedDateTime! > gt) : lt ? all.filter((x) => x.createdDateTime < lt) : all;
       return Response.json({ value: picked });
     }),
@@ -165,5 +166,18 @@ describe("teams sync", () => {
     graph([{ ...chatA, lastMessagePreview: { createdDateTime: "2026-12-09T06:00:00Z" } }], data);
     expect(await run(store, mirror)).toMatchObject({ created: 0, updated: 0 });
     expect(summaries.count).toBe(before);
+  });
+
+  it("keeps a day's note when Graph answers the day with nothing at all", async () => {
+    const data = { A: [...dataA] };
+    graph([chatA], data);
+    const store = { cursor: {} as Record<string, unknown> };
+    const mirror = memoryMirror();
+    await run(store, mirror);
+
+    data.A[0] = m("1", "2026-12-08T01:00:00Z", "고친 말", "2026-12-09T05:00:00Z");
+    graph([{ ...chatA, lastMessagePreview: { createdDateTime: "2026-12-09T05:00:00Z" } }], data, [], true);
+    expect(await run(store, mirror)).toMatchObject({ removed: 0 });
+    expect(mirror.items.has("teams:A:2026-12-08")).toBe(true);
   });
 });

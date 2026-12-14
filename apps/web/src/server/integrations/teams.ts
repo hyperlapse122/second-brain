@@ -12,9 +12,9 @@ const latestTime = (a: string, b: string | undefined | null) => (b && Date.parse
 
 /**
  * Graph refusing one chat for good (403 on a chat type it will not read, 400 on a filter it rejects). Such a chat is
- * skipped, or as the oldest candidate it would fail every run before any newer chat. Throttling and outages are not.
+ * skipped, or as the oldest candidate it would fail every run before any newer chat. Anything else is retried.
  */
-const refusesChat = (error: unknown) => error instanceof GraphError && error.status >= 400 && error.status < 500 && error.status !== 429;
+const refusesChat = (error: unknown) => error instanceof GraphError && (error.status === 400 || error.status === 403);
 
 /**
  * Mirrors the owner's Teams chats, one note per chat per Seoul day. A chat's note is rebuilt from the whole day each
@@ -55,13 +55,15 @@ export const provider: Provider = {
       let changedMessages: GraphChatMessage[] = [];
       try {
         const changed = await listChanged(chat.id, mark, getPage);
-        changedMessages = changed.messages;
         if (changed.truncated) console.error("teams sync: a chat changed more than one run reads; its oldest changes are not mirrored", chat.id);
         for (const day of changedDays(changed.messages)) {
           days++;
           const externalId = `teams:${chat.id}:${day}`;
           const result = await progress.run({ ...cursor }, externalId, async (): Promise<MirrorResult | "removed" | null> => {
-            const transcript = dayTranscript(await listDay(chat.id, day, getPage));
+            const messages = await listDay(chat.id, day, getPage);
+            // An empty answer (a 404, a lagging replica) says nothing about the day, so it must not remove the note.
+            if (messages.length === 0) return null;
+            const transcript = dayTranscript(messages);
             // Every readable message of the day was deleted: the deleted words must not stay in the brain.
             if (!transcript) return (await mirror.remove(externalId)) ? "removed" : null;
             const version = await sha256Hex(transcript.text);
@@ -82,6 +84,8 @@ export const provider: Provider = {
           });
           if (result === "created" || result === "updated" || result === "removed") tally[result]++;
         }
+        // Only a chat read to the end moves past its changes; a refusal halfway leaves the rest for the preview mark.
+        changedMessages = changed.messages;
       } catch (error) {
         if (!refusesChat(error)) throw error;
         console.error("teams sync: Graph refuses to read a chat; skipping it", chat.id, error instanceof Error ? error.message : error);
