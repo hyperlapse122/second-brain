@@ -7,6 +7,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { workspacesQuery } from "@/lib/queries";
 import { deleteIntegrationFn, listIntegrationsFn, pauseIntegrationFn, startM365LoginFn, syncIntegrationFn } from "@/server/fns/integrations";
 import { PROVIDER_LABEL } from "./add-integration";
+import { MailSettings } from "./mail-settings";
 
 const STATUS = { active: "정상", error: "오류", paused: "일시중지", signin: "로그인 필요" } as const;
 
@@ -64,6 +65,7 @@ export function IntegrationList() {
                   <AlertDescription>{login.error.message}</AlertDescription>
                 </Alert>
               ) : null}
+              {item.mail ? <MailSettings key={item.id} item={{ id: item.id, name: item.name, mail: item.mail }} /> : null}
               <div className="flex flex-wrap gap-2">
                 {item.provider === "m365" ? (
                   <Button size="sm" variant={item.status === "signin" ? "default" : "outline"} disabled={login.isPending && login.variables === item.id} onClick={() => login.mutate(item.id)}>

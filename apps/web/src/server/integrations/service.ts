@@ -7,7 +7,7 @@ import { resolveContainer } from "../domain/notes.ts";
 import { assertFullAccess, resolveWorkspace, type Access } from "../domain/access.ts";
 import { decryptString, encryptString } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
-import { readMailPolicy, type MailPolicy } from "./mail/policy.ts";
+import { applyMailPolicyPatch, readMailPolicy, type MailPolicy, type MailPolicyPatch } from "./mail/policy.ts";
 import { SigninRequiredError } from "./m365-auth.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
@@ -72,6 +72,33 @@ export async function createIntegration(access: Access, input: NewIntegration): 
     .returning()
     .get();
   return view(row);
+}
+
+export interface IntegrationPatch {
+  name?: string;
+  mail?: MailPolicyPatch;
+}
+
+/** Renames an integration and changes its mail policy. Only what the patch names changes. */
+export async function updateIntegration(access: Access, id: string, patch: IntegrationPatch): Promise<IntegrationView> {
+  assertManage(access);
+  const row = await db().select().from(integrations).where(eq(integrations.id, id)).get();
+  if (!row) throw notFound(`Integration ${id}`);
+  const name = patch.name?.trim();
+  if (patch.name !== undefined && !name) throw invalid("The name cannot be empty");
+  if (patch.mail && !MAIL_PROVIDERS.includes(row.provider)) throw invalid(`${row.provider} has no mail policy`);
+  const mail = patch.mail ? applyMailPolicyPatch(readMailPolicy(row.config), patch.mail) : null;
+  const updated = await db()
+    .update(integrations)
+    .set({
+      ...(name ? { name } : {}),
+      // A single json_set, so a sync that saves the account name at the same moment cannot be overwritten.
+      ...(mail ? { config: sql`json_set(${integrations.config}, '$.mail', json(${JSON.stringify(mail)}))` } : {}),
+    })
+    .where(eq(integrations.id, id))
+    .returning()
+    .get();
+  return view(updated);
 }
 
 export async function setIntegrationPaused(access: Access, id: string, paused: boolean): Promise<void> {

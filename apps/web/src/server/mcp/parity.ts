@@ -29,6 +29,7 @@ export const SERVER_FN_PARITY: Record<string, Parity> = {
   importBrainFn: { tool: "import_brain" },
   listIntegrationsFn: { tool: "list_integrations" },
   createIntegrationFn: { tool: "create_integration" },
+  updateIntegrationFn: { tool: "update_integration" },
   syncIntegrationFn: { tool: "sync_integration" },
   pauseIntegrationFn: { tool: "set_integration_paused" },
   deleteIntegrationFn: { tool: "delete_integration" },

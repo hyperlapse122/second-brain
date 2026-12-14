@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { INTEGRATION_PROVIDERS } from "../../db/schema.ts";
+import { mailPolicyPatchSchema } from "../../integrations/mail/policy.ts";
 import { createToken, listTokens, revokeToken } from "../../domain/tokens.ts";
 import { brainImportSchema, EXPORT_FORMAT, exportBrain, importBrain, type BrainExport } from "../../domain/transfer.ts";
 import { iso } from "../../views.ts";
@@ -76,7 +77,7 @@ export function registerManageTools({ access, tool }: ToolContext): void {
       const { listIntegrations } = await import("../../integrations/service.ts");
       const rows = await listIntegrations(access);
       const lines = rows.map((i) => `[${i.id}] ${i.name} — ${i.provider} · ${i.workspaceId} · ${i.status}${i.lastSyncedAt ? ` · synced ${iso(i.lastSyncedAt)}` : " · never synced"}${i.lastError ? ` · error: ${i.lastError}` : ""}`);
-      return { text: lines.length ? lines.join("\n") : "No integrations.", data: { integrations: rows.map((i) => ({ id: i.id, name: i.name, provider: i.provider, workspaceId: i.workspaceId, containerId: i.containerId, status: i.status, lastSynced: iso(i.lastSyncedAt), lastError: i.lastError })) } };
+      return { text: lines.length ? lines.join("\n") : "No integrations.", data: { integrations: rows.map((i) => ({ id: i.id, name: i.name, provider: i.provider, workspaceId: i.workspaceId, containerId: i.containerId, status: i.status, lastSynced: iso(i.lastSyncedAt), lastError: i.lastError, mail: i.mail })) } };
     },
   );
 
@@ -101,6 +102,25 @@ export function registerManageTools({ access, tool }: ToolContext): void {
       const { createIntegration } = await import("../../integrations/service.ts");
       const i = await createIntegration(access, a);
       return { text: `Connected ${i.provider} "${i.name}" [${i.id}]. Call sync_integration to import now.`, data: { id: i.id, provider: i.provider, name: i.name } };
+    },
+  );
+
+  tool(
+    "update_integration",
+    {
+      title: "Rename an integration or change its mail triage",
+      description:
+        "Change an integration's display name and, for imap and m365 mailboxes, its mail policy. Owner-only. Only the fields you pass change. triage.mode is heuristic (skip mail that looks automated) or model (a Cloudflare Clef decision model decides, with triage.model clef-flash, clef, or clef-2; triage.instructions says in the owner's words what is worth keeping; a mail is kept when the model's probability reaches triage.threshold, 0 to 1). attachments turns reading attachments into the note on or off. list_integrations shows the current policy.",
+      input: z.object({ id: z.string(), name: z.string().trim().min(1).max(80).optional() }).extend({ mail: mailPolicyPatchSchema.optional() }),
+      manage: true,
+      write: true,
+      idempotent: true,
+    },
+    async (a) => {
+      const { updateIntegration } = await import("../../integrations/service.ts");
+      const { id, ...patch } = a;
+      const i = await updateIntegration(access, id, patch);
+      return { text: `Updated ${i.provider} "${i.name}" [${i.id}]${i.mail ? ` · triage ${i.mail.triage.mode}${i.mail.triage.mode === "model" ? ` (${i.mail.triage.model}, threshold ${i.mail.triage.threshold})` : ""} · attachments ${i.mail.attachments ? "on" : "off"}` : ""}.`, data: { id: i.id, name: i.name, mail: i.mail } };
     },
   );
 

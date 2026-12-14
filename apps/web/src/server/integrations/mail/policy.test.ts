@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MAIL_POLICY, mailPolicySchema, readMailPolicy } from "./policy.ts";
+import { applyMailPolicyPatch, DEFAULT_MAIL_POLICY, mailPolicyPatchSchema, mailPolicySchema, readMailPolicy } from "./policy.ts";
 
 describe("MailPolicy", () => {
   it("fills every default from an empty value", () => {
@@ -27,5 +27,19 @@ describe("MailPolicy", () => {
     expect(readMailPolicy({ host: "imap.example.com" })).toEqual(DEFAULT_MAIL_POLICY);
     expect(readMailPolicy({ mail: { triage: { threshold: "high" } } })).toEqual(DEFAULT_MAIL_POLICY);
     expect(readMailPolicy({ mail: { triage: { mode: "model" } } }).triage.mode).toBe("model");
+  });
+});
+
+describe("applyMailPolicyPatch", () => {
+  it("changes only what the patch names", () => {
+    const current = mailPolicySchema.parse({ triage: { mode: "model", instructions: "Keep hiring mail.", threshold: 0.7 } });
+    expect(applyMailPolicyPatch(current, { triage: { model: "clef" } }).triage).toEqual({ mode: "model", model: "clef", instructions: "Keep hiring mail.", threshold: 0.7 });
+    expect(applyMailPolicyPatch(current, { attachments: false })).toEqual({ ...current, attachments: false });
+    expect(applyMailPolicyPatch(current, {})).toEqual(current);
+  });
+
+  it("rejects a bad value instead of ignoring it", () => {
+    expect(mailPolicyPatchSchema.safeParse({ triage: { threshold: 2 } }).success).toBe(false);
+    expect(mailPolicyPatchSchema.safeParse({ triage: { model: "clef-mini" } }).success).toBe(false);
   });
 });
