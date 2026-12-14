@@ -13,22 +13,26 @@ import { dueIntegrations } from "./due.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
 import { patchIntegrationSecret } from "./secret.ts";
+import { applyChatPolicyPatch, readChatPolicy, type ChatPolicy, type ChatPolicyPatch } from "./teams-triage.ts";
 import type { MailSource, SourceContext } from "./types.ts";
-import { isMailSource } from "../../shared/enums.ts";
+import { isChatSource, isMailSource } from "../../shared/enums.ts";
 
 export type IntegrationView = Omit<Integration, "secretEnc" | "cursor" | "config" | "oauthState"> & {
-  /** The plain settings, without the nested mail policy. */
+  /** The plain settings, without the nested mail and chat policies. */
   config: Record<string, string | number | boolean | null>;
   /** The triage and attachment policy of a mail integration (IMAP, Microsoft 365); null for other sources. */
   mail: MailPolicy | null;
+  /** The triage policy of a chat integration (Teams); null for other sources. */
+  chat: ChatPolicy | null;
 };
 
 const view = ({ secretEnc: _secret, cursor: _cursor, oauthState: _state, config, ...rest }: Integration): IntegrationView => {
-  const { mail: _mail, ...plain } = config;
+  const { mail: _mail, chat: _chat, ...plain } = config;
   return {
     ...rest,
     config: plain as IntegrationView["config"],
     mail: isMailSource(rest.provider) ? readMailPolicy(config) : null,
+    chat: isChatSource(rest.provider) ? readChatPolicy(config) : null,
   };
 };
 
@@ -78,9 +82,10 @@ export async function createIntegration(access: Access, input: NewIntegration): 
 export interface IntegrationPatch {
   name?: string;
   mail?: MailPolicyPatch;
+  chat?: ChatPolicyPatch;
 }
 
-/** Renames an integration and changes its mail policy. Only what the patch names changes. */
+/** Renames an integration and changes its mail and chat policies. Only what the patch names changes. */
 export async function updateIntegration(access: Access, id: string, patch: IntegrationPatch): Promise<IntegrationView> {
   assertManage(access);
   const row = await db().select().from(integrations).where(eq(integrations.id, id)).get();
@@ -88,13 +93,17 @@ export async function updateIntegration(access: Access, id: string, patch: Integ
   const name = patch.name?.trim();
   if (patch.name !== undefined && !name) throw invalid("The name cannot be empty");
   if (patch.mail && !isMailSource(row.provider)) throw invalid(`${row.provider} has no mail policy`);
+  if (patch.chat && !isChatSource(row.provider)) throw invalid(`${row.provider} has no chat policy`);
   const mail = patch.mail ? applyMailPolicyPatch(readMailPolicy(row.config), patch.mail) : null;
+  const chat = patch.chat ? applyChatPolicyPatch(readChatPolicy(row.config), patch.chat) : null;
+  // Nested json_set calls in one statement, so a sync that saves the account name at the same moment cannot be overwritten.
+  const policies = [mail && (["$.mail", mail] as const), chat && (["$.chat", chat] as const)].filter((p) => p !== null);
+  const config = policies.reduce((acc, [path, value]) => sql`json_set(${acc}, ${path}, json(${JSON.stringify(value)}))`, sql`${integrations.config}`);
   const updated = await db()
     .update(integrations)
     .set({
       ...(name ? { name } : {}),
-      // A single json_set, so a sync that saves the account name at the same moment cannot be overwritten.
-      ...(mail ? { config: sql`json_set(${integrations.config}, '$.mail', json(${JSON.stringify(mail)}))` } : {}),
+      ...(policies.length > 0 ? { config } : {}),
     })
     .where(eq(integrations.id, id))
     .returning()

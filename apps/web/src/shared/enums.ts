@@ -41,6 +41,9 @@ export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
 export const M365_PROVIDERS = ["m365", "teams"] as const satisfies readonly IntegrationProvider[];
 export type M365Provider = (typeof M365_PROVIDERS)[number];
 export const isM365Provider = (provider: string): provider is M365Provider => (M365_PROVIDERS as readonly string[]).includes(provider);
+/** The providers that mirror chats, so they carry a chat policy. */
+export const CHAT_PROVIDERS = ["teams"] as const satisfies readonly IntegrationProvider[];
+export const isChatSource = (provider: string): boolean => (CHAT_PROVIDERS as readonly string[]).includes(provider);
 /** The providers whose notes stand for a mail in a mailbox: they store a summary and read the original back. */
 export const MAIL_PROVIDERS = ["imap", "m365"] as const satisfies readonly IntegrationProvider[];
 /** Whether a note's `source` is a mailbox, so its content is a summary of an email. */

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { INTEGRATION_PROVIDERS } from "../../db/schema.ts";
 import { mailPolicyPatchSchema } from "../../integrations/mail/policy.ts";
+import { chatPolicyPatchSchema, type ChatPolicy } from "../../integrations/teams-triage.ts";
 import { createToken, listTokens, revokeToken } from "../../domain/tokens.ts";
 import { brainImportSchema, EXPORT_FORMAT, exportBrain, importBrain, type BrainExport } from "../../domain/transfer.ts";
 import { iso } from "../../views.ts";
@@ -77,7 +78,7 @@ export function registerManageTools({ access, tool }: ToolContext): void {
       const { listIntegrations } = await import("../../integrations/service.ts");
       const rows = await listIntegrations(access);
       const lines = rows.map((i) => `[${i.id}] ${i.name} — ${i.provider} · ${i.workspaceId} · ${i.status}${i.lastSyncedAt ? ` · synced ${iso(i.lastSyncedAt)}` : " · never synced"}${i.lastError ? ` · error: ${i.lastError}` : ""}`);
-      return { text: lines.length ? lines.join("\n") : "No integrations.", data: { integrations: rows.map((i) => ({ id: i.id, name: i.name, provider: i.provider, workspaceId: i.workspaceId, containerId: i.containerId, status: i.status, lastSynced: iso(i.lastSyncedAt), lastError: i.lastError, mail: i.mail })) } };
+      return { text: lines.length ? lines.join("\n") : "No integrations.", data: { integrations: rows.map((i) => ({ id: i.id, name: i.name, provider: i.provider, workspaceId: i.workspaceId, containerId: i.containerId, status: i.status, lastSynced: iso(i.lastSyncedAt), lastError: i.lastError, mail: i.mail, chat: i.chat })) } };
     },
   );
 
@@ -108,10 +109,10 @@ export function registerManageTools({ access, tool }: ToolContext): void {
   tool(
     "update_integration",
     {
-      title: "Rename an integration or change its mail triage",
+      title: "Rename an integration or change its mail or chat triage",
       description:
-        "Change an integration's display name and, for imap and m365 mailboxes, its mail policy. Owner-only. Only the fields you pass change. triage.mode is heuristic (skip mail that looks automated) or model (a Cloudflare Clef decision model decides, with triage.model clef-flash, clef, or clef-2; triage.instructions says in the owner's words what is worth keeping; a mail is kept when the model's probability reaches triage.threshold, 0 to 1). attachments turns reading attachments into the note on or off. list_integrations shows the current policy.",
-      input: z.object({ id: z.string(), name: z.string().trim().min(1).max(80).optional() }).extend({ mail: mailPolicyPatchSchema.optional() }),
+        "Change an integration's display name and, for imap and m365 mailboxes, its mail policy, and for teams chats, its chat policy. Owner-only. Only the fields you pass change. triage.mode is heuristic (skip mail that looks automated) or model (a Cloudflare Clef decision model decides, with triage.model clef-flash, clef, or clef-2; triage.instructions says in the owner's words what is worth keeping; a mail is kept when the model's probability reaches triage.threshold, 0 to 1). attachments turns reading attachments into the note on or off. chat.triage takes the same fields for a teams integration, with mode all (keep every day that has a message; the default), heuristic (skip days that only bots or apps wrote), or model (the decision model skips days that hold only small talk; a day is kept when its probability reaches triage.threshold). A day is judged once, when its note would be created. list_integrations shows the current policies.",
+      input: z.object({ id: z.string(), name: z.string().trim().min(1).max(80).optional() }).extend({ mail: mailPolicyPatchSchema.optional(), chat: chatPolicyPatchSchema.optional() }),
       manage: true,
       write: true,
       idempotent: true,
@@ -120,7 +121,12 @@ export function registerManageTools({ access, tool }: ToolContext): void {
       const { updateIntegration } = await import("../../integrations/service.ts");
       const { id, ...patch } = a;
       const i = await updateIntegration(access, id, patch);
-      return { text: `Updated ${i.provider} "${i.name}" [${i.id}]${i.mail ? ` · triage ${i.mail.triage.mode}${i.mail.triage.mode === "model" ? ` (${i.mail.triage.model}, threshold ${i.mail.triage.threshold})` : ""} · attachments ${i.mail.attachments ? "on" : "off"}` : ""}.`, data: { id: i.id, name: i.name, mail: i.mail } };
+      const modelNote = (t: ChatPolicy["triage"]) => (t.mode === "model" ? ` (${t.model}, threshold ${t.threshold})` : "");
+      const policy = [
+        i.mail ? ` · triage ${i.mail.triage.mode}${modelNote(i.mail.triage)} · attachments ${i.mail.attachments ? "on" : "off"}` : "",
+        i.chat ? ` · chat triage ${i.chat.triage.mode}${modelNote(i.chat.triage)}` : "",
+      ].join("");
+      return { text: `Updated ${i.provider} "${i.name}" [${i.id}]${policy}.`, data: { id: i.id, name: i.name, mail: i.mail, chat: i.chat } };
     },
   );
 
