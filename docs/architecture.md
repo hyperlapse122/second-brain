@@ -52,6 +52,16 @@ Building a Second Brain method:
     summary and a capped transcript; a day is rebuilt when a message in it is added, edited, or deleted. The cursor is
     the newest last-message time handled plus, per chat, the newest `lastModifiedDateTime` already mirrored. It is not
     a mail source: there is no deletion probe and no original to read back from a mailbox.
+    `config.chat` holds the chat policy, which exists to keep small talk (잡담) out of the brain. Its `triage.mode` is
+    `all` (the default: every day with a readable message, as before the policy existed), `heuristic` (skip days that
+    only bots or apps wrote), or `model` (the Clef decision model with the same model, instructions, and threshold
+    fields as mail, judging one chat day on its transcript; the model sees the first and last 3,000 characters of a long
+    day). A day is kept when the keep probability reaches the threshold, with one gate and no category-based drop; a
+    failing model falls back to the heuristic. Chat categories are `action_required`, `decision_or_update`, `meeting`,
+    `document`, `notification`, `small_talk`, `personal`, and a kept note is tagged `chat:<category>`. The decision
+    runs once, when the note would be created, and before the summary, so a dropped day costs no summary. An edit of
+    a kept day rebuilds it without asking again. A dropped day is not recorded, so each later change to it asks the
+    model again and a day that grows meaningful can then be kept.
   - **One mail pipeline.** IMAP and Microsoft 365 both produce raw RFC 822 bytes (Graph `/me/messages/{id}/$value`) and
     share `integrations/mail/`: parse, triage, attachments, summary, note text. `config.mail` holds the `MailPolicy`:
     - **Triage.** `heuristic` skips mail that looks automated. `model` asks a Workers AI Clef decision model
@@ -194,7 +204,7 @@ links(source_id, target_id, type: relates_to|supersedes|duplicate_of|part_of|fol
 access_tokens(id, name, token_hash UNIQUE, workspace_ids JSON | NULL = all, default_workspace_id,
               created_at, last_used_at, revoked_at)
 integrations(id, provider: notion|ical|imap|m365|teams, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365/teams
-             row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy), cursor JSON,
+             row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy; teams carries `chat`: the chat triage policy), cursor JSON,
              status: active|error|paused|signin, last_synced_at, last_attempt_at, last_error, oauth_state UNIQUE,
              created_at)
 integration_items(integration_id, external_id, note_id, version, locator JSON, checked_at, gone_at, source_deprecated)
