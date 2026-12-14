@@ -54,11 +54,16 @@ Building a Second Brain method:
       never fails. Kept notes are tagged `email` and `mail:<category>`.
     - **Attachments.** With `attachments` on, `env.AI.toMarkdown` turns PDFs, Office files, images, and the like into
       text under `## 첨부` (20,000 characters per file, 60,000 per mail). IMAP then fetches up to 10 MB per message
-      instead of 256 KB. Inline images and unsupported formats are skipped with a reason.
+      instead of 256 KB, and Graph reads a message whole up to 10 MB; a larger one becomes a note from its preview.
+      Inline images and unsupported formats are skipped with a reason.
+    - **Progress.** Before the heavy work on a message, the sync stores its position plus the message id and attempt
+      count in `cursor`. A run that dies inside a message (out of memory) is retried once and then skips it, and
+      every run stamps `last_attempt_at` first, so the cron's due list puts an integration whose run died last.
     - **MIP.** Protected files (`.pfile` wrappers, encrypted Office, IRM PDFs) and protected mail (`.rpmsg`) are found by
       a pure detector. The `MipDecryptor` Durable Object fronts a Cloudflare Container (`apps/mip`, .NET and the MIP
-      File SDK) with no secrets and no public route; each request carries an RMS access token that the Worker gets
-      from the workspace's live `m365` sign-in. Any mail in a workspace can therefore be decrypted if that workspace
+      File SDK) with no secrets and no public route; each request sends the file as raw bytes with an RMS access token
+      in a header that the Worker gets from the workspace's live `m365` sign-in. The container can reach only
+      Microsoft hosts (`allowedHosts`), and answers token challenges only from Microsoft sign-in authorities. Any mail in a workspace can therefore be decrypted if that workspace
       has such a sign-in. Without one, or if the container fails, the file is listed as `보호됨 (복호화 불가)` and the
       mail is still captured.
   - **Inbound email.** Cloudflare Email Routing delivers mail to the Worker's `email()` handler.
@@ -168,7 +173,8 @@ access_tokens(id, name, token_hash UNIQUE, workspace_ids JSON | NULL = all, defa
               created_at, last_used_at, revoked_at)
 integrations(id, provider: notion|ical|imap|m365, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365
              row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy), cursor JSON,
-             status: active|error|paused|signin, last_synced_at, last_error, oauth_state UNIQUE, created_at)
+             status: active|error|paused|signin, last_synced_at, last_attempt_at, last_error, oauth_state UNIQUE,
+             created_at)
 integration_items(integration_id, external_id, note_id, version) PK(integration_id, external_id)
 push_subscriptions(id, endpoint UNIQUE, p256dh, auth, created_at, last_ok_at, fail_count)
 mcp_servers(id, name, url, auth_kind: headers|oauth, headers_enc (AES-GCM JSON), oauth_enc (AES-GCM JSON),
