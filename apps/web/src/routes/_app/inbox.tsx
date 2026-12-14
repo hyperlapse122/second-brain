@@ -1,6 +1,6 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, CheckIcon, SparklesIcon, Trash2Icon, WandSparklesIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, CheckIcon, PlusIcon, SparklesIcon, Trash2Icon, WandSparklesIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import { searchSchema, oneOf } from "@/lib/search";
 import { NoteMarkdown } from "@/components/markdown";
@@ -17,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { formatRelative, noteTitle } from "@/lib/format";
-import { CONTAINER_KIND_LABEL, NOTE_KIND_LABEL, sourceName } from "@/lib/labels";
+import { CONTAINER_KIND_LABEL, NOTE_KIND_LABEL, sourceName, type ContainerKind } from "@/lib/labels";
 import { containersQuery, noteQuery, notesQuery, type ContainerOption } from "@/lib/queries";
 import { useOrganize } from "@/lib/use-note-actions";
 import { useWorkspaceScope, type Workspace } from "@/lib/workspace";
@@ -50,6 +50,30 @@ const NO_SUGGESTION = {
 function noSuggestionReason(note: Row): keyof typeof NO_SUGGESTION {
   if (awaitingFirstEnrich(note)) return "preparing";
   return note.enrichState === "pending" ? "retrying" : "manual";
+}
+
+/** What accepting the note's suggestion does: file it into a listed container, or create one first. */
+interface Proposal {
+  kind: ContainerKind;
+  name: string;
+  isNew: boolean;
+  toastLabel: string;
+}
+
+function proposalOf(note: Row, containerById: Map<string, ContainerOption>): Proposal | undefined {
+  const s = note.suggestion;
+  if (!s) return undefined;
+  if (s.type === "new") {
+    const { kind, name } = s.container;
+    // Accepting another note's proposal may already have made this container; accepting this one then reuses it.
+    const made = [...containerById.values()].find(
+      (c) => c.workspaceId === note.workspaceId && c.kind === kind && c.name.toLowerCase() === name.toLowerCase(),
+    );
+    if (made) return { kind, name: made.name, isNew: false, toastLabel: made.name };
+    return { kind, name, isNew: true, toastLabel: `새 ${CONTAINER_KIND_LABEL[kind]} ${name}` };
+  }
+  const c = containerById.get(s.containerId);
+  return c ? { kind: c.kind, name: c.name, isNew: false, toastLabel: c.name } : undefined;
 }
 
 function InboxPage() {
@@ -113,7 +137,7 @@ function InboxPage() {
                     <InboxRowActions
                       note={note}
                       containers={containers.filter((c) => c.workspaceId === note.workspaceId)}
-                      suggestion={note.suggestedContainerId ? containerById.get(note.suggestedContainerId) : undefined}
+                      proposal={proposalOf(note, containerById)}
                       organize={organize}
                     />
                   }
@@ -151,7 +175,7 @@ function FocusView({
   const upNext = notes.slice(safeIndex + 1, safeIndex + 4);
   const note = notes[safeIndex]!;
   const detail = useQuery(noteQuery(note.id));
-  const suggestion = note.suggestedContainerId ? containerById.get(note.suggestedContainerId) : undefined;
+  const proposal = proposalOf(note, containerById);
   const ws = wsById.get(note.workspaceId);
   const own = containers.filter((c) => c.workspaceId === note.workspaceId);
   const otherWorkspaces = [...wsById.values()].filter((w) => w.status === "active" && w.id !== note.workspaceId);
@@ -160,7 +184,7 @@ function FocusView({
   useInboxHotkeys({
     next: () => setIndex(Math.min(safeIndex + 1, notes.length - 1)),
     previous: () => setIndex(Math.max(safeIndex - 1, 0)),
-    accept: suggestion ? () => organize.mutate({ type: "accept", id: note.id, label: suggestion.name }) : undefined,
+    accept: proposal ? () => organize.mutate({ type: "accept", id: note.id, label: proposal.toastLabel }) : undefined,
     trash: () => organize.mutate({ type: "trash", id: note.id }),
     instruct: () => instructionInput.current?.focus(),
   });
@@ -245,16 +269,24 @@ function FocusView({
           ) : null}
         </div>
         <footer className="flex flex-col gap-3 border-t bg-muted/40 px-5 py-4">
-          {suggestion ? (
+          {proposal ? (
             <div className="flex flex-wrap items-center gap-3">
               <span className="inline-flex items-center gap-1.5 text-sm">
-                <SparklesIcon className="size-4 text-ws" />
+                {proposal.isNew ? <PlusIcon className="size-4 text-ws" /> : <SparklesIcon className="size-4 text-ws" />}
                 <span className="text-muted-foreground">제안</span>
-                <span className="font-medium">{suggestion.name}</span>
-                <span className="text-muted-foreground">· {CONTAINER_KIND_LABEL[suggestion.kind]}</span>
+                {proposal.isNew ? (
+                  <span className="font-medium">
+                    새 {CONTAINER_KIND_LABEL[proposal.kind]} ‘{proposal.name}’
+                  </span>
+                ) : (
+                  <>
+                    <span className="font-medium">{proposal.name}</span>
+                    <span className="text-muted-foreground">· {CONTAINER_KIND_LABEL[proposal.kind]}</span>
+                  </>
+                )}
               </span>
-              <Button size="sm" className="ml-auto" onClick={() => organize.mutate({ type: "accept", id: note.id, label: suggestion?.name })}>
-                제안대로 보내기 <Kbd className="ml-1">A</Kbd>
+              <Button size="sm" className="ml-auto" onClick={() => organize.mutate({ type: "accept", id: note.id, label: proposal.toastLabel })}>
+                {proposal.isNew ? "새로 만들어 보내기" : "제안대로 보내기"} <Kbd className="ml-1">A</Kbd>
               </Button>
             </div>
           ) : (
@@ -406,20 +438,20 @@ function InstructionBox({
 function InboxRowActions({
   note,
   containers,
-  suggestion,
+  proposal,
   organize,
 }: {
   note: Row;
   containers: ContainerOption[];
-  suggestion?: ContainerOption;
+  proposal?: Proposal | undefined;
   organize: Organize;
 }) {
   return (
     <>
-      {suggestion ? (
-        <Button size="sm" variant="secondary" onClick={() => organize.mutate({ type: "accept", id: note.id, label: suggestion.name })}>
-          <SparklesIcon data-icon="inline-start" />
-          {suggestion.name}
+      {proposal ? (
+        <Button size="sm" variant="secondary" onClick={() => organize.mutate({ type: "accept", id: note.id, label: proposal.toastLabel })}>
+          {proposal.isNew ? <PlusIcon data-icon="inline-start" /> : <SparklesIcon data-icon="inline-start" />}
+          {proposal.isNew ? `새 ${CONTAINER_KIND_LABEL[proposal.kind]} ‘${proposal.name}’` : proposal.name}
         </Button>
       ) : null}
       <SimpleSelect

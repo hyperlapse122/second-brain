@@ -1,7 +1,7 @@
 import { and, count, eq, inArray, isNull, max, sql } from "drizzle-orm";
 import type { LifecycleStatus, WorkspaceColor, WorkspaceKind } from "../../shared/enums.ts";
 import { db } from "../db/client.ts";
-import { containers, inboxNote, notes, workspaces, type Container, type ContainerKind, type Workspace } from "../db/schema.ts";
+import { containers, inboxNote, notes, workspaces, type Container, type ContainerKind, type NewContainer, type Workspace } from "../db/schema.ts";
 import { newId } from "../lib/ids.ts";
 import { assertCanRead, assertCanWrite, assertFullAccess, listAccessibleWorkspaces, readScope, resolveWorkspace, type Access } from "./access.ts";
 import { invalid, notFound } from "./errors.ts";
@@ -124,6 +124,37 @@ export async function createContainer(access: Access, input: ContainerInput): Pr
     })
     .returning()
     .get();
+}
+
+/**
+ * Reuses an active container of that kind and name, so a retried or repeated request never makes a second one. The
+ * check and the insert are one statement: two notes accepting the same proposal at once still get one container.
+ */
+export async function ensureContainer(
+  access: Access,
+  workspaceId: string,
+  input: NewContainer,
+): Promise<{ container: Container; created: boolean }> {
+  assertCanWrite(access);
+  const workspace = await resolveWorkspace(access, workspaceId, "write");
+  const name = input.name.trim().slice(0, 120);
+  if (!name) throw invalid("Name is required");
+  const id = newId(CONTAINER_ID_PREFIX[input.kind]);
+  const sameName = and(
+    eq(containers.workspaceId, workspace.id),
+    eq(containers.kind, input.kind),
+    eq(containers.status, "active"),
+    sql`lower(${containers.name}) = lower(${name})`,
+  );
+  await db()
+    .insert(containers)
+    .select(
+      sql`SELECT ${id}, ${workspace.id}, ${input.kind}, ${name}, ${input.description}, ${input.outcome}, NULL, 'active', ${Date.now()}, ${Date.now()}
+        WHERE NOT EXISTS (SELECT 1 FROM ${containers} WHERE ${sameName})`,
+    );
+  const container = await db().select().from(containers).where(sameName).orderBy(containers.createdAt, containers.id).get();
+  if (!container) throw notFound("Container");
+  return { container, created: container.id === id };
 }
 
 export async function getContainer(access: Access, id: string): Promise<Container> {

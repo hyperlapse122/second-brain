@@ -21,6 +21,7 @@ import { newId } from "../lib/ids.ts";
 import { listNoteSources, type NoteSourceSummary } from "../tools/sources.ts";
 import { assertCanRead, assertCanWrite, canRead, readScope, resolveWorkspace, type Access } from "./access.ts";
 import { conflict, invalid, notFound } from "./errors.ts";
+import { ensureContainer } from "./organize.ts";
 
 export const MAX_CONTENT_CHARS = 100_000;
 const MAX_TAGS = 32;
@@ -70,7 +71,7 @@ type NoteChanges = Partial<
     | "highlights"
     | "workspaceId"
     | "containerId"
-    | "suggestedContainerId"
+    | "suggestion"
   >
 >;
 
@@ -233,7 +234,7 @@ export async function writeNote(
   const staleDistillation = differs("content") && !differs("summary") && !differs("highlights") && hasLlm();
   const derived: Partial<Note> = {
     ...(reEnrich ? { enrichState: "pending", enrichAttempts: 0 } : {}),
-    ...(differs("workspaceId") ? { suggestedContainerId: null } : {}),
+    ...(differs("workspaceId") ? { suggestion: null } : {}),
     ...(staleDistillation ? { summary: "", highlights: [] } : {}),
     ...(differs("dueAt") ? { remindedAt: null } : {}),
   };
@@ -298,9 +299,16 @@ export async function moveNote(access: Access, id: string, target: { workspace?:
 
 export async function acceptSuggestion(access: Access, id: string): Promise<Note> {
   const note = await loadNote(access, id);
-  if (!note.suggestedContainerId) throw invalid("No suggestion to accept");
-  const container = await resolveContainer(note.workspaceId, note.suggestedContainerId);
-  return writeNote(access, note, { containerId: container?.id ?? null, suggestedContainerId: null }, "move");
+  const suggestion = note.suggestion;
+  if (!suggestion) throw invalid("No suggestion to accept");
+  assertCanWrite(access);
+  // Checked before a new container is made, so a trashed note never leaves an empty one behind.
+  if (note.deletedAt) throw invalid("Restore the note from the trash before changing it");
+  const containerId =
+    suggestion.type === "existing"
+      ? ((await resolveContainer(note.workspaceId, suggestion.containerId))?.id ?? null)
+      : (await ensureContainer(access, note.workspaceId, suggestion.container)).container.id;
+  return writeNote(access, note, { containerId, suggestion: null }, "move");
 }
 
 export const TRANSITION_ACTIONS = ["done", "reopen", "snooze", "clear_due", "deprecate", "confirm"] as const;

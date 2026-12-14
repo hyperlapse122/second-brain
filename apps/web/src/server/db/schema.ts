@@ -70,6 +70,16 @@ export const containers = sqliteTable(
   (t) => [index("containers_workspace").on(t.workspaceId, t.status, t.kind)],
 );
 
+export interface NewContainer {
+  kind: ContainerKind;
+  name: string;
+  description: string;
+  outcome: string;
+}
+
+/** Where the classifier thinks an unfiled note goes. One of the two, never both. */
+export type Suggestion = { type: "existing"; containerId: string } | { type: "new"; container: NewContainer };
+
 export const notes = sqliteTable(
   "notes",
   {
@@ -78,7 +88,7 @@ export const notes = sqliteTable(
       .notNull()
       .references(() => workspaces.id),
     containerId: text("container_id").references(() => containers.id),
-    suggestedContainerId: text("suggested_container_id"),
+    suggestion: text("suggestion", { mode: "json" }).$type<Suggestion>(),
     title: text("title").notNull().default(""),
     content: text("content").notNull(),
     kind: text("kind", { enum: NOTE_KINDS }).notNull().default("note"),
