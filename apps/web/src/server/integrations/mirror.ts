@@ -115,8 +115,8 @@ export class Mirror {
 
   /**
    * Records one presence check: the mail's new place and link, or that it is gone, deprecating its note; a mail that
-   * comes back restores a note this mirror deprecated. The note is written before the row, so a run that fails in
-   * between repeats the whole change next time.
+   * comes back restores a note this mirror deprecated. The note is written before the row. A run that fails in between
+   * leaves the note deprecated but the row unmarked, so a later return of the mail will not restore that note.
    */
   async recordPresence(externalId: string, presence: MailPresence, now = Date.now()): Promise<void> {
     const existing = await this.find(externalId);
