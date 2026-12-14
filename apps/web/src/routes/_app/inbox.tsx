@@ -66,6 +66,11 @@ function proposalOf(note: Row, containerById: Map<string, ContainerOption>): Pro
   if (!s) return undefined;
   if (s.type === "new") {
     const { kind, name } = s.container;
+    // Accepting another note's proposal may already have made this container; accepting this one then reuses it.
+    const made = [...containerById.values()].find(
+      (c) => c.workspaceId === note.workspaceId && c.kind === kind && c.name.toLowerCase() === name.toLowerCase(),
+    );
+    if (made) return { kind, name: made.name, isNew: false, label: made.name };
     return { kind, name, isNew: true, label: `새 ${CONTAINER_KIND_LABEL[kind]} ${name}` };
   }
   const c = containerById.get(s.containerId);
