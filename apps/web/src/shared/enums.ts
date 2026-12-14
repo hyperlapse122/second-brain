@@ -44,4 +44,5 @@ export type SourceVia = (typeof SOURCE_VIAS)[number];
 export const MCP_AUTH_KINDS = ["headers", "oauth"] as const;
 export type McpAuthKind = (typeof MCP_AUTH_KINDS)[number];
 
-export const INTEGRATION_STATUSES = ["active", "error", "paused"] as const;
+/** `signin`: the owner has not completed (or has lost) the OAuth login the source needs, so scheduled syncs skip it. */
+export const INTEGRATION_STATUSES = ["active", "error", "paused", "signin"] as const;

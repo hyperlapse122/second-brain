@@ -8,7 +8,7 @@ import { workspacesQuery } from "@/lib/queries";
 import { deleteIntegrationFn, listIntegrationsFn, pauseIntegrationFn, syncIntegrationFn } from "@/server/fns/integrations";
 import { PROVIDER_LABEL } from "./add-integration";
 
-const STATUS = { active: "정상", error: "오류", paused: "일시중지" } as const;
+const STATUS = { active: "정상", error: "오류", paused: "일시중지", signin: "로그인 필요" } as const;
 
 export function IntegrationList() {
   const queryClient = useQueryClient();
