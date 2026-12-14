@@ -1,7 +1,7 @@
 import { mailContext } from "./mail/context.ts";
 import { captureMail, parseMail } from "./mail/pipeline.ts";
 import { m365ConfigSchema, M365Tokens, parseM365Secret, SigninRequiredError } from "./m365-auth.ts";
-import { advance, externalIdOf, GRAPH, inboxUrl, MAX_MIME_BYTES, mimeUrl, previewMail, readCapped, readCursor, selectFresh, type GraphMessage } from "./m365-graph.ts";
+import { advance, externalIdOf, listFresh, MAX_MIME_BYTES, mimeUrl, previewMail, readCapped, readCursor, type GraphPage } from "./m365-graph.ts";
 import { MAX_ITEMS_PER_RUN, timeoutSignal, type Provider } from "./types.ts";
 
 class GraphError extends Error {}
@@ -39,9 +39,9 @@ export const provider: Provider = {
     };
 
     let cursor = readCursor(rawCursor, now);
-    const page = ((await (await graph(inboxUrl(cursor, MAX_ITEMS_PER_RUN))).json()) as { value?: GraphMessage[] }).value ?? [];
+    const fresh = await listFresh(cursor, MAX_ITEMS_PER_RUN, async (url) => (await (await graph(url)).json()) as GraphPage);
     let created = 0;
-    for (const message of selectFresh(cursor, page, MAX_ITEMS_PER_RUN)) {
+    for (const message of fresh) {
       const externalId = externalIdOf(message);
       if (!(await mirror.has(externalId))) {
         const mime = await readCapped(await graph(mimeUrl(message.id)), MAX_MIME_BYTES);

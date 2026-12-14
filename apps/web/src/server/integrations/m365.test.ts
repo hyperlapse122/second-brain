@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { authorityUrl, buildAuthorizeUrl, codeRedemption, LOGIN_SCOPE, M365Tokens, m365ConfigSchema, parseM365Secret, pkceChallenge, requestToken, serializeM365Secret, SigninRequiredError, type M365Secret } from "./m365-auth.ts";
-import { advance, externalIdOf, inboxUrl, previewMail, readCapped, readCursor, selectFresh, toGraphTime, type GraphCursor, type GraphMessage } from "./m365-graph.ts";
+import { advance, externalIdOf, inboxUrl, listFresh, previewMail, readCapped, readCursor, selectFresh, toGraphTime, type GraphCursor, type GraphMessage } from "./m365-graph.ts";
 
 const TENANT = "7b5f3fb3-fa67-4870-aa34-d9dfa4e18bad";
 const CLIENT = "6d9c8f47-81f2-4b7f-a4e9-548c3c837f79";
@@ -177,7 +177,31 @@ describe("Graph cursor", () => {
   });
 });
 
+describe("listFresh", () => {
+  const STAMP = "2026-12-01T00:00:00Z";
+  const at = (n: number): GraphMessage => ({ id: `m${n}`, receivedDateTime: STAMP });
+
+  it("follows nextLink past a full page of messages already handled at the cursor's stamp", async () => {
+    const cursor: GraphCursor = { since: STAMP, atSince: Array.from({ length: 50 }, (_, i) => `m${i}`) };
+    const pages: Record<string, { value: GraphMessage[]; "@odata.nextLink"?: string }> = {
+      first: { value: Array.from({ length: 50 }, (_, i) => at(i)), "@odata.nextLink": "second" },
+      second: { value: Array.from({ length: 10 }, (_, i) => at(50 + i)) },
+    };
+    const getPage = vi.fn(async (url: string) => pages[url.startsWith("https://") ? "first" : url]!);
+    const fresh = await listFresh(cursor, 10, getPage);
+    expect(fresh.map((m) => m.id)).toEqual(Array.from({ length: 10 }, (_, i) => `m${50 + i}`));
+    expect(getPage).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops at the first page once it has enough", async () => {
+    const getPage = vi.fn(async () => ({ value: [at(1), at(2)], "@odata.nextLink": "more" }));
+    expect(await listFresh({ since: STAMP, atSince: [] }, 2, getPage)).toHaveLength(2);
+    expect(getPage).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("oversize messages", () => {
+
   it("stops reading a body past the cap, by header or by counting", async () => {
     expect(await readCapped(new Response("x".repeat(10)), 100)).toHaveLength(10);
     expect(await readCapped(new Response("x".repeat(200)), 100)).toBeNull();

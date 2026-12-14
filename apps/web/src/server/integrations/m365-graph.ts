@@ -3,8 +3,10 @@ import type { Email } from "postal-mime";
 export const GRAPH = "https://graph.microsoft.com/v1.0";
 const DAY = 86_400_000;
 export const FIRST_RUN_LOOKBACK_DAYS = 3;
-/** A message above this is not read whole; its note is built from the list entry instead. */
-export const MAX_MIME_BYTES = 25_000_000;
+/** A message above this is not read whole; its note is built from the list entry instead. The same cap as IMAP's. */
+export const MAX_MIME_BYTES = 10_000_000;
+/** Pages one run may walk to get past messages it already handled. */
+const MAX_PAGES = 10;
 
 export interface GraphMessage {
   id: string;
@@ -49,6 +51,26 @@ export const mimeUrl = (id: string) => `${GRAPH}/me/messages/${encodeURIComponen
 /** Drops what an earlier run handled at the cursor's stamp, then takes at most `limit`. */
 export function selectFresh(cursor: GraphCursor, page: readonly GraphMessage[], limit: number): GraphMessage[] {
   return page.filter((m) => !(m.receivedDateTime === cursor.since && cursor.atSince.includes(m.id))).slice(0, limit);
+}
+
+export interface GraphPage {
+  value?: GraphMessage[];
+  "@odata.nextLink"?: string;
+}
+
+/**
+ * Up to `limit` unhandled messages, oldest first. A page can hold nothing but messages already handled at the
+ * cursor's stamp (more than a page share one second), so it follows `@odata.nextLink` until it has enough.
+ */
+export async function listFresh(cursor: GraphCursor, limit: number, getPage: (url: string) => Promise<GraphPage>): Promise<GraphMessage[]> {
+  const fresh: GraphMessage[] = [];
+  let url: string | undefined = inboxUrl(cursor, limit);
+  for (let pages = 0; url && fresh.length < limit && pages < MAX_PAGES; pages++) {
+    const page = await getPage(url);
+    fresh.push(...selectFresh(cursor, page.value ?? [], limit - fresh.length));
+    url = page["@odata.nextLink"];
+  }
+  return fresh;
 }
 
 export function advance(cursor: GraphCursor, message: GraphMessage): GraphCursor {
