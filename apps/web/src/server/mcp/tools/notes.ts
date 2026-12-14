@@ -18,6 +18,7 @@ import {
   type NotePatch,
 } from "../../domain/notes.ts";
 import { recall } from "../../domain/recall.ts";
+import { readNoteOriginal } from "../../integrations/mail/original.ts";
 import { clip, iso, noteDetailView, noteRowViews, noteViews, oneLine, recallHitViews } from "../../views.ts";
 import { noteBlock, noteLine, place } from "../format.ts";
 import { GET_CHARS, due, kind, status, workspace, type ToolContext } from "./shared.ts";
@@ -107,8 +108,14 @@ export function registerNoteTools({ access, tool }: ToolContext): void {
     "get",
     {
       title: "Get a note",
-      description: "Read one note in full by id, with its summary, highlights, and links to other notes. Use it after recall or list_recent when a snippet is not enough. Long notes are trimmed unless full is true.",
-      input: z.object({ id: z.string(), full: z.boolean().default(false) }),
+      description:
+        "Read one note in full by id, with its summary, highlights, and links to other notes. Use it after recall or list_recent when a snippet is not enough. Long notes are trimmed unless full is true. A note made from email (source imap or m365) stores only a summary: set original to true to read the email itself from the mailbox, attachments included, and page through a long one with original_offset.",
+      input: z.object({
+        id: z.string(),
+        full: z.boolean().default(false),
+        original: z.boolean().default(false).describe("For a mail note: also fetch the original email from the mailbox."),
+        original_offset: z.number().int().min(0).default(0).describe("Where in the original email to start, from next_offset of an earlier call."),
+      }),
     },
     async (a) => {
       const maxChars = a.full ? Number.POSITIVE_INFINITY : GET_CHARS;
@@ -122,7 +129,16 @@ export function registerNoteTools({ access, tool }: ToolContext): void {
         linkLines.length ? `\nlinks:\n${linkLines.join("\n")}` : "",
         sourceLines.length ? `\nfetched by ingest:\n${sourceLines.join("\n")}` : "",
       ].join("");
-      return { text, data: { ...view.note, content: clip(view.note.content, maxChars) } };
+      const data = { ...view.note, content: clip(view.note.content, maxChars) };
+      if (!a.original) return { text, data };
+      const original = await readNoteOriginal(access, a.id, { offset: a.original_offset, ...(a.full ? { limit: Number.POSITIVE_INFINITY } : {}) });
+      const originalText =
+        original.state === "none"
+          ? "(this note was not made from an email)"
+          : original.state === "gone"
+            ? "(the mailbox no longer has this email; the note is deprecated and only its summary remains)"
+            : `chars ${original.offset}-${original.offset + original.text.length} of ${original.total}${original.nextOffset === null ? "" : `; more with original_offset ${original.nextOffset}`}\n${original.text}`;
+      return { text: `${text}\n\noriginal email:\n${originalText}`, data: { ...data, original } };
     },
   );
 

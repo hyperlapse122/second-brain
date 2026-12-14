@@ -4,6 +4,8 @@ import { z } from "zod";
 import { fastModel, hasLlm } from "../ai/llm.ts";
 import { db } from "../db/client.ts";
 import { INTEGRATION_PROVIDERS, NOTE_KINDS, containers, links, notes, type Note } from "../db/schema.ts";
+import { MAIL_PROVIDERS } from "../../shared/enums.ts";
+import { readMailOriginal } from "../integrations/mail/original.ts";
 import { replaceNoteSources, type CollectedSource } from "../tools/sources.ts";
 import { openToolkit } from "../tools/toolkit.ts";
 import { assertCanWrite, type Access } from "./access.ts";
@@ -18,6 +20,9 @@ const MAX_INFERRED_LINKS = 5;
 const MAX_ATTEMPTS = 5;
 const DISTILL_MIN_CHARS = 700;
 const SOURCE_EMBED_CHARS = 6_000;
+/** What the classifier reads of a note, or of the original a mail note stands for. */
+const CLASSIFY_CHARS = 12_000;
+const ORIGINAL_CLASSIFY_CHARS = 40_000;
 // Under the ~30s that waitUntil gives the capture path; a run cut short there stays pending for the cron retry.
 const AGENT_BUDGET_MS = 25_000;
 const CRON_BUDGET_MS = 5 * 60_000;
@@ -68,7 +73,22 @@ const Classification = z.object({
 
 type Classification = z.infer<typeof Classification>;
 
-async function classify(note: Note, nowIso: string): Promise<{ classification: Classification; sources: CollectedSource[] | null }> {
+/**
+ * The text a note stands for. A mail note stores only a summary, so its original is read again from the mailbox; if
+ * the mailbox cannot be reached or no longer has the mail, the stored summary is what there is.
+ */
+async function originalOf(note: Note): Promise<string | null> {
+  if (!MAIL_PROVIDERS.has(note.source)) return null;
+  try {
+    const read = await readMailOriginal(note.id);
+    return read?.state === "found" ? read.text : null;
+  } catch (error) {
+    console.error("could not read the original mail; enriching from the summary", note.id, error instanceof Error ? error.message : error);
+    return null;
+  }
+}
+
+async function classify(note: Note, nowIso: string, original: string | null): Promise<{ classification: Classification; sources: CollectedSource[] | null }> {
   const options = await db()
     .select({ id: containers.id, kind: containers.kind, name: containers.name, description: containers.description })
     .from(containers)
@@ -85,7 +105,7 @@ async function classify(note: Note, nowIso: string): Promise<{ classification: C
           mcp: trust === "owner",
         });
   const armed = Boolean(toolkit && (toolkit.tools.length > 0 || toolkit.mcp));
-  const long = note.content.length >= DISTILL_MIN_CHARS;
+  const long = (original ?? note.content).length >= DISTILL_MIN_CHARS;
   const prompt = [
     `Current time: ${nowIso} (the owner lives in Asia/Seoul).`,
     "Classify this memory from a personal knowledge base organized with Tiago Forte's PARA method.",
@@ -101,8 +121,11 @@ async function classify(note: Note, nowIso: string): Promise<{ classification: C
     "<note>",
     note.title ? `Title: ${note.title}` : "",
     note.externalUrl ? `Link: ${note.externalUrl}` : "",
-    note.content.slice(0, 12_000),
+    original ? `Summary:\n${note.content.slice(0, CLASSIFY_CHARS)}` : note.content.slice(0, CLASSIFY_CHARS),
     "</note>",
+    original
+      ? `<original_email>\nThe note summarizes this email. Take highlights from here, verbatim.\n${original.slice(0, ORIGINAL_CLASSIFY_CHARS)}\n</original_email>`
+      : "",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -158,21 +181,28 @@ async function inferLinks(note: Note, vector: number[]): Promise<void> {
     });
 }
 
-export async function enrichNote(noteId: string, { force = false }: { force?: boolean } = {}): Promise<void> {
+export interface EnrichOptions {
+  force?: boolean;
+  /** The original a summarized note stands for, when the caller has it in hand; otherwise it is read from its source. */
+  original?: string | undefined;
+}
+
+export async function enrichNote(noteId: string, { force = false, original: given }: EnrichOptions = {}): Promise<void> {
   const note = await db().select().from(notes).where(eq(notes.id, noteId)).get();
   if (!note || note.deletedAt || (note.enrichState === "done" && !force)) return;
   try {
+    const original = given ?? (await originalOf(note));
     const changes: Partial<Note> = {};
     let sources: CollectedSource[] | null = null;
     if (hasLlm()) {
-      const result = await classify(note, new Date().toISOString());
+      const result = await classify(note, new Date().toISOString(), original);
       const c = result.classification;
       sources = result.sources;
       if (!note.title) changes.title = c.title.slice(0, 200);
       if (note.kind === "note") changes.kind = c.kind;
       changes.tags = normalizeTags([...note.tags, ...c.tags]);
       if (note.dueAt === null && c.dueAt) changes.dueAt = parseIsoDate(c.dueAt);
-      const distill = note.content.length >= DISTILL_MIN_CHARS || (sources?.length ?? 0) > 0;
+      const distill = (original ?? note.content).length >= DISTILL_MIN_CHARS || (sources?.length ?? 0) > 0;
       if (distill && c.summary && (force || !note.summary)) {
         changes.summary = c.summary;
         changes.highlights = c.highlights.slice(0, 5);
@@ -181,7 +211,7 @@ export async function enrichNote(noteId: string, { force = false }: { force?: bo
     }
     if (sources) await replaceNoteSources(note.id, sources);
     const merged: Note = { ...note, ...changes };
-    const sourceText = (sources ?? []).map((s) => `${s.title}\n${s.content}`).join("\n\n").slice(0, SOURCE_EMBED_CHARS);
+    const sourceText = [original ?? "", ...(sources ?? []).map((s) => `${s.title}\n${s.content}`)].filter(Boolean).join("\n\n").slice(0, SOURCE_EMBED_CHARS);
     const { first, count } = await upsertNoteVectors(merged, sourceText ? [sourceText] : []);
     await inferLinks(merged, first);
     await db()

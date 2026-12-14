@@ -13,6 +13,7 @@ import { dueIntegrations } from "./due.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
 import { patchIntegrationSecret } from "./secret.ts";
+import { MAIL_PROVIDERS } from "../../shared/enums.ts";
 
 export type IntegrationView = Omit<Integration, "secretEnc" | "cursor" | "config" | "oauthState"> & {
   /** The plain settings, without the nested mail policy. */
@@ -21,14 +22,12 @@ export type IntegrationView = Omit<Integration, "secretEnc" | "cursor" | "config
   mail: MailPolicy | null;
 };
 
-const MAIL_PROVIDERS: readonly ProviderName[] = ["imap", "m365"];
-
 const view = ({ secretEnc: _secret, cursor: _cursor, oauthState: _state, config, ...rest }: Integration): IntegrationView => {
   const { mail: _mail, ...plain } = config;
   return {
     ...rest,
     config: plain as IntegrationView["config"],
-    mail: MAIL_PROVIDERS.includes(rest.provider) ? readMailPolicy(config) : null,
+    mail: MAIL_PROVIDERS.has(rest.provider) ? readMailPolicy(config) : null,
   };
 };
 
@@ -87,7 +86,7 @@ export async function updateIntegration(access: Access, id: string, patch: Integ
   if (!row) throw notFound(`Integration ${id}`);
   const name = patch.name?.trim();
   if (patch.name !== undefined && !name) throw invalid("The name cannot be empty");
-  if (patch.mail && !MAIL_PROVIDERS.includes(row.provider)) throw invalid(`${row.provider} has no mail policy`);
+  if (patch.mail && !MAIL_PROVIDERS.has(row.provider)) throw invalid(`${row.provider} has no mail policy`);
   const mail = patch.mail ? applyMailPolicyPatch(readMailPolicy(row.config), patch.mail) : null;
   const updated = await db()
     .update(integrations)

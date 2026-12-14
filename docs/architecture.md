@@ -47,13 +47,25 @@ Building a Second Brain method:
     dashboard sync refreshing together cannot erase each other. A refresh that fails with `invalid_grant` sets the row
     back to `signin`, and scheduled syncs skip it until the owner signs in again.
   - **One mail pipeline.** IMAP and Microsoft 365 both produce raw RFC 822 bytes (Graph `/me/messages/{id}/$value`) and
-    share `integrations/mail/`: parse, triage, attachments, note text. `config.mail` holds the `MailPolicy`:
+    share `integrations/mail/`: parse, triage, attachments, summary, note text. `config.mail` holds the `MailPolicy`:
     - **Triage.** `heuristic` skips mail that looks automated. `model` asks a Workers AI Clef decision model
       (`clef-flash`, `clef`, `clef-2`) whether the mail is worth keeping, with the owner's instructions and a
       probability threshold. If the model fails, the heuristic decides, so mail is never dropped silently and a sync
       never fails. Kept notes are tagged `email` and `mail:<category>`.
+    - **Summary, not the mail.** A mail note stores the header, `메일 ID`, a link that opens the mail (Graph `webLink`
+      for Microsoft 365, a Gmail search link for Gmail over IMAP), a summary under `## 요약`, and the attachment names
+      under `## 첨부`. The fast model writes the summary from the whole mail; without an LLM, or if it fails, the note
+      keeps the first 800 characters of the body. So a long mail never overflows a note.
+    - **Originals on demand.** `integration_items.locator` keeps where the mailbox has the mail (an IMAP mailbox,
+      UIDVALIDITY, and UID; an immutable Graph id). Enrichment, Ask's `read_original_mail`, and MCP `get` with
+      `original: true` read the mail back through the provider's `MailSource` and render it whole, in 30,000-character
+      windows for readers. The first enrichment after a sync gets the original in memory instead.
+    - **Deletion.** Each sync checks the 20 mirrored mails checked longest ago (`checked_at`). A mail the mailbox no
+      longer has deprecates its note and sets `gone_at`; a mail that comes back restores the note to canonical. IMAP
+      looks in INBOX and the `\All`/`\Archive` special-use mailboxes and counts a `\Deleted` or trashed mail as gone;
+      Graph counts a 404 or a message in Deleted Items as gone. A check that fails decides nothing.
     - **Attachments.** With `attachments` on, `env.AI.toMarkdown` turns PDFs, Office files, images, and the like into
-      text under `## 첨부` (20,000 characters per file, 60,000 per mail). IMAP then fetches up to 10 MB per message
+      text for the original (20,000 characters per file, 60,000 per mail). IMAP then fetches up to 10 MB per message
       instead of 256 KB, and Graph reads a message whole up to 10 MB; a larger one becomes a note from its preview.
       Inline images and unsupported formats are skipped with a reason.
     - **Progress.** Before the heavy work on a message, the sync stores its position plus the message id and attempt
@@ -175,7 +187,8 @@ integrations(id, provider: notion|ical|imap|m365, name, workspace_id, container_
              row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy), cursor JSON,
              status: active|error|paused|signin, last_synced_at, last_attempt_at, last_error, oauth_state UNIQUE,
              created_at)
-integration_items(integration_id, external_id, note_id, version) PK(integration_id, external_id)
+integration_items(integration_id, external_id, note_id, version, locator JSON, checked_at, gone_at)
+                  PK(integration_id, external_id), INDEX(note_id)
 push_subscriptions(id, endpoint UNIQUE, p256dh, auth, created_at, last_ok_at, fail_count)
 mcp_servers(id, name, url, auth_kind: headers|oauth, headers_enc (AES-GCM JSON), oauth_enc (AES-GCM JSON),
             oauth_state UNIQUE, allowed_tools JSON, workspace_ids JSON | NULL = all,

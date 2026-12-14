@@ -1,8 +1,11 @@
+import { chat } from "@tanstack/ai";
 import { env } from "cloudflare:workers";
+import { fastModel, hasLlm } from "../../ai/llm.ts";
 import type { MipResolver } from "./mip.ts";
 import { openMip } from "./mip-binding.ts";
 import type { MailContext } from "./pipeline.ts";
 import type { MailPolicy } from "./policy.ts";
+import { SUMMARY_INPUT_CHARS, SUMMARY_PROMPT, type MailSummarizer } from "./summary.ts";
 
 /** Resolves the decryptor at most once per sync, and only when a protected mail or file turns up. */
 function once(resolve: MipResolver): MipResolver {
@@ -10,7 +13,22 @@ function once(resolve: MipResolver): MipResolver {
   return () => (opened ??= resolve());
 }
 
+/** The fast model writes the summary. Undefined when this deployment has no LLM key. */
+function llmSummarizer(): MailSummarizer | undefined {
+  if (!hasLlm()) return undefined;
+  return async ({ subject, original }) => {
+    const result = await chat({
+      adapter: await fastModel(),
+      threadId: `mail-summary:${crypto.randomUUID()}`,
+      stream: false,
+      systemPrompts: [SUMMARY_PROMPT],
+      messages: [{ role: "user", content: `Subject: ${subject}\n\n<email>\n${original.slice(0, SUMMARY_INPUT_CHARS)}\n</email>` }],
+    });
+    return result.text;
+  };
+}
+
 /** What the shared mail pipeline needs for one integration's sync. */
 export function mailContext(workspaceId: string, policy: MailPolicy): MailContext {
-  return { policy, ai: env.AI, mip: once(() => openMip(workspaceId)) };
+  return { policy, ai: env.AI, mip: once(() => openMip(workspaceId)), summarize: llmSummarizer() };
 }

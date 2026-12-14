@@ -31,10 +31,10 @@ beforeEach(() => vi.clearAllMocks());
 describe("askTools", () => {
   it("gives write tools, each behind approval, only to a caller that may write", () => {
     const names = (access: Access, write: boolean) => askTools(access, { write }).map((t) => t.name);
-    expect(names(owner, true)).toEqual(["recall", "get_note", "update_note", "deprecate_note", "capture_note"]);
-    expect(names(readOnly, true)).toEqual(["recall", "get_note"]);
-    expect(names(owner, false)).toEqual(["recall", "get_note"]);
-    const writes = askTools(owner, { write: true }).filter((t) => !["recall", "get_note"].includes(t.name));
+    expect(names(owner, true)).toEqual(["recall", "get_note", "read_original_mail", "update_note", "deprecate_note", "capture_note"]);
+    expect(names(readOnly, true)).toEqual(["recall", "get_note", "read_original_mail"]);
+    expect(names(owner, false)).toEqual(["recall", "get_note", "read_original_mail"]);
+    const writes = askTools(owner, { write: true }).filter((t) => !["recall", "get_note", "read_original_mail"].includes(t.name));
     expect(writes.every((t) => t.needsApproval)).toBe(true);
   });
 

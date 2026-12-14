@@ -161,6 +161,26 @@ export function parseFetch(reply: Reply): { uid: number; raw: Uint8Array } | nul
   return null;
 }
 
+export interface ListedMailbox {
+  name: string;
+  flags: string[];
+}
+
+/** `* LIST (\\HasNoChildren \\All) "/" "[Gmail]/All Mail"` lines. A name sent as a literal is skipped. */
+export function parseList(reply: Reply): ListedMailbox[] {
+  return reply.untagged.flatMap(({ text }) => {
+    const match = /^\* LIST \(([^)]*)\) (?:"(?:[^"\\]|\\.)*"|NIL) (.+)$/i.exec(text);
+    if (!match) return [];
+    const raw = match[2]!.trim();
+    const name = raw.startsWith('"') ? raw.slice(1, -1).replace(/\\(.)/g, "$1") : raw;
+    if (!name || /^\{\d+\}$/.test(raw)) return [];
+    return [{ name, flags: match[1]!.split(" ").filter(Boolean) }];
+  });
+}
+
+/** A Message-ID as an IMAP search key: the header value, quoted. */
+export const messageIdKey = (messageId: string) => `HEADER Message-ID ${quote(messageId)}`;
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 export function imapDate(ms: number): string {

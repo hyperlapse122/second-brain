@@ -15,6 +15,9 @@ export interface GraphMessage {
   subject?: string | null;
   from?: { emailAddress?: { name?: string; address?: string } } | null;
   bodyPreview?: string | null;
+  /** Opens the mail in Outlook on the web. */
+  webLink?: string | null;
+  parentFolderId?: string;
 }
 
 /**
@@ -41,12 +44,27 @@ export function inboxUrl(cursor: GraphCursor, limit: number): string {
     ["$filter", `receivedDateTime ge ${cursor.since}`],
     ["$orderby", "receivedDateTime asc"],
     ["$top", String(Math.min(50, limit + cursor.atSince.length))],
-    ["$select", "id,internetMessageId,receivedDateTime,subject,from,bodyPreview"],
+    ["$select", "id,internetMessageId,receivedDateTime,subject,from,bodyPreview,webLink"],
   ];
   return `${GRAPH}/me/mailFolders/inbox/messages?${q.map(([k, v]) => `${k}=${encodeURIComponent(v!)}`).join("&")}`;
 }
 
 export const mimeUrl = (id: string) => `${GRAPH}/me/messages/${encodeURIComponent(id)}/$value`;
+
+const MESSAGE_FIELDS = "id,internetMessageId,receivedDateTime,subject,from,bodyPreview,webLink,parentFolderId";
+
+/** One message wherever it is filed. With immutable ids, the id survives a move to another folder. */
+export const messageUrl = (id: string) => `${GRAPH}/me/messages/${encodeURIComponent(id)}?$select=${MESSAGE_FIELDS}`;
+
+/** Finds a message by its Message-ID header, for a mail mirrored before its Graph id was kept. */
+export const byInternetIdUrl = (internetMessageId: string) =>
+  `${GRAPH}/me/messages?$filter=${encodeURIComponent(`internetMessageId eq '${internetMessageId.replace(/'/g, "''")}'`)}&$select=${MESSAGE_FIELDS}&$top=1`;
+
+/** The id of Deleted Items: a message there is deleted as far as the brain is concerned. */
+export const DELETED_ITEMS_URL = `${GRAPH}/me/mailFolders/deleteditems?$select=id`;
+
+/** Asks Graph for ids that do not change when a message moves between folders. */
+export const IMMUTABLE_IDS = { prefer: 'IdType="ImmutableId"' } as const;
 
 /** Drops what an earlier run handled at the cursor's stamp, then takes at most `limit`. */
 export function selectFresh(cursor: GraphCursor, page: readonly GraphMessage[], limit: number): GraphMessage[] {
