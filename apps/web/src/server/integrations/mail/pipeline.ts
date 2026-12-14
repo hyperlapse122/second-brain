@@ -8,7 +8,8 @@ import { buildMailNote, buildMailOriginal, type MailLink } from "./note.ts";
 import type { MailPolicy } from "./policy.ts";
 import { rtfToText } from "./rtf.ts";
 import { summarizeMail, type MailSummarizer } from "./summary.ts";
-import { triageMail, type DecisionModel, type MailDecision } from "./triage.ts";
+import type { DecisionModel } from "../decision.ts";
+import { triageMail, type MailDecision } from "./triage.ts";
 
 /** The Workers AI binding as the mail pipeline uses it: Clef for triage, `toMarkdown` for attachments. */
 export type MailAi = DecisionModel & MarkdownConverter;
