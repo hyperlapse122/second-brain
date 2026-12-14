@@ -140,7 +140,7 @@ export function registerNoteTools({ access, tool }: ToolContext): void {
     {
       title: "List notes",
       description:
-        "List notes, newest first, with filters: container ('inbox' for unfiled notes, which also shows the classifier's suggested container so you can accept_suggestion), kind, status, tag, due_only (open tasks, soonest first), and trashed (the trash, for restore). Use it to see what was captured lately, to triage the Inbox, or to list open tasks. For topic search use recall instead.",
+        "List notes, newest first, with filters: container ('inbox' for unfiled notes, which also shows the classifier's suggestion so you can accept_suggestion: an existing container, or a new one marked `new: true` that accepting creates), kind, status, tag, due_only (open tasks, soonest first), and trashed (the trash, for restore). Use it to see what was captured lately, to triage the Inbox, or to list open tasks. For topic search use recall instead.",
       input: z.object({
         workspace,
         container,
@@ -221,7 +221,7 @@ export function registerNoteTools({ access, tool }: ToolContext): void {
     {
       title: "Accept the suggested container",
       description:
-        "File an Inbox note into the container the classifier suggested for it (shown as 'suggested' in list_recent with container 'inbox', and in get). Use it when the suggestion fits; use move to file elsewhere. Fails when the note has no suggestion.",
+        "File an Inbox note into the container the classifier suggested for it (shown as 'suggested' in list_recent with container 'inbox', and in get). The suggestion may be a new container (`new: true`); accepting it creates that container, reusing one of the same kind and name if it exists, and files the note there. Use it when the suggestion fits; use move to file elsewhere. Fails when the note has no suggestion.",
       input: z.object({ id: z.string() }),
       write: true,
     },

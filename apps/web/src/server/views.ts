@@ -1,6 +1,6 @@
 import { inArray } from "drizzle-orm";
 import { db } from "./db/client.ts";
-import { containers, workspaces, type Note } from "./db/schema.ts";
+import { containers, workspaces, type ContainerKind, type Note, type Suggestion } from "./db/schema.ts";
 import type { Brief } from "./domain/brief.ts";
 import type { NoteDetail } from "./domain/notes.ts";
 import type { RecallResult } from "./domain/recall.ts";
@@ -23,7 +23,7 @@ export interface NoteView {
   client: string;
   pinned: boolean;
   /** The classifier's suggested container for an Inbox note, until the owner accepts it. */
-  suggested: { id: string; name: string } | null;
+  suggested: { id: string; name: string } | { new: true; kind: ContainerKind; name: string; description: string } | null;
   summary: string;
   highlights: string[];
   content: string;
@@ -45,10 +45,17 @@ export function clipNotice(text: string, max: number): string {
   return text.length > max ? `\n[truncated: ${text.length - max} more characters; call get with full=true for everything]` : "";
 }
 
+function suggestedView(suggestion: Suggestion | null, names: ReadonlyMap<string, string>): NoteView["suggested"] {
+  if (!suggestion) return null;
+  if (suggestion.type === "existing") return { id: suggestion.containerId, name: names.get(suggestion.containerId) ?? suggestion.containerId };
+  const { kind, name, description } = suggestion.container;
+  return { new: true, kind, name, description };
+}
+
 export async function noteViews(rows: readonly Note[]): Promise<NoteView[]> {
   if (rows.length === 0) return [];
   const workspaceIds = [...new Set(rows.map((n) => n.workspaceId))];
-  const containerIds = [...new Set(rows.flatMap((n) => [n.containerId, n.suggestedContainerId].filter((id): id is string => Boolean(id))))];
+  const containerIds = [...new Set(rows.flatMap((n) => [n.containerId, n.suggestion?.type === "existing" ? n.suggestion.containerId : null].filter((id): id is string => Boolean(id))))];
   const [spaces, boxes] = await Promise.all([
     db().select({ id: workspaces.id, slug: workspaces.slug }).from(workspaces).where(inArray(workspaces.id, workspaceIds)),
     containerIds.length ? db().select({ id: containers.id, name: containers.name }).from(containers).where(inArray(containers.id, containerIds)) : [],
@@ -70,7 +77,7 @@ export async function noteViews(rows: readonly Note[]): Promise<NoteView[]> {
     source: n.source,
     client: n.client,
     pinned: n.pinned,
-    suggested: n.suggestedContainerId ? { id: n.suggestedContainerId, name: name.get(n.suggestedContainerId) ?? n.suggestedContainerId } : null,
+    suggested: suggestedView(n.suggestion, name),
     summary: n.summary,
     highlights: n.highlights,
     content: n.content,
