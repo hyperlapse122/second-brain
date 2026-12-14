@@ -77,15 +77,6 @@ describe("dayTranscript", () => {
   it("skips system events and deleted messages, and is null when nothing is left", () => {
     expect(dayTranscript([msg("s", "2026-12-02T00:00:00Z", "joined", { messageType: "systemEventMessage" }), msg("d", "2026-12-02T00:01:00Z", "gone", { deletedDateTime: "2026-12-02T01:00:00Z" })])).toBeNull();
   });
-
-  it("changes its version when a message is added, edited, or deleted, and not otherwise", () => {
-    const base = [msg("1", "2026-12-02T00:00:00Z", "a"), msg("2", "2026-12-02T00:10:00Z", "b")];
-    const v = (ms: GraphChatMessage[]) => dayTranscript(ms)?.version;
-    expect(v([...base])).toBe(v(base));
-    expect(v([...base, msg("3", "2026-12-02T00:20:00Z", "c")])).not.toBe(v(base));
-    expect(v([base[0]!, { ...base[1]!, lastModifiedDateTime: "2026-12-02T05:00:00Z" }])).not.toBe(v(base));
-    expect(v([base[0]!, { ...base[1]!, deletedDateTime: "2026-12-02T05:00:00Z", lastModifiedDateTime: "2026-12-02T05:00:00Z" }])).not.toBe(v(base));
-  });
 });
 
 describe("capTranscript", () => {

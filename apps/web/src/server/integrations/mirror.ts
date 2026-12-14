@@ -43,6 +43,11 @@ export class Mirror {
     return Boolean(await this.find(externalId));
   }
 
+  /** The version last mirrored, so a source can skip costly work (a summary) on an item that did not change. */
+  async version(externalId: string): Promise<string | null> {
+    return (await this.find(externalId))?.version ?? null;
+  }
+
   private find(externalId: string) {
     return db()
       .select()

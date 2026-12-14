@@ -4,7 +4,8 @@ import type { MirrorItem } from "./mirror.ts";
 import type { GraphChat, GraphChatMessage } from "./teams-graph.ts";
 import type { SyncContext } from "./types.ts";
 
-vi.mock("./mail/context.ts", () => ({ llmSummarizer: () => async () => "- 요약" }));
+const summaries = vi.hoisted(() => ({ count: 0 }));
+vi.mock("./mail/context.ts", () => ({ llmSummarizer: () => async () => (summaries.count++, "- 요약") }));
 
 const { provider } = await import("./teams.ts");
 
@@ -22,7 +23,7 @@ const m = (id: string, created: string, text: string, modified = created): Graph
 });
 
 /** A tenant with chats and messages; answers the three kinds of Graph request the sync makes. */
-function graph(chats: GraphChat[], messages: Record<string, GraphChatMessage[]>) {
+function graph(chats: GraphChat[], messages: Record<string, GraphChatMessage[]>, refused: string[] = []) {
   const urls: string[] = [];
   vi.stubGlobal(
     "fetch",
@@ -31,6 +32,7 @@ function graph(chats: GraphChat[], messages: Record<string, GraphChatMessage[]>)
       urls.push(url);
       if (url.includes("/me/chats")) return Response.json({ value: [...chats].sort((a, b) => b.lastMessagePreview!.createdDateTime!.localeCompare(a.lastMessagePreview!.createdDateTime!)) });
       const id = /\/chats\/([^/]+)\/messages/.exec(url)![1]!;
+      if (refused.includes(id)) return Response.json({ error: { code: "Forbidden" } }, { status: 403 });
       const all = messages[id] ?? [];
       const gt = /lastModifiedDateTime gt (\S+)/.exec(url)?.[1];
       const lt = /createdDateTime lt (\S+)/.exec(url)?.[1];
@@ -52,6 +54,8 @@ function memoryMirror() {
       items.set(item.externalId, item);
       return had ? ("updated" as const) : ("created" as const);
     },
+    version: async (externalId: string) => items.get(externalId)?.version ?? null,
+    remove: async (externalId: string) => items.delete(externalId),
   };
 }
 
@@ -124,5 +128,42 @@ describe("teams sync", () => {
     expect((await run(store, mirror)).created).toBe(2);
     expect(mirror.items.size).toBe(12);
     expect(store.cursor).toEqual({ since: "2026-12-09T11:30:00.000Z", chats: {} });
+  });
+
+  it("removes a day's note once every message of that day is deleted", async () => {
+    const data = { A: [...dataA] };
+    graph([chatA], data);
+    const store = { cursor: {} as Record<string, unknown> };
+    const mirror = memoryMirror();
+    await run(store, mirror);
+
+    data.A[0] = { ...m("1", "2026-12-08T01:00:00Z", "", "2026-12-09T05:00:00Z"), deletedDateTime: "2026-12-09T05:00:00Z" };
+    graph([{ ...chatA, lastMessagePreview: { createdDateTime: "2026-12-09T05:00:00Z" } }], data);
+    expect(await run(store, mirror)).toMatchObject({ removed: 1 });
+    expect([...mirror.items.keys()]).toEqual(["teams:A:2026-12-09"]);
+  });
+
+  it("skips a chat Graph refuses to read and still mirrors the newer ones", async () => {
+    const chatB: GraphChat = { id: "B", chatType: "group", lastMessagePreview: { createdDateTime: "2026-12-09T03:00:00Z" } };
+    graph([chatA, chatB], { A: dataA, B: [m("b1", "2026-12-09T03:00:00Z", "B 대화")] }, ["A"]);
+    const store = { cursor: {} as Record<string, unknown> };
+    const mirror = memoryMirror();
+    expect(await run(store, mirror)).toMatchObject({ created: 1 });
+    expect([...mirror.items.keys()]).toEqual(["teams:B:2026-12-09"]);
+    expect(store.cursor.since).toBe("2026-12-09T03:00:00.000Z");
+  });
+
+  it("writes no summary when a change leaves the day's text alone, such as a reaction", async () => {
+    const data = { A: [...dataA] };
+    graph([chatA], data);
+    const store = { cursor: {} as Record<string, unknown> };
+    const mirror = memoryMirror();
+    await run(store, mirror);
+    const before = summaries.count;
+
+    data.A[2] = m("3", "2026-12-09T02:00:00Z", "오늘 점심", "2026-12-09T06:00:00Z");
+    graph([{ ...chatA, lastMessagePreview: { createdDateTime: "2026-12-09T06:00:00Z" } }], data);
+    expect(await run(store, mirror)).toMatchObject({ created: 0, updated: 0 });
+    expect(summaries.count).toBe(before);
   });
 });

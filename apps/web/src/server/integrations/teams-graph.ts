@@ -56,8 +56,6 @@ export function readTeamsCursor(raw: Record<string, unknown>, now: number): Team
   return { since, chats: Object.fromEntries(Object.entries(stored).filter((e): e is [string, string] => isTime(e[1]))) };
 }
 
-const latest = (...times: Array<string | null | undefined>) => times.filter(isTime).reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a));
-
 const query = (params: Array<[string, string]>) => params.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
 
 /** Chats with the newest message first: Graph orders by the last message's time and by nothing else. */
@@ -157,8 +155,6 @@ function textOf(m: GraphChatMessage): string {
 export interface DayTranscript {
   /** One `HH:MM name: text` line per message, in Seoul time, oldest first. */
   text: string;
-  /** Changes whenever a message of the day is added, edited, or deleted. */
-  version: string;
   firstAt: number;
 }
 
@@ -171,8 +167,7 @@ export function dayTranscript(messages: readonly GraphChatMessage[]): DayTranscr
     .sort((a, b) => a.at - b.at);
   if (kept.length === 0) return null;
   const text = kept.map(({ m, at, text }) => `${seoulMinute(at).slice(11)} ${senderOf(m)}: ${text.replace(/\n+/g, "\n  ")}`).join("\n");
-  const modified = latest(...kept.flatMap(({ m }) => [m.lastModifiedDateTime, m.createdDateTime]));
-  return { text, version: `${kept.length}:${modified}`, firstAt: kept[0]!.at };
+  return { text, firstAt: kept[0]!.at };
 }
 
 /** The transcript a note stores: whole lines up to the cap, then a marker saying how much was left out. */

@@ -1,12 +1,19 @@
 import { SigninRequiredError, type M365Tokens } from "./m365-auth.ts";
 import { timeoutSignal } from "./types.ts";
 
-export class GraphError extends Error {}
+export class GraphError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
 
 async function graphError(response: Response): Promise<GraphError> {
   const body = (await response.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
   const retry = response.status === 429 ? ` (retry after ${response.headers.get("retry-after") ?? "?"}s)` : "";
-  return new GraphError(`Microsoft Graph answered ${response.status}${body.error?.code ? ` ${body.error.code}` : ""}${retry}`);
+  return new GraphError(`Microsoft Graph answered ${response.status}${body.error?.code ? ` ${body.error.code}` : ""}${retry}`, response.status);
 }
 
 /** One signed-in Graph session: bearer tokens, one refresh on a stale token, and plain errors. */
