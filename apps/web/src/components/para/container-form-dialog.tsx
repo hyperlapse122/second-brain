@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useState, type ReactElement } from "react";
+import { AiEditBox } from "@/components/ai-edit-box";
 import { SimpleSelect } from "@/components/simple-select";
 import { WsDot } from "@/components/ws-dot";
 import { Button } from "@/components/ui/button";
@@ -91,6 +92,18 @@ export function ContainerFormDialog({
             <DialogDescription>{KIND_HINT[kind]}</DialogDescription>
           </DialogHeader>
           <FieldGroup>
+            {initial ? (
+              <AiEditBox
+                target="container"
+                read={() => ({ name, description, outcome: kind === "project" ? outcome : "" })}
+                apply={(patch) => {
+                  if (patch.name !== undefined) setName(patch.name);
+                  if (patch.description !== undefined) setDescription(patch.description);
+                  if (patch.outcome !== undefined && kind === "project") setOutcome(patch.outcome);
+                }}
+                placeholder="AI에게 말하기 — 예: 구매를 마쳤으니 이름과 설명을 맞게 고쳐 줘"
+              />
+            ) : null}
             <ToggleGroup value={[kind]} onValueChange={(v) => v[0] && setKind(v[0] as ContainerKind)} variant="outline" size="sm">
               {CONTAINER_KINDS.map((k) => (
                 <ToggleGroupItem key={k} value={k}>

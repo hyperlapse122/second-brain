@@ -3,6 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
+import { AiEditBox } from "@/components/ai-edit-box";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -131,6 +132,20 @@ export function NoteEditor({ note, onDone }: { note: EditableNote; onDone: () =>
             </AlertAction>
           </Alert>
         ) : null}
+        <AiEditBox
+          target="note"
+          read={() => {
+            const { title, summary, highlights, content } = form.state.values;
+            return { title, summary, content, highlights: highlights.split("\n").map((h) => h.trim()).filter(Boolean) };
+          }}
+          apply={(patch) => {
+            if (patch.title !== undefined) form.setFieldValue("title", patch.title);
+            if (patch.summary !== undefined) form.setFieldValue("summary", patch.summary);
+            if (patch.highlights !== undefined) form.setFieldValue("highlights", patch.highlights.join("\n"));
+            if (patch.content !== undefined) form.setFieldValue("content", patch.content);
+          }}
+          placeholder="AI에게 말하기 — 예: 요약을 한 문장으로 줄여 줘"
+        />
         <form.Field name="title">
           {(field) => (
             <Field>

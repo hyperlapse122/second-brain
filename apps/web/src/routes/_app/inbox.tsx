@@ -422,7 +422,7 @@ function InstructionBox({
           onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
           disabled={pending}
           maxLength={500}
-          placeholder="AI에게 말하기 — 예: 이건 새 프로젝트야"
+          placeholder="AI에게 말하기 — 예: 이건 새 프로젝트야, G2 구매 끝났어"
           aria-label="이 기록을 어떻게 할지 말하기"
         />
         <InputGroupAddon align="inline-end">
