@@ -8,6 +8,7 @@ import { workspacesQuery } from "@/lib/queries";
 import { deleteIntegrationFn, listIntegrationsFn, pauseIntegrationFn, startM365LoginFn, syncIntegrationFn } from "@/server/fns/integrations";
 import { isM365Provider } from "@/shared/enums";
 import { PROVIDER_LABEL } from "./add-integration";
+import { ChatSettings } from "./chat-settings";
 import { MailSettings } from "./mail-settings";
 
 const STATUS = { active: "정상", error: "오류", paused: "일시중지", signin: "로그인 필요" } as const;
@@ -67,6 +68,7 @@ export function IntegrationList() {
                 </Alert>
               ) : null}
               {item.mail ? <MailSettings key={item.id} item={{ id: item.id, name: item.name, mail: item.mail }} /> : null}
+              {item.chat ? <ChatSettings key={item.id} item={{ id: item.id, name: item.name, chat: item.chat }} /> : null}
               <div className="flex flex-wrap gap-2">
                 {isM365Provider(item.provider) ? (
                   <Button size="sm" variant={item.status === "signin" ? "default" : "outline"} disabled={login.isPending && login.variables === item.id} onClick={() => login.mutate(item.id)}>
