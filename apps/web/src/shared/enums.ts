@@ -35,7 +35,7 @@ export type LinkType = (typeof LINK_TYPES)[number];
 
 export const LINK_PROVENANCES = ["explicit", "inferred"] as const;
 
-export const INTEGRATION_PROVIDERS = ["notion", "ical", "imap"] as const;
+export const INTEGRATION_PROVIDERS = ["notion", "ical", "imap", "m365"] as const;
 /** How the ingest agent got a note source. */
 export const SOURCE_VIAS = ["web", "mcp"] as const;
 export type SourceVia = (typeof SOURCE_VIAS)[number];

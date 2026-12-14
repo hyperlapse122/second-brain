@@ -8,14 +8,15 @@ import { Spinner } from "@/components/ui/spinner";
 import { createIntegrationFn } from "@/server/fns/integrations";
 import { nativeSelectClass, TargetSelect, type Target } from "./target-select";
 
-type Provider = "notion" | "ical" | "imap";
+type Provider = "notion" | "ical" | "imap" | "m365";
 
-export const PROVIDER_LABEL: Record<Provider, string> = { notion: "Notion", ical: "캘린더 (iCal)", imap: "이메일 (IMAP)" };
+export const PROVIDER_LABEL: Record<Provider, string> = { notion: "Notion", ical: "캘린더 (iCal)", imap: "이메일 (IMAP)", m365: "Microsoft 365 (Outlook)" };
 
 const SECRET: Record<Provider, { label: string; hint: string; type: string }> = {
   notion: { label: "내부 통합 토큰", hint: "Notion 설정에서 만든 내부 통합의 토큰입니다. 가져올 페이지를 통합에 공유하세요.", type: "password" },
   ical: { label: "비공개 iCal 주소", hint: "Google, Outlook, iCloud의 비공개 iCal 주소(https:// 또는 webcal://)입니다.", type: "password" },
   imap: { label: "앱 비밀번호", hint: "Gmail 또는 iCloud 앱 비밀번호입니다. 계정 비밀번호를 넣지 마세요.", type: "password" },
+  m365: { label: "", hint: "", type: "password" },
 };
 
 export function AddIntegration() {
