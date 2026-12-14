@@ -6,7 +6,6 @@ import { linkNotes, unlinkNotes } from "../domain/links.ts";
 import {
   MAX_CONTENT_CHARS,
   TRANSITION_ACTIONS,
-  appendToNote,
   captureNote,
   getNoteDetail,
   listNotes,
@@ -16,6 +15,8 @@ import {
   trashNote,
   updateNote,
 } from "../domain/notes.ts";
+import { reconcileNote } from "../domain/rewrite.ts";
+import { MAX_RECONCILE_CHARS } from "../../shared/limits.ts";
 import { ownerOnly } from "./middleware.ts";
 import { toRow } from "./rows.ts";
 
@@ -81,10 +82,10 @@ export const updateNoteFn = createServerFn({ method: "POST" })
   .middleware([ownerOnly])
   .handler(async ({ context, data }) => toRow(await updateNote(context.access, data.id, data.patch, data.expectedVersion)));
 
-export const appendNoteFn = createServerFn({ method: "POST" })
-  .validator(z.object({ id, text: z.string().min(1).max(20_000) }))
+export const reconcileNoteFn = createServerFn({ method: "POST" })
+  .validator(z.object({ id, text: z.string().trim().min(1).max(MAX_RECONCILE_CHARS) }))
   .middleware([ownerOnly])
-  .handler(async ({ context, data }) => toRow(await appendToNote(context.access, data.id, data.text)));
+  .handler(async ({ context, data }) => toRow(await reconcileNote(context.access, data.id, data.text)));
 
 export const moveNoteFn = createServerFn({ method: "POST" })
   .validator(z.object({ id, workspace: z.string().optional(), container: z.string().nullable().optional() }))

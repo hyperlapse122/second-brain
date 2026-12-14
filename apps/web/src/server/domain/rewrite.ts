@@ -1,8 +1,12 @@
 import { chat } from "@tanstack/ai";
 import { z } from "zod";
+import { MAX_RECONCILE_CHARS } from "../../shared/limits.ts";
+import { seoulDate } from "../../shared/seoul.ts";
 import { fastModel, hasLlm } from "../ai/llm.ts";
+import type { Note } from "../db/schema.ts";
 import { assertCanWrite, type Access } from "./access.ts";
 import { invalid } from "./errors.ts";
+import { loadNote, updateNote, type NotePatch } from "./notes.ts";
 
 export const MAX_REWRITE_INSTRUCTION_CHARS = 500;
 
@@ -49,7 +53,9 @@ async function proposeChanges<S extends z.ZodType>(what: string, schema: S, inpu
   const prompt = [
     `The owner of a personal knowledge base organized with Tiago Forte's PARA method is editing ${what}.`,
     "Change the fields below as the instruction says. Return a new value only for a field the instruction changes, and null for every other field.",
+    "The instruction may instead be new information or a correction rather than a command. Then reconcile it with the note: work it into the place where it belongs, rewrite or remove whatever it makes outdated, and bring the summary and highlights in line with the new body. Never just tack it onto the end.",
     "Write in the language the fields are already written in.",
+    `Today is ${seoulDate(Date.now())} (Asia/Seoul). Turn relative dates in the instruction, such as today or next week, into absolute dates.`,
     `<fields>${JSON.stringify(input.fields)}</fields>`,
     `<instruction>${input.instruction}</instruction>`,
   ].join("\n\n");
@@ -73,16 +79,35 @@ export type RewriteChanges<T extends RewriteInput["target"]> = { container: Cont
  * Turns the owner's natural-language instruction into changes to an edit form's fields, null for each field left alone.
  * It saves nothing: the form shows the result and the owner saves it through the usual path.
  */
-export async function rewriteDraft<T extends RewriteInput>(access: Access, input: T): Promise<RewriteChanges<T["target"]>> {
+function cleanInstruction(access: Access, text: string, max: number): string {
   assertCanWrite(access);
-  const instruction = input.instruction.trim();
+  const instruction = text.trim();
   if (!instruction) throw invalid("Instruction is empty");
-  if (instruction.length > MAX_REWRITE_INSTRUCTION_CHARS) throw invalid(`Instruction exceeds ${MAX_REWRITE_INSTRUCTION_CHARS} characters`);
+  if (instruction.length > max) throw invalid(`Instruction exceeds ${max} characters`);
   if (!hasLlm()) throw invalid("AI is not configured, so natural-language editing is unavailable");
-  const request = { ...input, instruction };
+  return instruction;
+}
+
+export async function rewriteDraft<T extends RewriteInput>(access: Access, input: T): Promise<RewriteChanges<T["target"]>> {
+  const request = { ...input, instruction: cleanInstruction(access, input.instruction, MAX_REWRITE_INSTRUCTION_CHARS) };
   const changes =
     request.target === "container"
       ? tidyContainer(await proposeChanges("a PARA container (a project, area, or resource)", ContainerChanges, request))
       : tidyNote(await proposeChanges("a note", NoteChanges, request));
   return changes as RewriteChanges<T["target"]>;
+}
+
+/**
+ * Folds new information or a correction into a note and saves the result, so the note stays one current document
+ * instead of growing a tail of dated additions. The write fails as stale if the note changed while the model worked.
+ */
+export async function reconcileNote(access: Access, id: string, text: string): Promise<Note> {
+  const instruction = cleanInstruction(access, text, MAX_RECONCILE_CHARS);
+  const note = await loadNote(access, id);
+  if (note.deletedAt) throw invalid("Restore the note from the trash before changing it");
+  const fields = { title: note.title, summary: note.summary, highlights: note.highlights, content: note.content };
+  const { title, summary, highlights, content } = tidyNote(await proposeChanges("a note", NoteChanges, { target: "note", fields, instruction }));
+  // updateNote leaves an undefined field alone, which is what null means here.
+  const patch: NotePatch = { title: title ?? undefined, summary: summary ?? undefined, highlights: highlights ?? undefined, content: content ?? undefined };
+  return updateNote(access, id, patch, note.version);
 }

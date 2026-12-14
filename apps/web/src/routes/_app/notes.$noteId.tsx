@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { PenLineIcon, PinIcon, RotateCcwIcon, Trash2Icon, Undo2Icon } from "lucide-react";
+import { PenLineIcon, PinIcon, RotateCcwIcon, Trash2Icon, Undo2Icon, WandSparklesIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { NoteEditor } from "@/components/note/note-editor";
 import { NoteLinks } from "@/components/note/note-links";
@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Separator } from "@/components/ui/separator";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -26,14 +27,15 @@ import { cn } from "@/lib/utils";
 import { useWorkspaceScope } from "@/lib/workspace";
 import type { getNoteFn } from "@/server/fns/notes";
 import {
-  appendNoteFn,
   moveNoteFn,
   resolveNoteFn,
   restoreNoteFn,
   trashNoteFn,
+  reconcileNoteFn,
   undoNoteFn,
   updateNoteFn,
 } from "@/server/fns/notes";
+import { MAX_RECONCILE_CHARS } from "@/shared/limits";
 
 export const Route = createFileRoute("/_app/notes/$noteId")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(noteQuery(params.noteId)),
@@ -203,7 +205,7 @@ function NotePage() {
                 </section>
               ) : null}
 
-              {!trashed ? <AppendBox id={note.id} /> : null}
+              {!trashed ? <ReconcileBox note={note} /> : null}
             </>
           )}
         </article>
@@ -338,42 +340,54 @@ function NoteMeta({ detail, disabled }: { detail: Detail; disabled: boolean }) {
   );
 }
 
-function AppendBox({ id }: { id: string }) {
+function ReconcileBox({ note }: { note: Detail["note"] }) {
   const [text, setText] = useState("");
-  const mutation = useBrainMutation(appendNoteFn, {
-    success: "덧붙였어요",
-    errorTitle: "덧붙이지 못했어요",
-    invalidate: noteKeys(id),
-    onSuccess: () => setText(""),
+  const mutation = useBrainMutation(reconcileNoteFn, {
+    success: (result) =>
+      result.version === note.version
+        ? { title: "바꿀 곳을 찾지 못했어요", description: "무엇을 더하거나 고칠지 조금 더 구체적으로 적어 주세요.", type: "warning" }
+        : { title: "AI가 노트를 고쳤어요", description: "마음에 들지 않으면 기록 내역에서 되돌릴 수 있어요.", timeout: 4000 },
+    errorTitle: "고치지 못했어요",
+    invalidate: noteKeys(note.id),
+    onSuccess: (result) => {
+      if (result.version !== note.version) setText("");
+    },
   });
-  const submit = () => mutation.mutate({ id, text: text.trim() });
+  const pending = mutation.isPending;
+  const submit = () => {
+    if (text.trim() && !pending) mutation.mutate({ id: note.id, text: text.trim() });
+  };
   return (
     <form
       className="flex flex-col gap-2"
       onSubmit={(e) => {
         e.preventDefault();
-        if (text.trim()) submit();
+        submit();
       }}
     >
-      <label htmlFor="append" className="text-xs font-semibold text-muted-foreground">
-        덧붙이기
+      <label htmlFor="reconcile" className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+        <WandSparklesIcon className="size-3.5" />
+        AI로 고치기
       </label>
       <Textarea
-        id="append"
+        id="reconcile"
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && text.trim()) {
+          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
             e.preventDefault();
             submit();
           }
         }}
-        placeholder="이어서 떠오른 생각을 적으면 시각과 함께 끝에 붙어요."
+        disabled={pending}
+        maxLength={MAX_RECONCILE_CHARS}
+        placeholder="새로 알게 된 것이나 바뀐 점을 적으면 AI가 본문·요약·하이라이트에 맞춰 녹여 넣어요."
         className="min-h-16"
       />
       <div className="flex justify-end">
-        <Button type="submit" size="sm" variant="outline" disabled={!text.trim() || mutation.isPending}>
-          덧붙이기
+        <Button type="submit" size="sm" variant="outline" disabled={!text.trim() || pending}>
+          {pending ? <Spinner data-icon="inline-start" /> : null}
+          {pending ? "고치는 중" : "고치기"}
         </Button>
       </div>
     </form>
