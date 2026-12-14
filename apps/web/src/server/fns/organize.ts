@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { CONTAINER_KINDS, LIFECYCLE_STATUSES, WORKSPACE_COLORS, WORKSPACE_KINDS } from "../../shared/enums.ts";
+import { MAX_INSTRUCTION_CHARS, instructNote } from "../domain/instruct.ts";
 import { acceptSuggestion } from "../domain/notes.ts";
 import {
   createContainer,
@@ -99,3 +100,11 @@ export const acceptSuggestionFn = createServerFn({ method: "POST" })
   .validator(z.object({ noteId: z.string().min(1) }))
   .middleware([ownerOnly])
   .handler(async ({ context, data }) => toRow(await acceptSuggestion(context.access, data.noteId)));
+
+export const instructNoteFn = createServerFn({ method: "POST" })
+  .validator(z.object({ noteId: z.string().min(1), instruction: z.string().trim().min(1).max(MAX_INSTRUCTION_CHARS) }))
+  .middleware([ownerOnly])
+  .handler(async ({ context, data }) => {
+    const result = await instructNote(context.access, data.noteId, data.instruction);
+    return { ...result, note: toRow(result.note) };
+  });

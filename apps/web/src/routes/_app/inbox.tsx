@@ -1,7 +1,7 @@
 import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, SparklesIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useEffectEvent, useMemo, useState } from "react";
+import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, CheckIcon, SparklesIcon, Trash2Icon, WandSparklesIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
 import { searchSchema, oneOf } from "@/lib/search";
 import { NoteMarkdown } from "@/components/markdown";
 import { PageHeader } from "@/components/page-header";
@@ -11,8 +11,10 @@ import { WsDot } from "@/components/ws-dot";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Kbd } from "@/components/ui/kbd";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { formatRelative, noteTitle } from "@/lib/format";
 import { CONTAINER_KIND_LABEL, NOTE_KIND_LABEL, sourceName } from "@/lib/labels";
@@ -153,12 +155,14 @@ function FocusView({
   const ws = wsById.get(note.workspaceId);
   const own = containers.filter((c) => c.workspaceId === note.workspaceId);
   const otherWorkspaces = [...wsById.values()].filter((w) => w.status === "active" && w.id !== note.workspaceId);
+  const instructionInput = useRef<HTMLInputElement>(null);
 
   useInboxHotkeys({
     next: () => setIndex(Math.min(safeIndex + 1, notes.length - 1)),
     previous: () => setIndex(Math.max(safeIndex - 1, 0)),
     accept: suggestion ? () => organize.mutate({ type: "accept", id: note.id, label: suggestion.name }) : undefined,
     trash: () => organize.mutate({ type: "trash", id: note.id }),
+    instruct: () => instructionInput.current?.focus(),
   });
 
   return (
@@ -256,6 +260,7 @@ function FocusView({
           ) : (
             <p className="text-sm text-muted-foreground">{NO_SUGGESTION[noSuggestionReason(note)]}</p>
           )}
+          <InstructionBox noteId={note.id} organize={organize} inputRef={instructionInput} />
           <div className="flex flex-wrap items-center gap-2">
             <SimpleSelect
               ariaLabel="보낼 곳"
@@ -290,6 +295,9 @@ function FocusView({
           <Kbd>A</Kbd> 제안 수락
         </span>
         <span className="inline-flex items-center gap-1">
+          <Kbd>I</Kbd> AI에게 말하기
+        </span>
+        <span className="inline-flex items-center gap-1">
           <Kbd>#</Kbd> 휴지통
         </span>
       </p>
@@ -319,7 +327,7 @@ function FocusView({
   );
 }
 
-type InboxActions = { next: () => void; previous: () => void; accept?: () => void; trash: () => void };
+type InboxActions = { next: () => void; previous: () => void; accept?: () => void; trash: () => void; instruct: () => void };
 
 const INBOX_KEYS: Partial<Record<string, keyof InboxActions>> = {
   j: "previous",
@@ -329,6 +337,7 @@ const INBOX_KEYS: Partial<Record<string, keyof InboxActions>> = {
   a: "accept",
   "#": "trash",
   Delete: "trash",
+  i: "instruct",
 };
 
 function useInboxHotkeys(actions: InboxActions) {
@@ -347,6 +356,51 @@ function useInboxHotkeys(actions: InboxActions) {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+}
+
+function InstructionBox({
+  noteId,
+  organize,
+  inputRef,
+}: {
+  noteId: string;
+  organize: Organize;
+  inputRef: RefObject<HTMLInputElement | null>;
+}) {
+  const [draft, setDraft] = useState("");
+  const pending = organize.isPending && organize.variables?.type === "instruct" && organize.variables.id === noteId;
+  const submit = () => {
+    const instruction = draft.trim();
+    if (!instruction || pending) return;
+    organize.mutate({ type: "instruct", id: noteId, instruction });
+  };
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        submit();
+      }}
+    >
+      <InputGroup data-disabled={pending}>
+        <InputGroupAddon>{pending ? <Spinner /> : <WandSparklesIcon />}</InputGroupAddon>
+        <InputGroupInput
+          ref={inputRef}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
+          disabled={pending}
+          maxLength={500}
+          placeholder="AI에게 말하기 — 예: 이건 새 프로젝트야"
+          aria-label="이 기록을 어떻게 할지 말하기"
+        />
+        <InputGroupAddon align="inline-end">
+          <InputGroupButton type="submit" size="icon-xs" variant="default" aria-label="보내기" disabled={!draft.trim() || pending}>
+            <ArrowUpIcon />
+          </InputGroupButton>
+        </InputGroupAddon>
+      </InputGroup>
+    </form>
+  );
 }
 
 function InboxRowActions({
