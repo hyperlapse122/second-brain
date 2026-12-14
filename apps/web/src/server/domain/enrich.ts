@@ -14,6 +14,7 @@ import { invalid } from "./errors.ts";
 import { NewContainerShape } from "./new-container.ts";
 import { loadNote, normalizeTags } from "./notes.ts";
 import { searchVectors, upsertNoteVectors } from "./vectors.ts";
+import { nameKey } from "../../shared/names.ts";
 
 const DUPLICATE_THRESHOLD = 0.93;
 const RELATED_THRESHOLD = 0.78;
@@ -94,7 +95,7 @@ export function toSuggestion(
   if (!proposal) return null;
   const name = proposal.name.trim().slice(0, 120);
   if (!name) return null;
-  const twin = options.find((o) => o.kind === proposal.kind && o.name.toLowerCase() === name.toLowerCase());
+  const twin = options.find((o) => o.kind === proposal.kind && nameKey(o.name) === nameKey(name));
   if (twin) return { type: "existing", containerId: twin.id };
   return {
     type: "new",
@@ -133,7 +134,7 @@ async function pendingProposals(note: Note): Promise<Array<{ kind: string; name:
     if (suggestion?.type !== "new") continue;
     if (armed && trustOf({ source }) === "untrusted") continue;
     const { kind, name } = suggestion.container;
-    const key = `${kind}:${name.toLowerCase()}`;
+    const key = `${kind}:${nameKey(name)}`;
     if (!seen.has(key)) seen.set(key, { kind, name });
   }
   return [...seen.values()].slice(0, MAX_PENDING_PROPOSALS);

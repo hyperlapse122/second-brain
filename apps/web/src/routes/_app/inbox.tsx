@@ -22,6 +22,7 @@ import { containersQuery, noteQuery, notesQuery, type ContainerOption } from "@/
 import { useOrganize } from "@/lib/use-note-actions";
 import { useWorkspaceScope, type Workspace } from "@/lib/workspace";
 import type { NoteRow as Row } from "@/server/fns/rows";
+import { nameKey } from "@/shared/names";
 
 const inboxFilter = (ws?: string) => ({ workspace: ws, container: "inbox", limit: 200 }) as const;
 
@@ -67,7 +68,7 @@ function proposalOf(note: Row, containerById: Map<string, ContainerOption>): Pro
     const { kind, name } = s.container;
     // Accepting another note's proposal may already have made this container; accepting this one then reuses it.
     const made = [...containerById.values()].find(
-      (c) => c.workspaceId === note.workspaceId && c.kind === kind && c.name.toLowerCase() === name.toLowerCase(),
+      (c) => c.workspaceId === note.workspaceId && c.kind === kind && nameKey(c.name) === nameKey(name),
     );
     if (made) return { kind, name: made.name, isNew: false, toastLabel: made.name };
     return { kind, name, isNew: true, toastLabel: `새 ${CONTAINER_KIND_LABEL[kind]} ${name}` };
