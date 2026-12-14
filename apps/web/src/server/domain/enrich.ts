@@ -1,9 +1,9 @@
 import { chat, maxIterations } from "@tanstack/ai";
-import { and, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { fastModel, hasLlm } from "../ai/llm.ts";
 import { db } from "../db/client.ts";
-import { INTEGRATION_PROVIDERS, NOTE_KINDS, containers, links, notes, type Note } from "../db/schema.ts";
+import { INTEGRATION_PROVIDERS, NOTE_KINDS, containers, links, notes, type Container, type Note, type Suggestion } from "../db/schema.ts";
 import { isMailSource } from "../../shared/enums.ts";
 import { readMailOriginal } from "../integrations/mail/original.ts";
 import { replaceNoteSources, type CollectedSource } from "../tools/sources.ts";
@@ -11,6 +11,7 @@ import { openToolkit } from "../tools/toolkit.ts";
 import { assertCanWrite, type Access } from "./access.ts";
 import { parseIsoDate } from "./dates.ts";
 import { invalid } from "./errors.ts";
+import { NewContainerShape } from "./new-container.ts";
 import { loadNote, normalizeTags } from "./notes.ts";
 import { searchVectors, upsertNoteVectors } from "./vectors.ts";
 
@@ -63,6 +64,10 @@ const Classification = z.object({
     .string()
     .nullable()
     .meta({ description: "Id of the listed project, area, or resource this note clearly belongs to, else null." }),
+  newContainer: NewContainerShape.nullable().meta({
+    description:
+      "Only when containerId is null AND the note clearly belongs to a recognizable project, ongoing area, or topic likely to gather more notes: the container to create for it, named after the work or topic and not after the note. When a pending proposal fits, reuse its exact name and kind. Else null. Most short notes get null.",
+  }),
   summary: z
     .string()
     .meta({ description: "Layer 4 executive summary in two or three sentences, or an empty string for short notes." }),
@@ -72,6 +77,61 @@ const Classification = z.object({
 });
 
 type Classification = z.infer<typeof Classification>;
+
+const MAX_PENDING_PROPOSALS = 20;
+
+/**
+ * What the owner will be asked to accept for an unfiled note. A listed id, or a new container that names a listed one
+ * under another spelling, is an existing container; an id the model made up is dropped.
+ */
+export function toSuggestion(
+  c: Pick<Classification, "containerId" | "newContainer">,
+  options: readonly Pick<Container, "id" | "name" | "kind">[],
+): Suggestion | null {
+  const listed = options.find((o) => o.id === c.containerId);
+  if (listed) return { type: "existing", containerId: listed.id };
+  const proposal = c.newContainer;
+  if (!proposal) return null;
+  const name = proposal.name.trim().slice(0, 120);
+  if (!name) return null;
+  const twin = options.find((o) => o.kind === proposal.kind && o.name.toLowerCase() === name.toLowerCase());
+  if (twin) return { type: "existing", containerId: twin.id };
+  return {
+    type: "new",
+    container: {
+      kind: proposal.kind,
+      name,
+      description: proposal.description.trim(),
+      outcome: proposal.kind === "project" ? proposal.outcome.trim() : "",
+    },
+  };
+}
+
+/** New containers other unfiled notes already propose, so one topic is proposed under one name and created once. */
+async function pendingProposals(note: Note): Promise<Array<{ kind: string; name: string }>> {
+  const rows = await db()
+    .select({ suggestion: notes.suggestion })
+    .from(notes)
+    .where(
+      and(
+        eq(notes.workspaceId, note.workspaceId),
+        ne(notes.id, note.id),
+        isNull(notes.containerId),
+        isNull(notes.deletedAt),
+        sql`json_extract(${notes.suggestion}, '$.type') = 'new'`,
+      ),
+    )
+    .orderBy(desc(notes.updatedAt))
+    .limit(100);
+  const seen = new Map<string, { kind: string; name: string }>();
+  for (const { suggestion } of rows) {
+    if (suggestion?.type !== "new") continue;
+    const { kind, name } = suggestion.container;
+    const key = `${kind}:${name.toLowerCase()}`;
+    if (!seen.has(key)) seen.set(key, { kind, name });
+  }
+  return [...seen.values()].slice(0, MAX_PENDING_PROPOSALS);
+}
 
 /**
  * The text a note stands for. A mail note stores only a summary, so its original is read again from the mailbox; if
@@ -88,12 +148,13 @@ async function originalOf(note: Note): Promise<string | null> {
   }
 }
 
-async function classify(note: Note, nowIso: string, original: string | null, long: boolean): Promise<{ classification: Classification; sources: CollectedSource[] | null }> {
+async function classify(note: Note, nowIso: string, original: string | null, long: boolean): Promise<{ classification: Classification; options: Array<Pick<Container, "id" | "name" | "kind">>; sources: CollectedSource[] | null }> {
   const options = await db()
     .select({ id: containers.id, kind: containers.kind, name: containers.name, description: containers.description })
     .from(containers)
     .where(and(eq(containers.workspaceId, note.workspaceId), eq(containers.status, "active")))
     .limit(60);
+  const proposals = note.containerId === null ? await pendingProposals(note) : [];
   const trust = trustOf(note);
   // Mentions come from what the owner wrote, never from the title, which an earlier run may have taken from a page.
   const toolkit =
@@ -116,6 +177,9 @@ async function classify(note: Note, nowIso: string, original: string | null, lon
     `Containers in this workspace (id | kind | name | description):\n${
       options.map((c) => `${c.id} | ${c.kind} | ${c.name} | ${c.description.slice(0, 120)}`).join("\n") || "(none)"
     }`,
+    proposals.length > 0
+      ? `Pending proposals for new containers (kind | name). When the note fits one, set newContainer to that exact kind and name:\n${proposals.map((p) => `${p.kind} | ${p.name}`).join("\n")}`
+      : "",
     `Existing tags: ${note.tags.join(", ") || "(none)"}`,
     "<note>",
     note.title ? `Title: ${note.title}` : "",
@@ -144,7 +208,7 @@ async function classify(note: Note, nowIso: string, original: string | null, lon
         }
       : {}),
   }).finally(() => clearTimeout(timer));
-  return { classification, sources: toolkit ? toolkit.sources : null };
+  return { classification, options, sources: toolkit ? toolkit.sources : null };
 }
 
 async function inferLinks(note: Note, vector: number[]): Promise<void> {
@@ -205,7 +269,7 @@ export async function enrichNote(noteId: string, { force = false, original: give
         changes.summary = c.summary;
         changes.highlights = c.highlights.slice(0, 5);
       }
-      if (note.containerId === null && c.containerId) changes.suggestedContainerId = c.containerId;
+      if (note.containerId === null) changes.suggestion = toSuggestion(c, result.options);
     }
     if (sources) await replaceNoteSources(note.id, sources);
     const merged: Note = { ...note, ...changes };

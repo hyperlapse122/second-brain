@@ -1,14 +1,14 @@
 import { chat } from "@tanstack/ai";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { z } from "zod";
-import { CONTAINER_KINDS } from "../../shared/enums.ts";
 import { fastModel, hasLlm } from "../ai/llm.ts";
 import { db } from "../db/client.ts";
-import { containers, type Container, type ContainerKind, type Note } from "../db/schema.ts";
+import { containers, type Container, type NewContainer, type Note } from "../db/schema.ts";
 import { assertCanWrite, type Access } from "./access.ts";
 import { invalid } from "./errors.ts";
+import { NewContainerShape } from "./new-container.ts";
 import { loadNote, moveNote, trashNote } from "./notes.ts";
-import { createContainer } from "./organize.ts";
+import { ensureContainer } from "./organize.ts";
 
 export const MAX_INSTRUCTION_CHARS = 500;
 
@@ -18,29 +18,13 @@ const ModelPlan = z.object({
       "move: file the note into a listed container. create: the owner says it belongs somewhere new, so create a container and file it there. trash: the owner wants it gone. unclear: the instruction does not say where it goes.",
   }),
   containerId: z.string().nullable().meta({ description: "For move, the id of a listed container. Else null." }),
-  newContainer: z
-    .object({
-      kind: z.enum(CONTAINER_KINDS).meta({
-        description:
-          "project: a goal with an end. area: an ongoing responsibility with no end date. resource: a topic of interest or reference material.",
-      }),
-      name: z.string().meta({ description: "Short name in the owner's language, at most 60 characters." }),
-      description: z.string().meta({ description: "One sentence on what belongs here." }),
-      outcome: z.string().meta({ description: "For a project, the finished state in one sentence. Else an empty string." }),
-    })
+  newContainer: NewContainerShape
     .nullable()
     .meta({ description: "For create, the container to make. Else null." }),
   reply: z.string().meta({ description: "For unclear, one short Korean sentence asking what the owner meant. Else an empty string." }),
 });
 
 type ModelPlan = z.infer<typeof ModelPlan>;
-
-export interface NewContainer {
-  kind: ContainerKind;
-  name: string;
-  description: string;
-  outcome: string;
-}
 
 export type Plan =
   | { action: "move"; container: Pick<Container, "id" | "name" | "kind"> }
@@ -106,23 +90,6 @@ async function planInstruction(note: Note, instruction: string): Promise<Plan> {
     outputSchema: ModelPlan,
   });
   return toPlan(raw, options);
-}
-
-/** Reuses a same-named container of that kind, so a retried instruction never makes a second one. */
-async function ensureContainer(access: Access, workspaceId: string, input: NewContainer): Promise<{ container: Container; created: boolean }> {
-  const existing = await db()
-    .select()
-    .from(containers)
-    .where(
-      and(
-        eq(containers.workspaceId, workspaceId),
-        eq(containers.kind, input.kind),
-        sql`lower(${containers.name}) = lower(${input.name})`,
-      ),
-    )
-    .get();
-  if (existing) return { container: existing, created: false };
-  return { container: await createContainer(access, { workspace: workspaceId, ...input }), created: true };
 }
 
 export type InstructionResult =

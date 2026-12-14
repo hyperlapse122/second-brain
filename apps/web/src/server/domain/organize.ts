@@ -1,7 +1,7 @@
 import { and, count, eq, inArray, isNull, max, sql } from "drizzle-orm";
 import type { LifecycleStatus, WorkspaceColor, WorkspaceKind } from "../../shared/enums.ts";
 import { db } from "../db/client.ts";
-import { containers, inboxNote, notes, workspaces, type Container, type ContainerKind, type Workspace } from "../db/schema.ts";
+import { containers, inboxNote, notes, workspaces, type Container, type ContainerKind, type NewContainer, type Workspace } from "../db/schema.ts";
 import { newId } from "../lib/ids.ts";
 import { assertCanRead, assertCanWrite, assertFullAccess, listAccessibleWorkspaces, readScope, resolveWorkspace, type Access } from "./access.ts";
 import { invalid, notFound } from "./errors.ts";
@@ -124,6 +124,27 @@ export async function createContainer(access: Access, input: ContainerInput): Pr
     })
     .returning()
     .get();
+}
+
+/** Reuses a same-named container of that kind, so a retried or repeated request never makes a second one. */
+export async function ensureContainer(
+  access: Access,
+  workspaceId: string,
+  input: NewContainer,
+): Promise<{ container: Container; created: boolean }> {
+  const existing = await db()
+    .select()
+    .from(containers)
+    .where(
+      and(
+        eq(containers.workspaceId, workspaceId),
+        eq(containers.kind, input.kind),
+        sql`lower(${containers.name}) = lower(${input.name})`,
+      ),
+    )
+    .get();
+  if (existing) return { container: existing, created: false };
+  return { container: await createContainer(access, { workspace: workspaceId, ...input }), created: true };
 }
 
 export async function getContainer(access: Access, id: string): Promise<Container> {
