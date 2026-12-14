@@ -19,7 +19,9 @@ Building a Second Brain method:
 - **CODE pipeline.**
   - **Capture.** MCP, REST, or the dashboard writes the note synchronously.
   - **Organize.** Enrichment runs asynchronously. It classifies the note's kind, title, tags, and suggested
-    container, extracts a due date, embeds the note, finds duplicates, and adds related links.
+    container, extracts a due date, embeds the note, finds duplicates, and adds related links. The classifier is a
+    TanStack AI tool loop (see Ingest tools): it can read the pages a note names and query connected MCP servers
+    before it answers.
   - **Distill.** Progressive Summarization stores `highlights` (layers 2 and 3) and `summary` (layer 4) for long
     notes.
   - **Express.** "Ask" answers with RAG over the notes the caller may read. The answer can be saved as a new note.
@@ -40,6 +42,43 @@ Building a Second Brain method:
 
   Agents, shortcuts, and bookmarklets capture through the REST API. `integrations/` ships agent session hooks: they
   recall at session start and capture at session end.
+- **Ingest tools.** Enrichment and Ask share one toolkit (`server/tools/toolkit.ts`):
+  - **`fetch_page`.** Opens a page through Cloudflare Browser Run (`env.BROWSER.quickAction("markdown")`, no API
+    token). It reaches only what the owner's own text names: the note body and its link for enrichment, the owner's
+    messages for Ask. A full URL allows only itself. A bare site name ("cloudflare.com") allows that host's pages
+    without a query string. Once a run holds an MCP result, only exact URLs remain. Text inside a fetched page or a
+    tool result therefore cannot build a URL that carries data out. Local hosts, raw IPs, and URLs with credentials
+    are refused. One run opens at most three pages.
+  - **MCP servers.** Remote Streamable HTTP servers (GitLab and the like) registered under Settings → 도구, connected
+    with `@tanstack/ai-mcp`. A server signs in one of two ways, both AES-GCM encrypted like integration secrets:
+    - **Headers**, such as a GitLab fine-grained token.
+    - **OAuth**, for servers that only accept a login. The owner presses 로그인. The Worker discovers the
+      authorization server and picks a client identity. When the server advertises
+      `client_id_metadata_document_supported` and the dashboard runs on https, the client_id is the URL of the
+      Client ID Metadata Document at `/api/mcp-oauth/client-metadata` (public, no brain data). Otherwise the Worker
+      registers itself with Dynamic Client Registration. Then it sends the browser to the server with PKCE. `/api/mcp-oauth/callback` (owner session required, single-use `state`) trades the
+      code for tokens. Ingest and Ask then refresh tokens themselves (`server/tools/mcp-oauth.ts`). Every write
+      to the stored login is a compare-and-swap on `oauth_enc`, so two runs refreshing at once cannot erase each
+      other, and a run whose tokens went stale adopts the newer ones instead of deleting them. Only the dashboard
+      starts a login; an unattended run that cannot refresh fails with a sign-in hint and leaves `oauth_state`
+      alone. Servers without tokens are skipped. 다시 로그인 always shows the authorization page again. The
+      redirect URI follows the dashboard origin the login started from, so local dev works too.
+
+    Each server exposes
+    only the owner's allowlist of tools (new servers start with the tools marked `readOnlyHint`), and it can be
+    limited to some workspaces. A server that does not answer is skipped. Two servers whose names give the same tool
+    prefix are refused. Managing servers is owner-session only; MCP clients cannot add or read them.
+  - **Trust.** Tools follow who wrote the note (`trustOf` in `enrich.ts`). Dashboard captures (`source = "web"`, which
+    REST callers cannot claim) get web pages and MCP servers. Notes from agents and tokens get web pages only, so a
+    delegated client never acts with the owner's MCP credentials. Notes from integrations, inbound email, and
+    reviews get no tools, so a mail footer's unsubscribe link is never opened. In Ask, only the owner's dashboard
+    session gets outside tools; MCP `ask` stays brain-only.
+  - **Sources.** What a run read lands in `note_sources` (replaced on every run, at most eight). Up to 6,000
+    characters of it are embedded with the note, so recall finds a link note by the page's text. The note page shows
+    them under 가져온 자료, and MCP `get` lists them.
+  - **Budget.** The loop stops after five model turns or 25 seconds, inside the capture path's `waitUntil` window.
+    A run cut short stays `pending` and the 15-minute cron retries it; one cron pass enriches for at most five
+    minutes. Purging a note from the trash deletes its sources too.
 - **Web Push.** The dashboard is a PWA. A cron job sends a VAPID web push when a note's `due_at` arrives.
 
 ## Runtime
@@ -49,6 +88,7 @@ One Worker serves everything. It is built with TanStack Start and `@cloudflare/v
 | Path | Handler |
 | --- | --- |
 | `/mcp` | MCP Streamable HTTP (`@modelcontextprotocol/server`). better-auth OAuth access tokens protect it; personal access tokens also work. |
+| `/api/mcp-oauth/callback`, `/api/mcp-oauth/client-metadata` | The owner's OAuth login to a remote MCP server: the redirect target (owner session required) and the public CIMD JSON. |
 | `/api/auth/*`, `/.well-known/oauth-*` | better-auth: owner sign-in with a password or a passkey, and the OAuth 2.1 provider of `@better-auth/mcp` with Dynamic Client Registration, PKCE, refresh tokens, and Client ID Metadata Documents. The `/consent` page chooses which workspaces a client may access and whether it is read-only. |
 | `/api/v1/*` | REST for CLI tools, shortcuts, and bookmarklets. It takes a bearer personal access token. |
 | everything else | TanStack Start: SSR dashboard and server functions. The better-auth session cookie authenticates them. |
@@ -61,6 +101,7 @@ Heavy dependencies are imported with `import()` only inside the handler that nee
 - better-auth and its OAuth provider
 - the passkey plugin (WebAuthn), in a second better-auth instance that only `/api/auth/passkey/*` and the account page load
 - the Anthropic adapter (`ai/llm.ts` loads it on first use)
+- the MCP client (`@tanstack/ai-mcp`), imported by `server/tools/mcp-servers.ts` only when a run has an enabled server
 - TanStack AI (`domain/ask.ts` with `ask-tools.ts`, `enrich.ts`, and `review.ts` import it; MCP tools, server functions, and
   routes load those three modules with `import()` inside the handler that calls them)
 
@@ -74,6 +115,7 @@ Client routes are code split automatically.
 | `DB` | D1 | All relational data, plus the FTS5 trigram index |
 | `VECTORIZE` | Vectorize | 1024-dimension cosine vectors from `@cf/baai/bge-m3`, with a `workspace_id` metadata index |
 | `AI` | Workers AI | Embeddings and reranking |
+| `BROWSER` | Browser Run | `fetch_page` for ingest and Ask (Quick Actions `markdown`) |
 | `APP_ORIGIN`, `OWNER_EMAIL`, `INBOUND_EMAIL` | text | Public origin, the owner's sign-in email, the inbound capture address |
 | secrets | | `OWNER_PASSWORD`, `BETTER_AUTH_SECRET`, `ENCRYPTION_KEY`, `ANTHROPIC_API_KEY`, `VAPID_PRIVATE_KEY` |
 
@@ -103,6 +145,10 @@ integrations(id, provider: notion|ical|imap, name, workspace_id, container_id, s
              config JSON, cursor JSON, status: active|error|paused, last_synced_at, last_error, created_at)
 integration_items(integration_id, external_id, note_id, version) PK(integration_id, external_id)
 push_subscriptions(id, endpoint UNIQUE, p256dh, auth, created_at, last_ok_at, fail_count)
+mcp_servers(id, name, url, auth_kind: headers|oauth, headers_enc (AES-GCM JSON), oauth_enc (AES-GCM JSON),
+            oauth_state UNIQUE, allowed_tools JSON, workspace_ids JSON | NULL = all,
+            enabled, last_error, last_checked_at, created_at)
+note_sources(note_id, ref, via: web|mcp, url, title, content, fetched_at) PK(note_id, ref)
 events(id, note_id, workspace_id, actor, action, detail JSON, created_at) — feeds history and undo
 ```
 
@@ -159,6 +205,7 @@ If Vectorize fails, the keyword arm still answers.
 | `server/fns/` | TanStack Start server functions. Each uses the `ownerOnly` middleware, then calls the domain layer |
 | `server/auth/` | better-auth setup, owner account, MCP grants and consent, the `/mcp` guard |
 | `server/mcp/`, `server/rest/` | MCP tools (with a parity test against server functions), REST API |
+| `server/tools/` | Ingest and Ask tools: Browser Run `fetch_page`, MCP server registry and clients, note sources |
 | `server/integrations/`, `server/push/`, `server/jobs/` | Notion, iCal, IMAP, inbound email; Web Push; cron |
 | `routes/` | Dashboard. `_app.tsx` is the signed-in layout; `login.tsx` is public |
 | `components/ui/` | shadcn/ui primitives |

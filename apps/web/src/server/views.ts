@@ -103,6 +103,7 @@ export async function noteDetailView(detail: NoteDetail) {
       id: l.other.id,
       title: l.other.title,
     })),
+    sources: detail.sources.map((s) => ({ ...s, fetchedAt: iso(s.fetchedAt) })),
   };
 }
 

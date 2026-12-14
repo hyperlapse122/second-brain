@@ -5,6 +5,7 @@ import { PenLineIcon, PinIcon, RotateCcwIcon, Trash2Icon, Undo2Icon } from "luci
 import { useState, type ReactNode } from "react";
 import { NoteEditor } from "@/components/note/note-editor";
 import { NoteLinks } from "@/components/note/note-links";
+import { NoteSources } from "@/components/note/note-sources";
 import { NoteMarkdown } from "@/components/markdown";
 import { PageHeader } from "@/components/page-header";
 import { SimpleSelect } from "@/components/simple-select";
@@ -212,6 +213,12 @@ function NotePage() {
           <Separator />
           <NoteLinks detail={data} />
           <Separator />
+          {data.sources.length > 0 ? (
+            <>
+              <NoteSources detail={data} />
+              <Separator />
+            </>
+          ) : null}
           <NoteHistory id={note.id} disabled={trashed} />
         </aside>
       </div>

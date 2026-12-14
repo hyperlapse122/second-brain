@@ -18,6 +18,7 @@ import {
   type NoteStatus,
 } from "../db/schema.ts";
 import { newId } from "../lib/ids.ts";
+import { listNoteSources, type NoteSourceSummary } from "../tools/sources.ts";
 import { assertCanRead, assertCanWrite, canRead, readScope, resolveWorkspace, type Access } from "./access.ts";
 import { conflict, invalid, notFound } from "./errors.ts";
 
@@ -76,6 +77,7 @@ export interface NoteDetail {
   workspace: { id: string; slug: string; name: string };
   container: Container | null;
   links: Array<Link & { other: Pick<Note, "id" | "title" | "kind" | "workspaceId"> }>;
+  sources: NoteSourceSummary[];
 }
 
 export function normalizeTags(tags: readonly string[] | undefined): string[] {
@@ -176,11 +178,12 @@ export async function loadNote(access: Access, id: string): Promise<Note> {
 
 export async function getNoteDetail(access: Access, id: string): Promise<NoteDetail> {
   const note = await loadNote(access, id);
-  const [workspace, container, outgoing, incoming] = await Promise.all([
+  const [workspace, container, outgoing, incoming, sources] = await Promise.all([
     db().select({ id: workspaces.id, slug: workspaces.slug, name: workspaces.name }).from(workspaces).where(eq(workspaces.id, note.workspaceId)).get(),
     note.containerId ? db().select().from(containers).where(eq(containers.id, note.containerId)).get() : undefined,
     db().select().from(links).where(eq(links.sourceId, id)),
     db().select().from(links).where(eq(links.targetId, id)),
+    listNoteSources(id),
   ]);
   if (!workspace) throw notFound(`Workspace ${note.workspaceId}`);
   const all = [...outgoing, ...incoming];
@@ -200,6 +203,7 @@ export async function getNoteDetail(access: Access, id: string): Promise<NoteDet
       const other = byId.get(l.sourceId === id ? l.targetId : l.sourceId);
       return other ? [{ ...l, other }] : [];
     }),
+    sources,
   };
 }
 

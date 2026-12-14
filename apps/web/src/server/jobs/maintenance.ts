@@ -1,6 +1,6 @@
 import { and, eq, gt, isNotNull, lt, or } from "drizzle-orm";
 import { db } from "../db/client.ts";
-import { events, links, noteVersions, notes, workspaces } from "../db/schema.ts";
+import { events, noteSources, links, noteVersions, notes, workspaces } from "../db/schema.ts";
 import { ownerAccess } from "../domain/access.ts";
 import { deleteNoteVectors } from "../domain/vectors.ts";
 import { writeWeeklyReview } from "../domain/review.ts";
@@ -24,6 +24,7 @@ export async function purgeTrash(now = Date.now()): Promise<number> {
         db().delete(links).where(or(eq(links.sourceId, id), eq(links.targetId, id))),
         db().delete(noteVersions).where(eq(noteVersions.noteId, id)),
         db().delete(events).where(eq(events.noteId, id)),
+        db().delete(noteSources).where(eq(noteSources.noteId, id)),
         db().delete(notes).where(eq(notes.id, id)),
       ]);
       purged++;

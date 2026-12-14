@@ -97,7 +97,8 @@ async function route(request: Request, access: Access): Promise<Response> {
       kind: body.kind,
       tags: body.tags,
       dueAt: body.due ? requireIsoDate(body.due) : undefined,
-      source: body.source ?? "api",
+      // "web" marks a dashboard capture, which ingest trusts with the owner's MCP servers; a token cannot claim it.
+      source: body.source && body.source !== "web" ? body.source : "api",
       externalUrl: body.url ?? null,
     });
     return json({ ok: true, id: note.id }, 201);

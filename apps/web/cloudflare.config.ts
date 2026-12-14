@@ -20,6 +20,7 @@ export default defineConfig({
       DB: bindings.d1({ name: `${workerName}-db`, id: env.BRAIN_D1_ID }),
       VECTORIZE: bindings.vectorize({ name: `${workerName}-vectors` }),
       AI: bindings.ai(),
+      BROWSER: bindings.browser(),
       APP_ORIGIN: bindings.text(`https://${hostname}`),
       INBOUND_EMAIL: bindings.text(env.BRAIN_INBOUND_EMAIL ?? ""),
       OWNER_EMAIL: bindings.text(env.BRAIN_OWNER_EMAIL ?? ""),

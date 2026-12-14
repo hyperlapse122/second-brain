@@ -4,7 +4,16 @@ const ownerAccount = "Owner-session only: the owner's sign-in credentials and se
 
 const browserOnly = "Browser-only: tied to a device or a login session, which an MCP client has no equivalent of.";
 
+const mcpServers =
+  "Owner-session only: an MCP server entry holds the owner's credentials for another system and decides what unattended ingest may call there, so a delegated client must not add, widen, or read one.";
+
 export const SERVER_FN_PARITY: Record<string, Parity> = {
+  getToolsStatusFn: { excluded: mcpServers },
+  createMcpServerFn: { excluded: mcpServers },
+  startMcpLoginFn: { excluded: mcpServers },
+  inspectMcpServerFn: { excluded: mcpServers },
+  updateMcpServerFn: { excluded: mcpServers },
+  deleteMcpServerFn: { excluded: mcpServers },
   getAccountFn: { excluded: `${ownerAccount} It lists passkeys and signed-in devices.` },
   updateNameFn: { excluded: `${ownerAccount} The display name belongs to the sign-in account.` },
   renamePasskeyFn: { excluded: `${ownerAccount} A passkey is a sign-in credential.` },
@@ -60,6 +69,8 @@ export const SERVER_FN_PARITY: Record<string, Parity> = {
 export const API_ROUTE_PARITY: Record<string, Parity> = {
   chat: { tool: "ask" },
   export: { tool: "export_brain" },
+  "mcp-oauth.client-metadata": { excluded: "Public CIMD JSON that remote OAuth servers fetch; it carries no data from the brain." },
+  "mcp-oauth.callback": { excluded: "Browser-only: the OAuth redirect that finishes the owner's sign-in to a remote MCP server." },
 };
 
 export const MCP_EXTRAS: Record<string, string> = {

@@ -114,11 +114,13 @@ export function registerNoteTools({ access, tool }: ToolContext): void {
       const maxChars = a.full ? Number.POSITIVE_INFINITY : GET_CHARS;
       const view = await noteDetailView(await getNoteDetail(access, a.id));
       const linkLines = view.links.map((l) => `  ${l.direction === "out" ? "→" : "←"} ${l.type}: [${l.id}] ${l.title}`);
+      const sourceLines = view.sources.map((s) => `  ${s.via}: ${s.title || s.ref}${s.url ? ` <${s.url}>` : ""}`);
       const text = [
         noteBlock(view.note, maxChars),
         `\nversion ${view.note.version}`,
         view.note.trashed ? "\n(in the trash; call restore to bring it back)" : "",
         linkLines.length ? `\nlinks:\n${linkLines.join("\n")}` : "",
+        sourceLines.length ? `\nfetched by ingest:\n${sourceLines.join("\n")}` : "",
       ].join("");
       return { text, data: { ...view.note, content: clip(view.note.content, maxChars) } };
     },
