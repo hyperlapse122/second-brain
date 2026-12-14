@@ -3,6 +3,8 @@ import { isAuthPath } from "./server/auth/constants.ts";
 
 // A Durable Object class must be exported from the entry module for the platform to find it.
 export { MipDecryptor } from "./server/integrations/mail/mip-decryptor.ts";
+// The container's egress filter: MipDecryptor routes the container's outbound requests through it.
+export { ContainerProxy } from "@cloudflare/containers";
 
 const start = createServerEntry({ fetch: (request, opts) => handler.fetch(request, opts) });
 

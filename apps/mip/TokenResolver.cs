@@ -30,6 +30,20 @@ public static class TokenResolver
         return null;
     }
 
+    /// <summary>The Entra sign-in hosts of the public and national clouds. A challenge naming any other authority gets
+    /// no token, so a crafted file cannot point the SDK at a host that collects tokens.</summary>
+    private static readonly HashSet<string> LoginHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "login.microsoftonline.com", "login.windows.net", "login.microsoftonline.us", "login.chinacloudapi.cn",
+    };
+
+    public static bool IsMicrosoftLogin(string? authority) =>
+        Uri.TryCreate(authority?.Trim(), UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps
+        && uri.IsDefaultPort
+        && string.IsNullOrEmpty(uri.UserInfo)
+        && LoginHosts.Contains(uri.Host);
+
     private static bool IsRmsHost(string host) => host == RmsSuffix || host.EndsWith("." + RmsSuffix, StringComparison.Ordinal);
 
     private static string Normalize(string resource) => resource.Trim().TrimEnd('/').ToLowerInvariant();

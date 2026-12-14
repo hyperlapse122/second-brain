@@ -44,6 +44,7 @@ export default defineConfig({
     },
     exports: {
       MipDecryptor: exports.durableObject({ storage: "sqlite", container: mip }),
+      ContainerProxy: exports.worker(),
     },
     triggers: [
       ...Object.values(CRON).map((schedule) => triggers.scheduled({ schedule })),

@@ -4,6 +4,8 @@ using Xunit;
 
 public class AuthFlowTests
 {
+    private const string Login = "https://login.microsoftonline.com/7b5f3fb3-fa67-4870-aa34-d9dfa4e18bad";
+
     private static MipAuth Auth(string identity, params (string, string)[] tokens) =>
         new(identity, "client", tokens.ToDictionary(t => t.Item1, t => t.Item2));
 
@@ -14,7 +16,7 @@ public class AuthFlowTests
         using var lease = store.Acquire(Auth("a@x.com", ("https://aadrm.com", "rms")));
         var sdk = new StoreAuthDelegate(store, "a@x.com");
 
-        Assert.Equal("rms", sdk.AcquireToken(null!, "https://login", "https://api.aadrm.com/", ""));
+        Assert.Equal("rms", sdk.AcquireToken(null!, Login, "https://api.aadrm.com/", ""));
         Assert.Null(lease.MissedResource);
     }
 
@@ -25,7 +27,7 @@ public class AuthFlowTests
         using var lease = store.Acquire(Auth("a@x.com", ("https://aadrm.com", "rms")));
         var sdk = new StoreAuthDelegate(store, "a@x.com");
 
-        Assert.Equal("", sdk.AcquireToken(null!, "https://login", "https://syncservice.o365syncservice.com/", ""));
+        Assert.Equal("", sdk.AcquireToken(null!, Login, "https://syncservice.o365syncservice.com/", ""));
 
         var error = ErrorMapper.Map(new NoAuthTokenException("no token"), lease.MissedResource);
         Assert.Equal((401, "no_token", "https://syncservice.o365syncservice.com/"), (error.Status, error.Code, error.Resource));
@@ -38,11 +40,11 @@ public class AuthFlowTests
         var alice = new StoreAuthDelegate(store, "alice@x.com");
         var lease = store.Acquire(Auth("alice@x.com", ("https://aadrm.com", "alice-rms")));
 
-        Assert.Equal("", new StoreAuthDelegate(store, "bob@x.com").AcquireToken(null!, "", "https://aadrm.com", ""));
-        Assert.Equal("alice-rms", alice.AcquireToken(null!, "", "https://aadrm.com", ""));
+        Assert.Equal("", new StoreAuthDelegate(store, "bob@x.com").AcquireToken(null!, Login, "https://aadrm.com", ""));
+        Assert.Equal("alice-rms", alice.AcquireToken(null!, Login, "https://aadrm.com", ""));
 
         lease.Dispose();
-        Assert.Equal("", alice.AcquireToken(null!, "", "https://aadrm.com", ""));
+        Assert.Equal("", alice.AcquireToken(null!, Login, "https://aadrm.com", ""));
     }
 
     [Fact]
@@ -53,11 +55,40 @@ public class AuthFlowTests
         var first = store.Acquire(Auth("a@x.com", ("https://aadrm.com", "old")));
         var second = store.Acquire(Auth("a@x.com", ("https://aadrm.com", "new")));
 
-        Assert.Equal("new", sdk.AcquireToken(null!, "", "https://aadrm.com", ""));
+        Assert.Equal("new", sdk.AcquireToken(null!, Login, "https://aadrm.com", ""));
         first.Dispose();
-        Assert.Equal("new", sdk.AcquireToken(null!, "", "https://aadrm.com", ""));
+        Assert.Equal("new", sdk.AcquireToken(null!, Login, "https://aadrm.com", ""));
         second.Dispose();
-        Assert.Equal("", sdk.AcquireToken(null!, "", "https://aadrm.com", ""));
+        Assert.Equal("", sdk.AcquireToken(null!, Login, "https://aadrm.com", ""));
+    }
+
+    [Theory]
+    [InlineData("https://login.microsoftonline.com/common")]
+    [InlineData("https://login.windows.net/7b5f3fb3-fa67-4870-aa34-d9dfa4e18bad")]
+    [InlineData("https://LOGIN.microsoftonline.us/tenant")]
+    [InlineData("https://login.chinacloudapi.cn/tenant")]
+    public void Microsoft_sign_in_authorities_get_the_token(string authority)
+    {
+        var store = new TokenStore();
+        using var lease = store.Acquire(Auth("a@x.com", ("https://aadrm.com", "rms")));
+        Assert.Equal("rms", new StoreAuthDelegate(store, "a@x.com").AcquireToken(null!, authority, "https://aadrm.com", ""));
+    }
+
+    [Theory]
+    [InlineData("https://evil.example/tenant")]
+    [InlineData("https://login.microsoftonline.com.evil.example/tenant")]
+    [InlineData("https://evil.example/login.microsoftonline.com")]
+    [InlineData("http://login.microsoftonline.com/tenant")]
+    [InlineData("https://login.microsoftonline.com:8443/tenant")]
+    [InlineData("https://user@login.microsoftonline.com/tenant")]
+    [InlineData("login.microsoftonline.com")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void Any_other_authority_gets_no_token(string? authority)
+    {
+        var store = new TokenStore();
+        using var lease = store.Acquire(Auth("a@x.com", ("https://aadrm.com", "rms")));
+        Assert.Equal("", new StoreAuthDelegate(store, "a@x.com").AcquireToken(null!, authority!, "https://aadrm.com", ""));
     }
 
     [Fact]
@@ -65,7 +96,7 @@ public class AuthFlowTests
     {
         var store = new TokenStore();
         using var lease = store.Acquire(Auth("A@X.com", ("https://aadrm.com", "rms")));
-        Assert.Equal("rms", new StoreAuthDelegate(store, "a@x.COM").AcquireToken(null!, "", "https://aadrm.com", ""));
+        Assert.Equal("rms", new StoreAuthDelegate(store, "a@x.COM").AcquireToken(null!, Login, "https://aadrm.com", ""));
     }
 }
 

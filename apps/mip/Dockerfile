@@ -19,7 +19,8 @@ COPY --from=build /app ./
 ENV ASPNETCORE_URLS=http://0.0.0.0:8080 \
     DOTNET_EnableDiagnostics=0 \
     DOTNET_gcServer=0
-# The base image ships the unprivileged `app` user.
-USER app
+COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
+# The entrypoint starts as root only to add Cloudflare's CA to the trust store, then runs the app as the base
+# image's unprivileged `app` user.
 EXPOSE 8080
-ENTRYPOINT ["dotnet", "Mip.dll"]
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

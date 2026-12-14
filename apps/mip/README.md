@@ -58,6 +58,17 @@ slash ignored), a key with the same host, and for any `aadrm.com` host (such as 
 The engine is protection-only, so decrypting needs the `https://aadrm.com` token. The sync service token is accepted
 but not required.
 
+### Egress and token safety
+
+The container reaches only Microsoft hosts. `MipDecryptor` in the Worker turns internet access off, intercepts HTTPS,
+and sets `allowedHosts` to `*.aadrm.com`, `*.microsoftonline.com`, `login.windows.net`, `*.protection.outlook.com`,
+`*.o365syncservice.com`, `*.informationprotection.azure.com` and `*.events.data.microsoft.com` (the SDK's minimal
+telemetry). Cloudflare re-signs the intercepted HTTPS with a CA it mounts at run time, so `entrypoint.sh` adds that CA
+to the system trust store as root and then runs the app as the unprivileged `app` user.
+
+The auth delegate answers a token challenge only when its authority is `https://login.microsoftonline.com`,
+`login.windows.net`, `login.microsoftonline.us` or `login.chinacloudapi.cn`. Any other authority gets no token.
+
 ## Build and run
 
 The image is `linux/amd64` only, because the MIP SDK has no arm64 build. Run these from the repository root.

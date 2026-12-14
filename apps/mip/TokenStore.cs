@@ -80,11 +80,12 @@ public sealed class TokenStore
     }
 }
 
-/// <summary>Answers the SDK's token challenges from the in-flight request tokens of one identity.</summary>
+/// <summary>Answers the SDK's token challenges from the in-flight request tokens of one identity, and only for a
+/// challenge whose authority is a Microsoft sign-in host.</summary>
 public sealed class StoreAuthDelegate(TokenStore store, string identity) : IAuthDelegate
 {
     public string AcquireToken(Identity _, string authority, string resource, string claims) =>
-        store.Resolve(identity, resource) ?? "";
+        TokenResolver.IsMicrosoftLogin(authority) ? store.Resolve(identity, resource) ?? "" : "";
 }
 
 /// <summary>The service never prompts a person, so the SDK's service consent is always granted.</summary>
