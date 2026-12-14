@@ -40,7 +40,9 @@ export const SERVER_FN_PARITY: Record<string, Parity> = {
   getNoteFn: { tool: "get" },
   captureNoteFn: { tool: "remember" },
   updateNoteFn: { tool: "update" },
-  appendNoteFn: { tool: "append" },
+  reconcileNoteFn: {
+    excluded: "An MCP client is itself a model: it reconciles the note and calls update directly, so a tool that wraps a second model call adds nothing.",
+  },
   moveNoteFn: { tool: "move" },
   resolveNoteFn: { tool: "resolve" },
   trashNoteFn: { tool: "forget" },
@@ -91,4 +93,5 @@ export const MCP_EXTRAS: Record<string, string> = {
   set_summary: "The dashboard edits summary and highlights through updateNoteFn.",
   redistill: "Re-runs distillation; the dashboard only runs it on capture.",
   set_status: "The dashboard sets status through updateNoteFn.",
+  append: "The dashboard folds new text into a note with reconcileNoteFn instead of appending it raw.",
 };
