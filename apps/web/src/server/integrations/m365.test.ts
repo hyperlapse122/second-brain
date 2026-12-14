@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { authorityUrl, buildAuthorizeUrl, LOGIN_SCOPE, M365Tokens, m365ConfigSchema, parseM365Secret, pkceChallenge, requestToken, serializeM365Secret, SigninRequiredError, type M365Secret } from "./m365-auth.ts";
+import { authorityUrl, buildAuthorizeUrl, codeRedemption, LOGIN_SCOPE, M365Tokens, m365ConfigSchema, parseM365Secret, pkceChallenge, requestToken, serializeM365Secret, SigninRequiredError, type M365Secret } from "./m365-auth.ts";
 import { advance, externalIdOf, inboxUrl, previewMail, readCapped, readCursor, selectFresh, toGraphTime, type GraphCursor, type GraphMessage } from "./m365-graph.ts";
 
 const TENANT = "7b5f3fb3-fa67-4870-aa34-d9dfa4e18bad";
@@ -210,5 +210,22 @@ describe("sign-in request", () => {
       scope: LOGIN_SCOPE,
     });
     expect(q.has("client_secret")).toBe(false);
+  });
+
+  it("redeems the code for Graph scopes only, because Entra refuses a token request that spans resources", async () => {
+    const form = codeRedemption({ code: "c", redirectUri: "https://brain.h82.dev/api/integration-oauth/callback", verifier: "v" });
+    expect(form).toEqual({
+      grant_type: "authorization_code",
+      code: "c",
+      redirect_uri: "https://brain.h82.dev/api/integration-oauth/callback",
+      code_verifier: "v",
+      scope: "openid profile offline_access User.Read Mail.Read",
+    });
+    const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 3600 })));
+    await requestToken({ tenantId: TENANT, clientId: CLIENT }, form, fetchImpl as typeof fetch);
+    const sent = new URLSearchParams(String(fetchImpl.mock.calls[0]![1]!.body));
+    const resources = new Set(sent.get("scope")!.split(" ").filter((s) => s.includes("://")));
+    expect(resources.size).toBe(0);
+    expect(sent.has("client_secret")).toBe(false);
   });
 });

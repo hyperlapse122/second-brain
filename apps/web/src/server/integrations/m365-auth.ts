@@ -47,6 +47,11 @@ export const serializeM365Secret = (secret: M365Secret): string => JSON.stringif
 /** One authorize request asks consent for Graph, Azure RMS, and the MIP sync service; the token it returns is for Graph. */
 export const LOGIN_SCOPE =
   "openid profile offline_access User.Read Mail.Read https://aadrm.com/user_impersonation https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read";
+/**
+ * The code redemption asks for Graph alone: Entra refuses a token request whose scopes span several resources. The
+ * consent the authorize step granted for RMS and the sync service stays on the refresh token for `resource()` to use.
+ */
+export const REDEEM_SCOPE = "openid profile offline_access User.Read Mail.Read";
 export const GRAPH_SCOPE = "User.Read Mail.Read offline_access";
 /** Entra v2 refresh tokens are multi-resource: a refresh with one resource's scope returns that resource's token. */
 export const MIP_SCOPES = {
@@ -152,6 +157,15 @@ export class M365Tokens {
     return issued.access_token;
   }
 }
+
+/** The token-endpoint form that trades an authorization code for tokens. */
+export const codeRedemption = (input: { code: string; redirectUri: string; verifier: string }): Record<string, string> => ({
+  grant_type: "authorization_code",
+  code: input.code,
+  redirect_uri: input.redirectUri,
+  code_verifier: input.verifier,
+  scope: REDEEM_SCOPE,
+});
 
 /** PKCE S256: the challenge is the base64url SHA-256 of the verifier (RFC 7636). */
 export async function pkceChallenge(verifier: string): Promise<string> {

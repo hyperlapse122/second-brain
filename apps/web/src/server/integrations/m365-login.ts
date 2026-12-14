@@ -5,7 +5,7 @@ import { integrations, type Integration } from "../db/schema.ts";
 import { assertFullAccess, type Access } from "../domain/access.ts";
 import { invalid, notFound } from "../domain/errors.ts";
 import { decryptString, randomToken } from "../lib/crypto.ts";
-import { buildAuthorizeUrl, LOGIN_SCOPE, m365ConfigSchema, parseM365Secret, pkceChallenge, requestToken, serializeM365Secret } from "./m365-auth.ts";
+import { buildAuthorizeUrl, codeRedemption, m365ConfigSchema, parseM365Secret, pkceChallenge, REDEEM_SCOPE, requestToken, serializeM365Secret } from "./m365-auth.ts";
 import { GRAPH } from "./m365-graph.ts";
 import { patchIntegrationSecret } from "./secret.ts";
 
@@ -33,8 +33,8 @@ export async function startM365Login(access: Access, id: string, origin: string)
   const verifier = randomToken(32);
   const state = randomToken();
   const redirectUri = new URL(INTEGRATION_OAUTH_CALLBACK_PATH, origin).href;
-  await patchIntegrationSecret(id, (current) => serializeM365Secret({ ...parseM365Secret(current), pending: { verifier, redirectUri } }));
-  await db().update(integrations).set({ oauthState: state }).where(eq(integrations.id, id));
+  // One UPDATE writes the verifier and the state, so the callback never finds a state without its verifier.
+  await patchIntegrationSecret(id, (current) => serializeM365Secret({ ...parseM365Secret(current), pending: { verifier, redirectUri } }), { oauthState: state });
   return {
     authorizationUrl: buildAuthorizeUrl({ tenantId: config.tenantId, clientId: config.clientId, redirectUri, state, challenge: await pkceChallenge(verifier), ...(config.upn ? { loginHint: config.upn } : {}) }),
   };
@@ -53,25 +53,20 @@ export async function finishM365Login(access: Access, input: { state: string; co
     const config = m365ConfigSchema.parse(row.config);
     const pending = parseM365Secret(row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "").pending;
     if (!pending) throw new Error("No sign-in is in progress for this integration");
-    const issued = await requestToken(config, {
-      grant_type: "authorization_code",
-      code: input.code,
-      redirect_uri: pending.redirectUri,
-      code_verifier: pending.verifier,
-      scope: LOGIN_SCOPE,
-    });
+    const issued = await requestToken(config, codeRedemption({ code: input.code, redirectUri: pending.redirectUri, verifier: pending.verifier }));
     if (!issued.refresh_token) throw new Error("Microsoft returned no refresh token; the offline_access consent is missing");
     const me = await fetch(`${GRAPH}/me?$select=userPrincipalName,mail`, { headers: { authorization: `Bearer ${issued.access_token}` }, signal: AbortSignal.timeout(20_000) });
     if (!me.ok) throw new Error(`Reading the signed-in account failed (${me.status})`);
     const profile = (await me.json()) as { userPrincipalName?: string; mail?: string };
     const upn = profile.userPrincipalName ?? profile.mail;
     if (!upn) throw new Error("Microsoft did not name the signed-in account");
-    const tokens = { refreshToken: issued.refresh_token, accessToken: issued.access_token, expiresAt: Date.now() + issued.expires_in * 1000, scope: issued.scope ?? LOGIN_SCOPE };
+    const tokens = { refreshToken: issued.refresh_token, accessToken: issued.access_token, expiresAt: Date.now() + issued.expires_in * 1000, scope: issued.scope ?? REDEEM_SCOPE };
     await patchIntegrationSecret(row.id, () => serializeM365Secret({ tokens }));
     await db()
       .update(integrations)
       .set({
-        status: "active",
+        // A paused row stays paused: signing in again is not the owner asking to resume.
+        status: row.status === "paused" ? "paused" : "active",
         lastError: null,
         config: sql`json_set(${integrations.config}, '$.upn', ${upn}, '$.label', ${upn})`,
         // Another account has another inbox, so the old position means nothing.
