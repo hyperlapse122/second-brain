@@ -12,7 +12,6 @@ const workerName = env.BRAIN_WORKER_NAME ?? "second-brain";
  */
 const mip = defineContainer({
   name: `${workerName}-mip`,
-  schedulingPolicy: "regional",
   image: { dockerfile: "../mip/Dockerfile" },
   instanceType: "standard-1",
   maxInstances: 2,
