@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { authorityUrl, buildAuthorizeUrl, codeRedemption, LOGIN_SCOPE, M365Tokens, m365ConfigSchema, parseM365Secret, pkceChallenge, requestToken, serializeM365Secret, SigninRequiredError, type M365Secret } from "./m365-auth.ts";
-import { advance, externalIdOf, inboxUrl, listFresh, previewMail, readCapped, readCursor, selectFresh, toGraphTime, type GraphCursor, type GraphMessage } from "./m365-graph.ts";
+import { readCapped } from "../lib/read-capped.ts";
+import { advance, externalIdOf, inboxUrl, listFresh, previewMail, readCursor, selectFresh, toGraphTime, type GraphCursor, type GraphMessage } from "./m365-graph.ts";
 
 const TENANT = "7b5f3fb3-fa67-4870-aa34-d9dfa4e18bad";
 const CLIENT = "6d9c8f47-81f2-4b7f-a4e9-548c3c837f79";

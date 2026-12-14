@@ -26,26 +26,25 @@ public sealed class MipService : IDisposable
         this.log = log;
     }
 
-    public async Task<DecryptResponse> DecryptAsync(DecryptRequest request, byte[] input)
+    public async Task<DecryptResult> DecryptAsync(MipAuth auth, string name, byte[] input)
     {
         using var scratch = new ScratchDir();
-        var inputPath = scratch.Write(FileNames.Safe(request.Name, "input"), input);
-        using var lease = tokens.Acquire(request.Auth);
+        var inputPath = scratch.Write(FileNames.Safe(name, "input"), input);
+        using var lease = tokens.Acquire(auth);
         try
         {
-            var profile = await ProfileFor(request.Auth.ClientId);
-            if (!await IsProtectedAsync(request, profile, inputPath))
-                return new DecryptResponse(false, request.Name, request.Data);
+            var profile = await ProfileFor(auth.ClientId);
+            if (!await IsProtectedAsync(auth, profile, inputPath))
+                return new DecryptResult(false, name, input);
 
-            var engine = await EngineFor(request.Auth);
+            var engine = await EngineFor(auth);
             using var handler = await engine.CreateFileHandlerAsync(inputPath, inputPath, false);
             handler.RemoveProtection();
-            var outputName = FileNames.Safe(handler.OutputFileName, FileNames.Safe(request.Name, "output"));
+            var outputName = FileNames.Safe(handler.OutputFileName, FileNames.Safe(name, "output"));
             var outputPath = Path.Combine(scratch.NewSubdirectory(), outputName);
             if (!await handler.CommitAsync(outputPath))
                 throw new MipHttpException(500, ErrorCodes.Internal, "The SDK did not write the decrypted file.");
-            return new DecryptResponse(true, outputName, Convert.ToBase64String(await File.ReadAllBytesAsync(outputPath)),
-                LabelName(handler));
+            return new DecryptResult(true, outputName, await File.ReadAllBytesAsync(outputPath), LabelName(handler));
         }
         catch (Exception ex)
         {
@@ -53,14 +52,14 @@ public sealed class MipService : IDisposable
         }
     }
 
-    public async Task<InspectResponse> InspectRpmsgAsync(InspectRequest request, byte[] input)
+    public async Task<InspectResult> InspectRpmsgAsync(MipAuth auth, byte[] input)
     {
         using var scratch = new ScratchDir();
         var inputPath = scratch.Write("message.rpmsg", input);
-        using var lease = tokens.Acquire(request.Auth);
+        using var lease = tokens.Acquire(auth);
         try
         {
-            var engine = await EngineFor(request.Auth);
+            var engine = await EngineFor(auth);
             using var handler = await engine.CreateFileHandlerAsync(inputPath, inputPath, false);
             using var inspector = await InspectAsync(handler);
             if (inspector is not IMsgInspector msg)
@@ -69,10 +68,9 @@ public sealed class MipService : IDisposable
             var attachments = (msg.Attachments ?? [])
                 .Select(a => new InspectedAttachment(
                     FileNames.Safe(string.IsNullOrEmpty(a.LongName) ? a.Name : a.LongName, "attachment"),
-                    Convert.ToBase64String(AttachmentBytes(a))))
+                    AttachmentBytes(a)))
                 .ToList();
-            return new InspectResponse(BodyTypeName(msg.BodyType), Convert.ToBase64String((msg.Body ?? []).ToArray()),
-                attachments, msg.CodePage);
+            return new InspectResult(BodyTypeName(msg.BodyType), (msg.Body ?? []).ToArray(), attachments, msg.CodePage);
         }
         catch (Exception ex)
         {
@@ -103,7 +101,7 @@ public sealed class MipService : IDisposable
 
     /// <summary>Checks the file without an engine, so unprotected files never need tokens. Formats the static check
     /// cannot read fall back to asking a handler.</summary>
-    private async Task<bool> IsProtectedAsync(DecryptRequest request, ProfileEntry profile, string path)
+    private async Task<bool> IsProtectedAsync(MipAuth auth, ProfileEntry profile, string path)
     {
         try
         {
@@ -111,7 +109,7 @@ public sealed class MipService : IDisposable
         }
         catch (Exception ex) when (ErrorMapper.Map(ex, null).Code == ErrorCodes.Unsupported)
         {
-            var engine = await EngineFor(request.Auth);
+            var engine = await EngineFor(auth);
             using var handler = await engine.CreateFileHandlerAsync(path, path, false);
             return handler.Protection is not null;
         }

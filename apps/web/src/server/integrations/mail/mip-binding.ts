@@ -40,7 +40,7 @@ export async function openMip(workspaceId: string): Promise<MipService | null> {
       // The ProtectionOnly engine reads only the RMS token; the policy-service token (MIP_SCOPES) would be ignored.
       const auth: MipAuth = { identity: config.upn, clientId: config.clientId, tokens: { [RMS]: await tokens.resource(MIP_SCOPES[RMS]) } };
       return createMipClient(
-        (path, body) => stub.fetch(new Request(`http://mip${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })),
+        (path, init) => stub.fetch(new Request(`http://mip${path}`, { method: "POST", ...init })),
         auth,
       );
     }

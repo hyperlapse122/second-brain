@@ -1,6 +1,12 @@
+import { z } from "zod";
+import { toBase64Url } from "../../lib/crypto.ts";
+import { readCapped } from "../../lib/read-capped.ts";
+
 /**
- * The contract of the MIP decryption container (apps/mip). Every request is a JSON `POST`, and bytes travel as
- * base64. The container holds no secrets: each request carries short-lived access tokens, one per resource.
+ * The contract of the MIP decryption container (apps/mip; its README has the full wire format). A request body is
+ * the file's raw bytes, and the auth travels in `X-Mip-*` headers. `/decrypt` answers raw bytes with headers;
+ * `/inspect-rpmsg` answers one length-prefixed frame. The container holds no secrets: each request carries
+ * short-lived access tokens, one per resource.
  */
 
 export interface MipAuth {
@@ -44,7 +50,7 @@ export interface RpmsgContents {
 
 export interface MipService {
   decrypt(name: string, data: Uint8Array<ArrayBuffer>): Promise<MipDecrypted>;
-  inspectRpmsg(data: Uint8Array): Promise<RpmsgContents>;
+  inspectRpmsg(data: Uint8Array<ArrayBuffer>): Promise<RpmsgContents>;
 }
 
 /** Opens the decryptor for one workspace, or null when it has no live Microsoft 365 sign-in or the container is not deployed. */
@@ -52,61 +58,120 @@ export type MipResolver = () => Promise<MipService | null>;
 
 export const noMip: MipResolver = async () => null;
 
-export function toBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return btoa(binary);
-}
+/** What one reply may hold. A 10 MB file decrypts to about as much; this leaves room and still fits the isolate. */
+export const MAX_REPLY_BYTES = 25_000_000;
+export const RPMSG_FRAME_TYPE = "application/x-mip-rpmsg-frame";
 
-export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
-  const binary = atob(text);
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-  return out;
-}
-
-type Send = (path: string, body: unknown) => Promise<Response>;
+export type Send = (path: string, init: { headers: Record<string, string>; body: Uint8Array<ArrayBuffer> }) => Promise<Response>;
 
 /** What a status means when the body names no code. */
 const STATUS_CODES: Record<number, MipErrorCode> = { 401: "no_token", 403: "access_denied", 422: "unsupported" };
 
 const isErrorCode = (code: unknown): code is MipErrorCode => (MIP_ERROR_CODES as readonly unknown[]).includes(code);
 
-async function post<T>(send: Send, path: string, body: unknown): Promise<T> {
+const garbled = (what: string) => new MipError("unavailable", `The MIP container answered ${what}`);
+
+export const authHeaders = (auth: MipAuth): Record<string, string> => ({
+  "content-type": "application/octet-stream",
+  "x-mip-identity": auth.identity,
+  "x-mip-client-id": auth.clientId,
+  "x-mip-tokens": toBase64Url(new TextEncoder().encode(JSON.stringify(auth.tokens))),
+});
+
+/** Sends one request and returns a 2xx response; anything else becomes a MipError. */
+async function call(send: Send, path: string, headers: Record<string, string>, body: Uint8Array<ArrayBuffer>): Promise<Response> {
   let response: Response;
   try {
-    response = await send(path, body);
+    response = await send(path, { headers, body });
   } catch (error) {
     throw new MipError("unavailable", `The MIP container did not answer: ${error instanceof Error ? error.message : String(error)}`);
   }
+  if (response.ok) return response;
   if (response.status === 413) throw new MipError("unsupported", "The file is too large for the MIP container");
-  const text = await response.text();
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = JSON.parse(await response.text());
   } catch {
-    throw new MipError("unavailable", `The MIP container answered ${response.status} with something that is not JSON`);
+    throw garbled(`${response.status} with something that is not JSON`);
   }
-  if (!response.ok) {
-    const { error, code, resource } = (json ?? {}) as { error?: unknown; code?: unknown; resource?: unknown };
-    throw new MipError(isErrorCode(code) ? code : (STATUS_CODES[response.status] ?? "internal"), typeof error === "string" ? error : `HTTP ${response.status}`, typeof resource === "string" ? resource : undefined);
+  const { error, code, resource } = (json ?? {}) as { error?: unknown; code?: unknown; resource?: unknown };
+  throw new MipError(isErrorCode(code) ? code : (STATUS_CODES[response.status] ?? "internal"), typeof error === "string" ? error : `HTTP ${response.status}`, typeof resource === "string" ? resource : undefined);
+}
+
+async function readReply(response: Response): Promise<Uint8Array<ArrayBuffer>> {
+  const bytes = await readCapped(response, MAX_REPLY_BYTES);
+  if (!bytes) throw new MipError("unsupported", "The decrypted content is too large to read");
+  return bytes;
+}
+
+/** A URI-encoded header, or undefined when absent. */
+function encodedHeader(response: Response, name: string): string | undefined {
+  const raw = response.headers.get(name);
+  if (raw === null) return undefined;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw garbled(`a malformed ${name} header`);
   }
-  return json as T;
+}
+
+const frameMetaSchema = z.object({
+  bodyType: z.enum(["html", "rtf", "text", "unknown"]),
+  codePage: z.number().int().optional(),
+  bodyLength: z.number().int().nonnegative(),
+  attachments: z.array(z.object({ name: z.string(), length: z.number().int().nonnegative() })),
+});
+
+/**
+ * Reads the `/inspect-rpmsg` frame: a big-endian uint32 N, N bytes of JSON metadata, then the body and each attachment
+ * back to back with the lengths the metadata names. Every part is a view into `frame`, so nothing is copied.
+ */
+export function parseRpmsgFrame(frame: Uint8Array<ArrayBuffer>): RpmsgContents {
+  if (frame.length < 4) throw garbled("a frame shorter than its header");
+  const metaLength = new DataView(frame.buffer, frame.byteOffset, frame.byteLength).getUint32(0);
+  let at = 4;
+  const take = (length: number) => {
+    if (at + length > frame.length) throw garbled("a frame shorter than its parts");
+    const part = frame.subarray(at, at + length);
+    at += length;
+    return part;
+  };
+  let meta: z.infer<typeof frameMetaSchema>;
+  try {
+    meta = frameMetaSchema.parse(JSON.parse(new TextDecoder().decode(take(metaLength))));
+  } catch (error) {
+    if (error instanceof MipError) throw error;
+    throw garbled("frame metadata that is not the contract");
+  }
+  const body = take(meta.bodyLength);
+  const attachments = meta.attachments.map((a) => ({ name: a.name, data: take(a.length) }));
+  if (at !== frame.length) throw garbled("a frame longer than its parts");
+  return { bodyType: meta.bodyType, body, ...(meta.codePage ? { codePage: meta.codePage } : {}), attachments };
 }
 
 /** Speaks the container's HTTP contract through `send`, which carries one request to it (the Durable Object's `fetch`). */
 export function createMipClient(send: Send, auth: MipAuth): MipService {
+  const headers = authHeaders(auth);
   return {
     async decrypt(name, data) {
-      const r = await post<{ protected: boolean; name: string; data: string; label?: string }>(send, "/decrypt", { auth, name, data: toBase64(data) });
-      return { protected: r.protected, name: r.name, data: fromBase64(r.data), ...(r.label ? { label: r.label } : {}) };
+      const response = await call(send, "/decrypt", { ...headers, "x-mip-name": encodeURIComponent(name) }, data);
+      const flag = response.headers.get("x-mip-protected");
+      if (flag !== "true" && flag !== "false") throw garbled("without X-Mip-Protected");
+      if (flag === "false") {
+        // The body echoes the input; the caller already holds it.
+        await response.body?.cancel();
+        return { protected: false, name, data };
+      }
+      const label = encodedHeader(response, "x-mip-label");
+      return { protected: true, name: encodedHeader(response, "x-mip-name") || name, data: await readReply(response), ...(label ? { label } : {}) };
     },
     async inspectRpmsg(data) {
-      const r = await post<{ bodyType: RpmsgContents["bodyType"]; body: string; codePage?: number; attachments: Array<{ name: string; data: string }> }>(send, "/inspect-rpmsg", {
-        auth,
-        data: toBase64(data),
-      });
-      return { bodyType: r.bodyType, body: fromBase64(r.body), ...(r.codePage ? { codePage: r.codePage } : {}), attachments: r.attachments.map((a) => ({ name: a.name, data: fromBase64(a.data) })) };
+      const response = await call(send, "/inspect-rpmsg", headers, data);
+      if (!response.headers.get("content-type")?.startsWith(RPMSG_FRAME_TYPE)) {
+        await response.body?.cancel();
+        throw garbled(`${response.headers.get("content-type") ?? "no content type"} instead of a frame`);
+      }
+      return parseRpmsgFrame(await readReply(response));
     },
   };
 }

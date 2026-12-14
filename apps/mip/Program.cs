@@ -2,7 +2,8 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http.Json;
 using Mip;
 
-const long MaxRequestBytes = 30 * 1024 * 1024;
+// The Worker caps a file at 10 MB before it sends it; this leaves room without letting a request grow unbounded.
+const long MaxRequestBytes = 16 * 1024 * 1024;
 
 var builder = WebApplication.CreateBuilder(args);
 if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")))
@@ -26,6 +27,7 @@ app.Use(async (context, next) =>
     catch (Exception ex) when (!context.Response.HasStarted)
     {
         var error = ex as MipHttpException ?? ErrorMapper.Map(ex, null);
+        context.Response.Headers.Remove(Transport.Protected);
         context.Response.StatusCode = error.Status;
         await context.Response.WriteAsJsonAsync(new ErrorResponse(error.Message, error.Code, error.Resource), json);
     }
@@ -33,58 +35,36 @@ app.Use(async (context, next) =>
 
 app.MapGet("/health", () => Results.Text("ok"));
 
-app.MapPost("/decrypt", async (HttpRequest http, MipService mip) =>
+app.MapPost("/decrypt", async (HttpContext http, MipService mip) =>
 {
-    var request = await ReadBody<DecryptRequest>(http, json);
-    RequireAuth(request.Auth);
-    if (string.IsNullOrWhiteSpace(request.Name)) throw BadRequest("name is required.");
-    return Reply(await mip.DecryptAsync(request, DecodeBase64(request.Data)));
+    var auth = Transport.ReadAuth(http.Request.Headers);
+    var name = Transport.ReadName(http.Request.Headers);
+    var result = await mip.DecryptAsync(auth, name, await ReadBody(http.Request));
+    Transport.WriteDecryptHeaders(http.Response.Headers, result);
+    return Results.Bytes(result.Data, "application/octet-stream");
 });
 
-app.MapPost("/inspect-rpmsg", async (HttpRequest http, MipService mip) =>
+app.MapPost("/inspect-rpmsg", async (HttpContext http, MipService mip) =>
 {
-    var request = await ReadBody<InspectRequest>(http, json);
-    RequireAuth(request.Auth);
-    return Reply(await mip.InspectRpmsgAsync(request, DecodeBase64(request.Data)));
+    var auth = Transport.ReadAuth(http.Request.Headers);
+    var result = await mip.InspectRpmsgAsync(auth, await ReadBody(http.Request));
+    http.Response.ContentType = Transport.RpmsgFrameType;
+    await Transport.WriteRpmsgFrameAsync(http.Response.Body, result, json, length => http.Response.ContentLength = length);
 });
 
 app.Run();
 
-IResult Reply<T>(T body) => Results.Json(body, json);
-
-static MipHttpException BadRequest(string message) => new(400, ErrorCodes.Internal, message);
-
-static void RequireAuth(MipAuth auth)
-{
-    if (string.IsNullOrWhiteSpace(auth.Identity)) throw BadRequest("auth.identity is required.");
-    if (string.IsNullOrWhiteSpace(auth.ClientId)) throw BadRequest("auth.clientId is required.");
-}
-
-static byte[] DecodeBase64(string data)
+static async Task<byte[]> ReadBody(HttpRequest http)
 {
     try
     {
-        return Convert.FromBase64String(data);
-    }
-    catch (FormatException)
-    {
-        throw BadRequest("data is not valid base64.");
-    }
-}
-
-static async Task<T> ReadBody<T>(HttpRequest http, JsonSerializerOptions json) where T : class
-{
-    try
-    {
-        return await http.ReadFromJsonAsync<T>(json) ?? throw BadRequest("The request body is empty.");
-    }
-    catch (JsonException ex)
-    {
-        throw BadRequest($"Invalid request body: {ex.Message}");
+        using var buffer = http.ContentLength is { } length ? new MemoryStream((int)Math.Min(length, MaxRequestBytes)) : new MemoryStream();
+        await http.Body.CopyToAsync(buffer);
+        return buffer.Length > 0 ? buffer.ToArray() : throw Transport.BadRequest("The request body is empty.");
     }
     catch (BadHttpRequestException ex) when (ex.StatusCode == StatusCodes.Status413PayloadTooLarge)
     {
-        throw new MipHttpException(413, ErrorCodes.Unsupported, "The request is larger than the 30 MB limit.");
+        throw new MipHttpException(413, ErrorCodes.Unsupported, "The request is larger than the 16 MB limit.");
     }
 }
 

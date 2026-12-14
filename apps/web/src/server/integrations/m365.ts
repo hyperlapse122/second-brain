@@ -1,7 +1,8 @@
 import { mailContext } from "./mail/context.ts";
 import { captureMail, parseMail } from "./mail/pipeline.ts";
 import { m365ConfigSchema, M365Tokens, parseM365Secret, SigninRequiredError } from "./m365-auth.ts";
-import { advance, externalIdOf, listFresh, MAX_MIME_BYTES, mimeUrl, previewMail, readCapped, readCursor, type GraphPage } from "./m365-graph.ts";
+import { advance, externalIdOf, listFresh, MAX_MIME_BYTES, mimeUrl, previewMail, readCursor, type GraphPage } from "./m365-graph.ts";
+import { readCapped } from "../lib/read-capped.ts";
 import { MAX_ITEMS_PER_RUN, timeoutSignal, type Provider } from "./types.ts";
 
 class GraphError extends Error {}

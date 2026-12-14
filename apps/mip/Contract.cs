@@ -1,21 +1,26 @@
 namespace Mip;
 
-/// <summary>Short-lived credentials the Worker sends with every request.</summary>
+/// <summary>Short-lived credentials the Worker sends with every request, in the <c>X-Mip-*</c> headers.</summary>
 public sealed record MipAuth(string Identity, string ClientId, Dictionary<string, string> Tokens);
 
-public sealed record DecryptRequest(MipAuth Auth, string Name, string Data);
+public sealed record DecryptResult(bool Protected, string Name, byte[] Data, string? Label = null);
 
-public sealed record DecryptResponse(bool Protected, string Name, string Data, string? Label = null);
+public sealed record InspectedAttachment(string Name, byte[] Data);
 
-public sealed record InspectRequest(MipAuth Auth, string Data);
-
-public sealed record InspectedAttachment(string Name, string Data);
-
-public sealed record InspectResponse(
+public sealed record InspectResult(
     string BodyType,
-    string Body,
+    byte[] Body,
     IReadOnlyList<InspectedAttachment> Attachments,
     long? CodePage = null);
+
+/// <summary>The JSON head of an <c>/inspect-rpmsg</c> frame; the parts follow it in this order.</summary>
+public sealed record RpmsgFrameMeta(
+    string BodyType,
+    long BodyLength,
+    IReadOnlyList<RpmsgFrameAttachment> Attachments,
+    long? CodePage = null);
+
+public sealed record RpmsgFrameAttachment(string Name, long Length);
 
 public static class ErrorCodes
 {

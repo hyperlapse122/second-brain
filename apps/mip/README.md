@@ -5,39 +5,48 @@ Worker. It runs as a Cloudflare Container behind a Durable Object (`MipDecryptor
 state between requests except in-memory caches. The Worker sends short-lived access tokens with every request.
 
 It wraps the MIP File SDK (`Microsoft.InformationProtection.File.Ubuntu2404` 1.18.148) and listens on
-`0.0.0.0:8080`. Request bodies are limited to 30 MB, which is about 22 MB of file once base64 is counted.
+`0.0.0.0:8080`. A request body is limited to 16 MB. The Worker sends no file over 10 MB.
 
 ## Contract
 
-All endpoints except `/health` take `POST` with `Content-Type: application/json` and answer JSON. Bytes are base64.
+Files travel as raw bytes in both directions, so neither side base64-encodes them. Every `POST` has the file as its
+body, with `Content-Type: application/octet-stream`, and these headers.
 
-```ts
-type MipAuth = {
-  identity: string;                 // user UPN
-  clientId: string;                 // Entra app id, used as the MIP ApplicationId
-  tokens: Record<string, string>;   // resource URL -> access token
-};
+| Header | Value |
+| --- | --- |
+| `X-Mip-Identity` | The user's UPN. |
+| `X-Mip-Client-Id` | The Entra app id. MIP uses it as the ApplicationId. |
+| `X-Mip-Tokens` | base64url of the UTF-8 JSON object `{ "<resource URL>": "<access token>" }`. |
+| `X-Mip-Name` | `/decrypt` only. The file name, URI-encoded (`encodeURIComponent`). |
+
+| Endpoint | 200 response |
+| --- | --- |
+| `GET /health` | `ok` |
+| `POST /decrypt` | The output bytes, with `X-Mip-Protected: true` or `false`, `X-Mip-Name`, and an optional `X-Mip-Label`. Both names are URI-encoded. |
+| `POST /inspect-rpmsg` | One frame with `Content-Type: application/x-mip-rpmsg-frame`, described below. |
+
+- `/decrypt` answers `X-Mip-Protected: false` and the input bytes when the file is not protected. That check needs
+  no token. For a protected file it answers the decrypted bytes under the SDK's output name, so a `.pfile` wrapper
+  comes back with the original extension.
+- `/inspect-rpmsg` decrypts a `message.rpmsg`. Its frame is a length prefix, a JSON head, and the parts, back to back.
+
+```text
+uint32 N (big-endian) | N bytes of UTF-8 JSON head | body | attachment 0 | attachment 1 | ...
+
+head = { bodyType: "html" | "rtf" | "text" | "unknown", bodyLength, attachments: [{ name, length }], codePage? }
 ```
 
-| Endpoint | Request | 200 response |
-| --- | --- | --- |
-| `GET /health` | | `ok` |
-| `POST /decrypt` | `{ auth, name, data }` | `{ protected, name, data, label? }` |
-| `POST /inspect-rpmsg` | `{ auth, data }` | `{ bodyType, body, attachments: [{ name, data }], codePage? }` |
-
-- `/decrypt` returns `protected: false` and the original bytes when the file is not protected. That check needs no
-  token. For a protected file it returns the decrypted bytes under the SDK's output name, so a `.pfile` wrapper comes
-  back with the original extension.
-- `/inspect-rpmsg` decrypts a `message.rpmsg`. `bodyType` is `html`, `rtf`, `text` or `unknown`. `codePage` is an
-  addition to the contract and is present when the SDK reports one.
-- Errors are `{ error, code, resource? }` with these codes.
+  The parts follow the head in the order it lists them, each with the length it names. The frame ends after the
+  last attachment. The Worker reads it as one buffer and views each part in place, so a part is never copied.
+  `codePage` is present when the SDK reports one.
+- An error answers `Content-Type: application/json` with `{ error, code, resource? }` and one of these codes.
 
 | Code | Status | When |
 | --- | --- | --- |
 | `no_token` | 401 | The SDK asked for a resource the request has no token for. `resource` names it. |
 | `access_denied` | 403 | The user has no rights, or the token was refused. |
 | `not_protected` | 422 | The data is not a protected message. |
-| `unsupported` | 422, 413 | The format is not supported, the body is not readable, or the request is over 30 MB. |
+| `unsupported` | 422, 413 | The format is not supported, the body is not readable, or the request is over 16 MB. |
 | `internal` | 400, 500, 502 | A malformed request, an SDK failure, or a network failure. |
 
 ### Token matching
@@ -59,17 +68,21 @@ docker run --rm --platform linux/amd64 -p 8080:8080 mip-local
 curl http://127.0.0.1:8080/health
 ```
 
-Try a file that is not protected. The tokens can be dummies because nothing needs them.
+Try a file that is not protected. The tokens can be dummies because nothing needs them. The reply is the same
+bytes with `X-Mip-Protected: false`.
 
 ```sh
-curl -s -X POST http://127.0.0.1:8080/decrypt -H 'content-type: application/json' -d '{
-  "auth": { "identity": "user@example.com", "clientId": "00000000-0000-0000-0000-000000000000", "tokens": {} },
-  "name": "note.txt",
-  "data": "'"$(printf 'hello' | base64)"'"
-}'
+printf 'hello' > /tmp/note.txt
+curl -s -D - -X POST http://127.0.0.1:8080/decrypt \
+  -H 'content-type: application/octet-stream' \
+  -H 'x-mip-identity: user@example.com' \
+  -H 'x-mip-client-id: 00000000-0000-0000-0000-000000000000' \
+  -H "x-mip-tokens: $(printf '{}' | base64 | tr '+/' '-_' | tr -d '=')" \
+  -H 'x-mip-name: note.txt' \
+  --data-binary @/tmp/note.txt
 ```
 
-Unit tests cover the token matcher, the auth flow and the error mapping. They run on any host with the .NET 10 SDK,
+Unit tests cover the token matcher, the auth flow, the wire format and the error mapping. They run on any host with the .NET 10 SDK,
 because they never load the native SDK.
 
 ```sh
