@@ -1,11 +1,12 @@
 import { sha256Hex } from "../lib/crypto.ts";
 import { GraphClient, GraphError } from "./graph-client.ts";
 import { M365_SCOPES, M365Tokens, parseM365Secret, teamsConfigSchema } from "./m365-auth.ts";
-import { llmSummarizer } from "./mail/context.ts";
+import { decisionModel, llmSummarizer } from "./mail/context.ts";
 import { summarizeMail } from "./mail/summary.ts";
 import type { MirrorResult } from "./mirror.ts";
 import { itemProgress } from "./progress.ts";
-import { buildTeamsNote, changedDays, dayTranscript, listCandidates, listChanged, listDay, noteTags, noteTitle, readTeamsCursor, type GetPage, type GraphChatMessage, type TeamsCursor } from "./teams-graph.ts";
+import { buildTeamsNote, changedDays, dayTranscript, listCandidates, listChanged, listDay, noteTags, noteTitle, readTeamsCursor, triageContext, type GetPage, type GraphChatMessage, type TeamsCursor } from "./teams-graph.ts";
+import { triageChat } from "./teams-triage.ts";
 import { MAX_ITEMS_PER_RUN, type Provider } from "./types.ts";
 
 const latestTime = (a: string, b: string | undefined | null) => (b && Date.parse(b) > Date.parse(a) ? b : a);
@@ -67,7 +68,15 @@ export const provider: Provider = {
             // Every readable message of the day was deleted: the deleted words must not stay in the brain.
             if (!transcript) return (await mirror.remove(externalId)) ? "removed" : null;
             const version = await sha256Hex(transcript.text);
-            if ((await mirror.version(externalId)) === version) return "unchanged";
+            const prior = await mirror.version(externalId);
+            if (prior === version) return "unchanged";
+            const tags = noteTags(chat);
+            // Decided only when the note would be created: an edit rebuilds a kept day without asking again, and a dropped day leaves no trace.
+            if (prior === null) {
+              const decision = await triageChat({ ...triageContext(chat, config.upn), day, humanMessages: transcript.humanMessages, transcript: transcript.text }, config.chat, decisionModel());
+              if (!decision.keep) return null;
+              if (decision.category) tags.push(`chat:${decision.category}`);
+            }
             const title = noteTitle(chat, config.upn, day);
             const summary = await summarizeMail({ subject: title, body: transcript.text, original: transcript.text }, summarize);
             return mirror.upsert({
@@ -78,7 +87,7 @@ export const provider: Provider = {
               original: transcript.text,
               externalUrl: chat.webUrl ?? null,
               locator: { chatId: chat.id },
-              tags: noteTags(chat),
+              tags,
               createdAt: transcript.firstAt <= now ? transcript.firstAt : undefined,
             });
           });

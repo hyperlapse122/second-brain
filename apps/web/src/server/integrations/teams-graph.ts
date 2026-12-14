@@ -156,6 +156,8 @@ export interface DayTranscript {
   /** One `HH:MM name: text` line per message, in Seoul time, oldest first. */
   text: string;
   firstAt: number;
+  /** Messages a person wrote; a bot or app sets `from.application` instead of `from.user`. */
+  humanMessages: number;
 }
 
 /** Null when the day holds no readable message: system events, deleted messages, and empty ones are not kept. */
@@ -167,7 +169,7 @@ export function dayTranscript(messages: readonly GraphChatMessage[]): DayTranscr
     .sort((a, b) => a.at - b.at);
   if (kept.length === 0) return null;
   const text = kept.map(({ m, at, text }) => `${seoulMinute(at).slice(11)} ${senderOf(m)}: ${text.replace(/\n+/g, "\n  ")}`).join("\n");
-  return { text, firstAt: kept[0]!.at };
+  return { text, firstAt: kept[0]!.at, humanMessages: kept.filter(({ m }) => m.from?.user).length };
 }
 
 /** The transcript a note stores: whole lines up to the cap, then a marker saying how much was left out. */
@@ -195,6 +197,9 @@ function chatName(chat: GraphChat, upn: string | undefined): string {
 }
 
 export const noteTitle = (chat: GraphChat, upn: string | undefined, day: string) => `${chatName(chat, upn)} · ${day}`;
+
+/** The chat's name, its type, and the people in it other than the owner, for the decision model. */
+export const triageContext = (chat: GraphChat, upn: string | undefined) => ({ chat: chatName(chat, upn), chatType: chat.chatType ?? null, participants: otherNames(chat, upn) });
 
 export const noteTags = (chat: GraphChat) => ["teams", ...(chat.chatType ? [`teams:${chat.chatType.toLowerCase()}`] : [])];
 

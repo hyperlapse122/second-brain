@@ -37,8 +37,8 @@ describe("teams sign-in", () => {
     for (const scope of [login, redeem, graph]) expect(scope).not.toMatch(/Mail\.Read|:\/\//);
   });
 
-  it("has no mail policy in its config", () => {
-    expect(teamsConfigSchema.parse({ tenantId: TENANT, clientId: CLIENT, mail: {} })).toEqual({ tenantId: TENANT, clientId: CLIENT, label: "" });
+  it("has a chat policy, not a mail policy, in its config", () => {
+    expect(teamsConfigSchema.parse({ tenantId: TENANT, clientId: CLIENT, mail: {} })).toEqual({ tenantId: TENANT, clientId: CLIENT, label: "", chat: { triage: { mode: "all", model: "clef-flash", instructions: "", threshold: 0.5 } } });
   });
 });
 
