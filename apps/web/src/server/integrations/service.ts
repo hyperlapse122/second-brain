@@ -145,6 +145,9 @@ async function runSync(id: string): Promise<SyncSummary & { error?: string }> {
       mirror: new Mirror(row),
       now,
       patchSecret: (change) => patchIntegrationSecret(id, change),
+      saveCursor: async (cursor) => {
+        await db().update(integrations).set({ cursor }).where(eq(integrations.id, id));
+      },
     });
     await db()
       .update(integrations)

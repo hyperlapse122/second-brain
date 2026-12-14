@@ -3,6 +3,7 @@ import { captureMail, parseMail } from "./mail/pipeline.ts";
 import { m365ConfigSchema, M365Tokens, parseM365Secret, SigninRequiredError } from "./m365-auth.ts";
 import { advance, externalIdOf, listFresh, MAX_MIME_BYTES, mimeUrl, previewMail, readCursor, type GraphPage } from "./m365-graph.ts";
 import { readCapped } from "../lib/read-capped.ts";
+import { itemProgress } from "./progress.ts";
 import { MAX_ITEMS_PER_RUN, timeoutSignal, type Provider } from "./types.ts";
 
 class GraphError extends Error {}
@@ -23,7 +24,7 @@ export const provider: Provider = {
     return { label: config.upn ?? config.tenantId };
   },
 
-  async sync({ integration, secret, config: raw, cursor: rawCursor, mirror, now, patchSecret }) {
+  async sync({ integration, secret, config: raw, cursor: rawCursor, mirror, now, patchSecret, saveCursor }) {
     const config = m365ConfigSchema.parse(raw);
     const tokens = new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, now: () => Date.now() });
     const mail = mailContext(integration.workspaceId, config.mail);
@@ -40,14 +41,16 @@ export const provider: Provider = {
     };
 
     let cursor = readCursor(rawCursor, now);
+    const progress = itemProgress(rawCursor, saveCursor);
     const fresh = await listFresh(cursor, MAX_ITEMS_PER_RUN, async (url) => (await (await graph(url)).json()) as GraphPage);
     let created = 0;
     for (const message of fresh) {
       const externalId = externalIdOf(message);
       if (!(await mirror.has(externalId))) {
-        const mime = await readCapped(await graph(mimeUrl(message.id)), MAX_MIME_BYTES);
-        const capture = await captureMail(mime ? await parseMail(mime) : previewMail(message), mail);
-        if (capture) {
+        const kept = await progress.run({ ...cursor }, message.id, async () => {
+          const mime = await readCapped(await graph(mimeUrl(message.id)), MAX_MIME_BYTES);
+          const capture = await captureMail(mime ? await parseMail(mime) : previewMail(message), mail);
+          if (!capture) return false;
           await mirror.upsert({
             externalId,
             version: "1",
@@ -56,8 +59,9 @@ export const provider: Provider = {
             tags: capture.tags,
             createdAt: capture.sentAt && capture.sentAt <= now ? capture.sentAt : undefined,
           });
-          created++;
-        }
+          return true;
+        });
+        if (kept === true) created++;
       }
       cursor = advance(cursor, message);
     }

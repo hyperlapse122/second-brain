@@ -5,6 +5,7 @@ import { mailContext } from "./mail/context.ts";
 import { captureMail, parseMail } from "./mail/pipeline.ts";
 import { mailPolicySchema } from "./mail/policy.ts";
 import { mailMeta } from "./mail-note.ts";
+import { itemProgress } from "./progress.ts";
 import { MAX_ITEMS_PER_RUN, type Provider } from "./types.ts";
 
 const configSchema = z.object({
@@ -66,7 +67,7 @@ export const provider: Provider = {
     return { label: config.username };
   },
 
-  async sync({ integration, secret, config: raw, cursor, mirror, now }) {
+  async sync({ integration, secret, config: raw, cursor, mirror, now, saveCursor }) {
     const config = configSchema.parse(raw);
     const mail = mailContext(integration.workspaceId, config.mail);
     const fetchBytes = config.mail.attachments ? ATTACHMENT_FETCH_BYTES : BODY_FETCH_BYTES;
@@ -79,25 +80,27 @@ export const provider: Provider = {
       const found = await session.expectOk(`UID SEARCH UID ${lastUid + 1}:* SINCE ${since}`, "Search");
       // `n:*` always matches the newest message, even when it is older than n.
       const uids = parseSearch(found).filter((uid) => uid > lastUid).slice(0, MAX_ITEMS_PER_RUN);
+      const progress = itemProgress(cursor, saveCursor);
       for (const uid of uids) {
-        const reply = await session.expectOk(`UID FETCH ${uid} (UID BODY.PEEK[]<0.${fetchBytes}>)`, "Fetch");
-        const message = parseFetch(reply);
-        if (message) {
+        const kept = await progress.run({ uidValidity, lastUid }, `uid:${uidValidity}:${uid}`, async () => {
+          const reply = await session.expectOk(`UID FETCH ${uid} (UID BODY.PEEK[]<0.${fetchBytes}>)`, "Fetch");
+          const message = parseFetch(reply);
+          if (!message) return false;
           const parsed = await parseMail(message.raw);
           const externalId = mailMeta(parsed).messageId ?? `uid:${uidValidity}:${uid}`;
           const capture = (await mirror.has(externalId)) ? null : await captureMail(parsed, mail);
-          if (capture) {
-            await mirror.upsert({
-              externalId,
-              version: "1",
-              title: capture.title,
-              content: capture.content,
-              tags: capture.tags,
-              createdAt: capture.sentAt && capture.sentAt <= now ? capture.sentAt : undefined,
-            });
-            created++;
-          }
-        }
+          if (!capture) return false;
+          await mirror.upsert({
+            externalId,
+            version: "1",
+            title: capture.title,
+            content: capture.content,
+            tags: capture.tags,
+            createdAt: capture.sentAt && capture.sentAt <= now ? capture.sentAt : undefined,
+          });
+          return true;
+        });
+        if (kept === true) created++;
         lastUid = uid;
       }
       return { cursor: { uidValidity, lastUid }, created, updated: 0, removed: 0 };
