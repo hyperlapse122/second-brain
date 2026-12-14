@@ -5,3 +5,5 @@ allowBuilds:
   core-js-pure: false
   esbuild: true
   workerd: true
+overrides:
+  '@esbuild-kit/core-utils>esbuild': ^0.25.0
