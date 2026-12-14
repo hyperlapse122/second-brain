@@ -70,12 +70,13 @@ A `container` argument takes a container id, an exact container name, or `inbox`
 | --- | --- | --- |
 | `notify` | write | Push notification to the owner's devices. `url` must be an in-app path such as `/notes/n_abc`. |
 | `list_tokens`, `create_token`, `revoke_token` | **owner** | Personal access tokens. The secret is shown once, in the create result. |
-| `list_integrations`, `sync_integration`, `set_integration_paused`, `delete_integration` | **owner** | Notion, iCal, and IMAP mirrors. |
-| `create_integration` | **owner** | Connect a source. The credential travels in the tool arguments, so it lands in the conversation transcript. |
+| `list_integrations`, `sync_integration`, `set_integration_paused`, `delete_integration` | **owner** | Notion, iCal, IMAP, and Microsoft 365 mirrors. |
+| `create_integration` | **owner** | Connect a source. The credential travels in the tool arguments, so it lands in the conversation transcript. A Microsoft 365 row (`m365`) takes no secret; the owner then signs in from the dashboard. |
+| `update_integration` | **owner** | Rename an integration and change a mailbox's triage policy (heuristic or Clef model, instructions, threshold, attachments). |
 | `get_inbound_email`, `set_inbound_email` | **owner** | Inbound-email allowlist and destination. |
 | `export_brain` | **owner** | Summary, or JSON in bounded chunks (optionally per workspace). |
 | `import_brain` | **owner** | Import export chunks in order; existing ids are skipped. |
 
 ## Excluded on purpose
 
-These dashboard functions have no MCP tool because they only make sense in a browser: `getSession`, `logout` (the dashboard cookie session; MCP clients use OAuth or tokens), and `getPushConfigFn`, `subscribePushFn`, `unsubscribePushFn` (a browser's VAPID key and its push subscription).
+These dashboard functions have no MCP tool because they only make sense in a browser: `getSession`, `logout` (the dashboard cookie session; MCP clients use OAuth or tokens), `startM365LoginFn` (the Microsoft sign-in runs in the owner's browser), and `getPushConfigFn`, `subscribePushFn`, `unsubscribePushFn` (a browser's VAPID key and its push subscription).

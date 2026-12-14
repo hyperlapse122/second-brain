@@ -18,7 +18,8 @@ export interface Reply {
 const latin1 = new TextDecoder("latin1");
 const encoder = new TextEncoder();
 const LITERAL_AT_END = /\{(\d+)\}$/;
-const MAX_LITERAL = 2_000_000;
+/** Above the largest fetch the IMAP provider asks for (10 MB of message), so a capped fetch is never refused. */
+const MAX_LITERAL = 12_000_000;
 
 export class ImapError extends Error {}
 
@@ -28,7 +29,7 @@ export function quote(value: string): string {
 }
 
 export class ImapSession {
-  private buffer = new Uint8Array(0);
+  private buffer: Uint8Array = new Uint8Array(0);
   private tagCounter = 0;
 
   constructor(private readonly transport: Transport) {}
@@ -54,10 +55,28 @@ export class ImapSession {
     }
   }
 
+  /** Chunks are gathered and joined once, so a 10 MB literal is not copied again for every network chunk. */
   private async readBytes(n: number): Promise<Uint8Array> {
-    while (this.buffer.length < n) await this.fill();
-    const out = this.buffer.slice(0, n);
-    this.buffer = this.buffer.subarray(n);
+    const chunks: Uint8Array[] = [];
+    let have = 0;
+    for (;;) {
+      if (this.buffer.length) {
+        const take = this.buffer.subarray(0, n - have);
+        chunks.push(take);
+        have += take.length;
+        this.buffer = this.buffer.subarray(take.length);
+      }
+      if (have >= n) break;
+      const chunk = await this.transport.read();
+      if (!chunk) throw new ImapError("Connection closed by the server");
+      this.buffer = chunk;
+    }
+    const out = new Uint8Array(n);
+    let at = 0;
+    for (const c of chunks) {
+      out.set(c, at);
+      at += c.length;
+    }
     return out;
   }
 

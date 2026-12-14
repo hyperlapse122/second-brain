@@ -1,0 +1,88 @@
+import { env } from "cloudflare:workers";
+import { eq, sql } from "drizzle-orm";
+import { db } from "../db/client.ts";
+import { integrations, type Integration } from "../db/schema.ts";
+import { assertFullAccess, type Access } from "../domain/access.ts";
+import { invalid, notFound } from "../domain/errors.ts";
+import { decryptString, randomToken } from "../lib/crypto.ts";
+import { buildAuthorizeUrl, LOGIN_SCOPE, m365ConfigSchema, parseM365Secret, pkceChallenge, requestToken, serializeM365Secret } from "./m365-auth.ts";
+import { GRAPH } from "./m365-graph.ts";
+import { patchIntegrationSecret } from "./secret.ts";
+
+/** Registered on the Entra app as a public-client redirect URI, so this path must not change. */
+export const INTEGRATION_OAUTH_CALLBACK_PATH = "/api/integration-oauth/callback";
+
+const assertManage = (access: Access) => assertFullAccess(access, "manage integrations");
+
+async function loadM365(id: string): Promise<Integration> {
+  const row = await db().select().from(integrations).where(eq(integrations.id, id)).get();
+  if (!row) throw notFound(`Integration ${id}`);
+  if (row.provider !== "m365") throw invalid("This integration does not sign in with Microsoft");
+  return row;
+}
+
+/**
+ * Starts (or restarts) the owner's Microsoft sign-in: PKCE S256, with the verifier kept encrypted in `secret_enc`
+ * next to any tokens already there, and the random `state` in `oauth_state` for the callback to find the row.
+ * It works from every status, so a row in `signin` and a working row that wants 다시 로그인 go the same way.
+ */
+export async function startM365Login(access: Access, id: string, origin: string): Promise<{ authorizationUrl: string }> {
+  assertManage(access);
+  const row = await loadM365(id);
+  const config = m365ConfigSchema.parse(row.config);
+  const verifier = randomToken(32);
+  const state = randomToken();
+  const redirectUri = new URL(INTEGRATION_OAUTH_CALLBACK_PATH, origin).href;
+  await patchIntegrationSecret(id, (current) => serializeM365Secret({ ...parseM365Secret(current), pending: { verifier, redirectUri } }));
+  await db().update(integrations).set({ oauthState: state }).where(eq(integrations.id, id));
+  return {
+    authorizationUrl: buildAuthorizeUrl({ tenantId: config.tenantId, clientId: config.clientId, redirectUri, state, challenge: await pkceChallenge(verifier), ...(config.upn ? { loginHint: config.upn } : {}) }),
+  };
+}
+
+/**
+ * The OAuth callback: trades the code for tokens (no client secret; the PKCE verifier proves the request), reads the
+ * account's UPN from `/me`, and activates the row. Returns null when the state matches no login in progress.
+ */
+export async function finishM365Login(access: Access, input: { state: string; code: string }): Promise<{ name: string } | null> {
+  assertManage(access);
+  // One statement claims the state, so a duplicated callback cannot redeem the same code twice.
+  const row = await db().update(integrations).set({ oauthState: null }).where(eq(integrations.oauthState, input.state)).returning().get();
+  if (!row) return null;
+  try {
+    const config = m365ConfigSchema.parse(row.config);
+    const pending = parseM365Secret(row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "").pending;
+    if (!pending) throw new Error("No sign-in is in progress for this integration");
+    const issued = await requestToken(config, {
+      grant_type: "authorization_code",
+      code: input.code,
+      redirect_uri: pending.redirectUri,
+      code_verifier: pending.verifier,
+      scope: LOGIN_SCOPE,
+    });
+    if (!issued.refresh_token) throw new Error("Microsoft returned no refresh token; the offline_access consent is missing");
+    const me = await fetch(`${GRAPH}/me?$select=userPrincipalName,mail`, { headers: { authorization: `Bearer ${issued.access_token}` }, signal: AbortSignal.timeout(20_000) });
+    if (!me.ok) throw new Error(`Reading the signed-in account failed (${me.status})`);
+    const profile = (await me.json()) as { userPrincipalName?: string; mail?: string };
+    const upn = profile.userPrincipalName ?? profile.mail;
+    if (!upn) throw new Error("Microsoft did not name the signed-in account");
+    const tokens = { refreshToken: issued.refresh_token, accessToken: issued.access_token, expiresAt: Date.now() + issued.expires_in * 1000, scope: issued.scope ?? LOGIN_SCOPE };
+    await patchIntegrationSecret(row.id, () => serializeM365Secret({ tokens }));
+    await db()
+      .update(integrations)
+      .set({
+        status: "active",
+        lastError: null,
+        config: sql`json_set(${integrations.config}, '$.upn', ${upn}, '$.label', ${upn})`,
+        // Another account has another inbox, so the old position means nothing.
+        ...(config.upn && config.upn !== upn ? { cursor: {} } : {}),
+      })
+      .where(eq(integrations.id, row.id));
+    return { name: row.name };
+  } catch (error) {
+    const message = (error instanceof Error ? error.message : String(error)).slice(0, 300);
+    // The callback page shows only a fixed code, so the reason has to be on the row.
+    await db().update(integrations).set({ lastError: message }).where(eq(integrations.id, row.id));
+    throw invalid(`The Microsoft sign-in failed: ${message}`);
+  }
+}

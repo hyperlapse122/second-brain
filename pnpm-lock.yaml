@@ -208,6 +208,9 @@ importers:
       '@cfworker/json-schema':
         specifier: ^4.1.8
         version: 4.1.8
+      '@cloudflare/containers':
+        specifier: ^0.3.7
+        version: 0.3.7
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0
@@ -693,6 +696,9 @@ packages:
 
   '@cloudflare/config@1.1.1':
     resolution: {integrity: sha512-5PrhlRNmpxgL8G/RYcnCARZrc0nYNaBncC02XaJcx/JZEl2d4NABXRLjbl2oOMs7OlTTNFOv/spD4iMli4jJmA==}
+
+  '@cloudflare/containers@0.3.7':
+    resolution: {integrity: sha512-DM9dm3FnIBSyiSJ1FLavKwl/lk3oAmTaynCzZQ9pZR0ncRPquSxkxd8Nu2MFILxmDDsPkxKsSNEh9mHHMty4Fw==}
 
   '@cloudflare/kv-asset-handler@0.5.1':
     resolution: {integrity: sha512-48OysfSW3MkQY1XjkhkpPkgrEkOvgfoyHzA2eyX5wpzFpijC02uWigv3hkNdJdT3C7ybW/U17yYHXeR68pLeww==}
@@ -4575,6 +4581,8 @@ snapshots:
   '@cloudflare/config@1.1.1':
     dependencies:
       zod: 4.6.6
+
+  '@cloudflare/containers@0.3.7': {}
 
   '@cloudflare/kv-asset-handler@0.5.1': {}
 

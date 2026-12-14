@@ -46,6 +46,25 @@ describe("ImapSession", () => {
     expect(sent[0]).toBe('A1 LOGIN "me@x.com" "pa\\"ss\\\\"\r\n');
   });
 
+  it("reads a multi-megabyte literal that spans many network chunks, and the reply after it", async () => {
+    const literal = Uint8Array.from({ length: 3_000_000 }, (_, i) => i % 251);
+    const queue: Uint8Array[] = [enc.encode("* OK hi\r\n")];
+    const transport: Transport = {
+      read: async () => queue.shift(),
+      write: async () => {
+        queue.push(enc.encode(`* 1 FETCH (UID 7 BODY[]<0> {${literal.length}}\r\n`));
+        for (let i = 0; i < literal.length; i += 65_536) queue.push(literal.slice(i, i + 65_536));
+        queue.push(enc.encode(")\r\nA1 OK done\r\n"));
+      },
+      close: async () => undefined,
+    };
+    const s = new ImapSession(transport);
+    await s.greeting();
+    const fetched = parseFetch(await s.expectOk("UID FETCH 7 (UID BODY.PEEK[]<0.3000000>)", "Fetch"));
+    expect(fetched?.raw.length).toBe(literal.length);
+    expect(fetched?.raw[250_000]).toBe(literal[250_000]);
+  });
+
   it("reports a failed login without echoing the password", async () => {
     const { transport } = fakeServer(["* OK hi\r\n", "A1 NO [AUTHENTICATIONFAILED] Invalid credentials\r\n"]);
     const s = new ImapSession(transport);

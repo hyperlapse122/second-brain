@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { INTEGRATION_PROVIDERS } from "../../db/schema.ts";
+import { mailPolicyPatchSchema } from "../../integrations/mail/policy.ts";
 import { createToken, listTokens, revokeToken } from "../../domain/tokens.ts";
 import { brainImportSchema, EXPORT_FORMAT, exportBrain, importBrain, type BrainExport } from "../../domain/transfer.ts";
 import { iso } from "../../views.ts";
@@ -68,7 +69,7 @@ export function registerManageTools({ access, tool }: ToolContext): void {
     "list_integrations",
     {
       title: "List integrations",
-      description: "List connected external sources (Notion, iCal feeds, IMAP mailboxes) that mirror into notes: provider, target workspace, status, last sync, and last error. Owner-only. Credentials are never returned.",
+      description: "List connected external sources (Notion, iCal feeds, IMAP and Microsoft 365 mailboxes) that mirror into notes: provider, target workspace, status, last sync, and last error. Owner-only. Credentials are never returned.",
       input: z.object({}),
       manage: true,
     },
@@ -76,7 +77,7 @@ export function registerManageTools({ access, tool }: ToolContext): void {
       const { listIntegrations } = await import("../../integrations/service.ts");
       const rows = await listIntegrations(access);
       const lines = rows.map((i) => `[${i.id}] ${i.name} — ${i.provider} · ${i.workspaceId} · ${i.status}${i.lastSyncedAt ? ` · synced ${iso(i.lastSyncedAt)}` : " · never synced"}${i.lastError ? ` · error: ${i.lastError}` : ""}`);
-      return { text: lines.length ? lines.join("\n") : "No integrations.", data: { integrations: rows.map((i) => ({ id: i.id, name: i.name, provider: i.provider, workspaceId: i.workspaceId, containerId: i.containerId, status: i.status, lastSynced: iso(i.lastSyncedAt), lastError: i.lastError })) } };
+      return { text: lines.length ? lines.join("\n") : "No integrations.", data: { integrations: rows.map((i) => ({ id: i.id, name: i.name, provider: i.provider, workspaceId: i.workspaceId, containerId: i.containerId, status: i.status, lastSynced: iso(i.lastSyncedAt), lastError: i.lastError, mail: i.mail })) } };
     },
   );
 
@@ -85,14 +86,14 @@ export function registerManageTools({ access, tool }: ToolContext): void {
     {
       title: "Connect an integration",
       description:
-        "Connect an external source that mirrors into notes of one workspace: notion (secret = integration token), ical (secret = the feed URL), or imap (secret = the mailbox password; config needs host, port, username). Owner-only. The credential is passed in this tool call's arguments, so it appears in the conversation transcript; only call this when the user has chosen to hand it over. The credential is validated against the live service before saving. Run sync_integration afterward for a first import.",
+        "Connect an external source that mirrors into notes of one workspace: notion (secret = integration token), ical (secret = the feed URL), imap (secret = the mailbox password; config needs host, port, username), or m365 (Microsoft 365 / Outlook mail; no secret, config needs tenantId and clientId; the row starts as signin and the owner presses 로그인 in the dashboard). Owner-only. The credential is passed in this tool call's arguments, so it appears in the conversation transcript; only call this when the user has chosen to hand it over. The credential is validated against the live service before saving. Run sync_integration afterward for a first import (m365: after the owner signs in).",
       input: z.object({
         provider: z.enum(INTEGRATION_PROVIDERS),
         name: z.string().trim().max(80).default("").describe("Display name; empty uses the account label."),
         workspace: z.string().min(1).describe("Workspace slug or id that receives the notes."),
         container: z.string().nullable().optional().describe("Container id or name in that workspace; omit for the Inbox."),
-        secret: z.string().min(1).max(4000),
-        config: z.record(z.string(), z.unknown()).default({}).describe("Non-secret settings, such as imap host, port, username."),
+        secret: z.string().max(4000).default("").describe("The credential. Leave empty for m365, which signs in through the owner's browser."),
+        config: z.record(z.string(), z.unknown()).default({}).describe("Non-secret settings, such as imap host, port, username, or m365 tenantId and clientId."),
       }),
       manage: true,
       write: true,
@@ -101,6 +102,25 @@ export function registerManageTools({ access, tool }: ToolContext): void {
       const { createIntegration } = await import("../../integrations/service.ts");
       const i = await createIntegration(access, a);
       return { text: `Connected ${i.provider} "${i.name}" [${i.id}]. Call sync_integration to import now.`, data: { id: i.id, provider: i.provider, name: i.name } };
+    },
+  );
+
+  tool(
+    "update_integration",
+    {
+      title: "Rename an integration or change its mail triage",
+      description:
+        "Change an integration's display name and, for imap and m365 mailboxes, its mail policy. Owner-only. Only the fields you pass change. triage.mode is heuristic (skip mail that looks automated) or model (a Cloudflare Clef decision model decides, with triage.model clef-flash, clef, or clef-2; triage.instructions says in the owner's words what is worth keeping; a mail is kept when the model's probability reaches triage.threshold, 0 to 1). attachments turns reading attachments into the note on or off. list_integrations shows the current policy.",
+      input: z.object({ id: z.string(), name: z.string().trim().min(1).max(80).optional() }).extend({ mail: mailPolicyPatchSchema.optional() }),
+      manage: true,
+      write: true,
+      idempotent: true,
+    },
+    async (a) => {
+      const { updateIntegration } = await import("../../integrations/service.ts");
+      const { id, ...patch } = a;
+      const i = await updateIntegration(access, id, patch);
+      return { text: `Updated ${i.provider} "${i.name}" [${i.id}]${i.mail ? ` · triage ${i.mail.triage.mode}${i.mail.triage.mode === "model" ? ` (${i.mail.triage.model}, threshold ${i.mail.triage.threshold})` : ""} · attachments ${i.mail.attachments ? "on" : "off"}` : ""}.`, data: { id: i.id, name: i.name, mail: i.mail } };
     },
   );
 

@@ -10,22 +10,31 @@ export interface MailNote {
   automated: boolean;
 }
 
-const addr = (a: { name?: string; address?: string } | undefined) =>
+export const addr = (a: { name?: string; address?: string } | undefined) =>
   a ? (a.name && a.address ? `${a.name} <${a.address}>` : (a.address ?? a.name ?? "")) : "";
 
-export function mailToNote(mail: Email): MailNote {
-  const body = (mail.text?.trim() || (mail.html ? htmlToText(mail.html) : "")).slice(0, 80_000);
+export const recipients = (mail: Email) => (mail.to?.length ? mail.to.map(addr).join(", ") : "");
+
+/** The From, To, and Date lines every mail note starts with. */
+export function mailHeader(mail: Email): string {
+  return [`From: ${addr(mail.from)}`, recipients(mail) ? `To: ${recipients(mail)}` : "", mail.date ? `Date: ${mail.date}` : ""].filter(Boolean).join("\n");
+}
+
+export const mailBody = (mail: Email): string => (mail.text?.trim() || (mail.html ? htmlToText(mail.html) : "")).slice(0, 80_000);
+
+export function mailMeta(mail: Email) {
   const sentAt = mail.date ? Date.parse(mail.date) : NaN;
-  const from = addr(mail.from);
-  const meta = [`From: ${from}`, mail.to?.length ? `To: ${mail.to.map(addr).join(", ")}` : "", mail.date ? `Date: ${mail.date}` : ""]
-    .filter(Boolean)
-    .join("\n");
   return {
     messageId: mail.messageId?.trim() || null,
     title: (mail.subject ?? "").trim() || "(no subject)",
-    content: body ? `${meta}\n\n${body}` : meta,
     sentAt: Number.isFinite(sentAt) ? sentAt : null,
     from: mail.from?.address?.toLowerCase() ?? "",
     automated: isAutomatedMail(mail.headers, mail.from?.address),
   };
+}
+
+export function mailToNote(mail: Email): MailNote {
+  const body = mailBody(mail);
+  const meta = mailHeader(mail);
+  return { ...mailMeta(mail), content: body ? `${meta}\n\n${body}` : meta };
 }
