@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("../ai/llm.ts", () => ({ fastModel: vi.fn(), hasLlm: () => true }));
 vi.mock("../db/client.ts", () => ({ db: vi.fn() }));
 vi.mock("./notes.ts", () => ({ loadNote: vi.fn(), moveNote: vi.fn(), trashNote: vi.fn() }));
-vi.mock("./organize.ts", () => ({ createContainer: vi.fn() }));
+vi.mock("./organize.ts", () => ({ ensureContainer: vi.fn() }));
 
 const { toPlan } = await import("./instruct.ts");
 
