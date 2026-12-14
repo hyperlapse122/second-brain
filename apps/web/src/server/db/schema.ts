@@ -10,6 +10,7 @@ import {
   LINK_TYPES,
   NOTE_KINDS,
   NOTE_STATUSES,
+  SOURCE_VIAS,
   WORKSPACE_KINDS,
   type ContainerKind,
   type LinkType,
@@ -187,6 +188,38 @@ export const integrationItems = sqliteTable(
   (t) => [primaryKey({ columns: [t.integrationId, t.externalId] })],
 );
 
+/**
+ * Remote MCP servers whose tools ingest and Ask may call. `allowedTools` is the owner's explicit allowlist of server
+ * tool names; an empty list exposes nothing. `workspaceIds` scopes the server to notes of those workspaces (null = all).
+ */
+export const mcpServers = sqliteTable("mcp_servers", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  url: text("url").notNull(),
+  headersEnc: text("headers_enc"),
+  allowedTools: text("allowed_tools", { mode: "json" }).$type<string[]>().notNull().default(sql`'[]'`),
+  workspaceIds: text("workspace_ids", { mode: "json" }).$type<string[] | null>(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  lastError: text("last_error"),
+  lastCheckedAt: timestamp("last_checked_at"),
+  createdAt: timestamp("created_at").notNull().default(now),
+});
+
+/** Material the ingest agent fetched for a note: a web page through Browser Run, or one MCP tool result. */
+export const noteSources = sqliteTable(
+  "note_sources",
+  {
+    noteId: text("note_id").notNull(),
+    ref: text("ref").notNull(),
+    via: text("via", { enum: SOURCE_VIAS }).notNull(),
+    url: text("url"),
+    title: text("title").notNull().default(""),
+    content: text("content").notNull(),
+    fetchedAt: timestamp("fetched_at").notNull().default(now),
+  },
+  (t) => [primaryKey({ columns: [t.noteId, t.ref] })],
+);
+
 export const pushSubscriptions = sqliteTable("push_subscriptions", {
   id: text("id").primaryKey(),
   endpoint: text("endpoint").notNull().unique(),
@@ -238,5 +271,7 @@ export type Note = typeof notes.$inferSelect;
 export type NoteVersion = typeof noteVersions.$inferSelect;
 export type Link = typeof links.$inferSelect;
 export type Integration = typeof integrations.$inferSelect;
+export type McpServer = typeof mcpServers.$inferSelect;
+export type NoteSource = typeof noteSources.$inferSelect;
 
 export * from "./auth-schema.ts";

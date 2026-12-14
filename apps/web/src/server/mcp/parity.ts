@@ -4,7 +4,15 @@ const ownerAccount = "Owner-session only: the owner's sign-in credentials and se
 
 const browserOnly = "Browser-only: tied to a device or a login session, which an MCP client has no equivalent of.";
 
+const mcpServers =
+  "Owner-session only: an MCP server entry holds the owner's credentials for another system and decides what unattended ingest may call there, so a delegated client must not add, widen, or read one.";
+
 export const SERVER_FN_PARITY: Record<string, Parity> = {
+  getToolsStatusFn: { excluded: mcpServers },
+  createMcpServerFn: { excluded: mcpServers },
+  inspectMcpServerFn: { excluded: mcpServers },
+  updateMcpServerFn: { excluded: mcpServers },
+  deleteMcpServerFn: { excluded: mcpServers },
   getAccountFn: { excluded: `${ownerAccount} It lists passkeys and signed-in devices.` },
   updateNameFn: { excluded: `${ownerAccount} The display name belongs to the sign-in account.` },
   renamePasskeyFn: { excluded: `${ownerAccount} A passkey is a sign-in credential.` },

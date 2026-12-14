@@ -9,12 +9,13 @@ export interface VectorHit {
 
 const vectorId = (noteId: string, chunk: number) => `${noteId}:${chunk}`;
 
-function noteText(note: Pick<Note, "title" | "content" | "summary">): string {
-  return [note.title, note.summary, note.content].filter(Boolean).join("\n\n");
+function noteText(note: Pick<Note, "title" | "content" | "summary">, extra: readonly string[]): string {
+  return [note.title, note.summary, note.content, ...extra].filter(Boolean).join("\n\n");
 }
 
-export async function upsertNoteVectors(note: Note): Promise<{ first: number[]; count: number }> {
-  const chunks = chunkText(noteText(note));
+/** `extra` is text recall should also find the note by, such as the pages ingest read for it. */
+export async function upsertNoteVectors(note: Note, extra: readonly string[] = []): Promise<{ first: number[]; count: number }> {
+  const chunks = chunkText(noteText(note, extra));
   const vectors = await embed(chunks);
   await env.VECTORIZE.upsert(
     vectors.map((values, i) => ({

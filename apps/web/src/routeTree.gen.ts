@@ -30,6 +30,7 @@ import { Route as AppSettingsExportRouteImport } from './routes/_app/settings.ex
 import { Route as AppSettingsIntegrationsRouteImport } from './routes/_app/settings.integrations'
 import { Route as AppSettingsNotificationsRouteImport } from './routes/_app/settings.notifications'
 import { Route as AppSettingsTokensRouteImport } from './routes/_app/settings.tokens'
+import { Route as AppSettingsToolsRouteImport } from './routes/_app/settings.tools'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -136,6 +137,11 @@ const AppSettingsTokensRoute = AppSettingsTokensRouteImport.update({
   path: '/tokens',
   getParentRoute: () => AppSettingsRoute,
 } as any)
+const AppSettingsToolsRoute = AppSettingsToolsRouteImport.update({
+  id: '/tools',
+  path: '/tools',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -155,6 +161,7 @@ export interface FileRoutesByFullPath {
   '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/notifications': typeof AppSettingsNotificationsRoute
   '/settings/tokens': typeof AppSettingsTokensRoute
+  '/settings/tools': typeof AppSettingsToolsRoute
   '/notes/': typeof AppNotesIndexRoute
   '/para/': typeof AppParaIndexRoute
   '/settings/': typeof AppSettingsIndexRoute
@@ -176,6 +183,7 @@ export interface FileRoutesByTo {
   '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/notifications': typeof AppSettingsNotificationsRoute
   '/settings/tokens': typeof AppSettingsTokensRoute
+  '/settings/tools': typeof AppSettingsToolsRoute
   '/notes': typeof AppNotesIndexRoute
   '/para': typeof AppParaIndexRoute
   '/settings': typeof AppSettingsIndexRoute
@@ -200,6 +208,7 @@ export interface FileRoutesById {
   '/_app/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/_app/settings/notifications': typeof AppSettingsNotificationsRoute
   '/_app/settings/tokens': typeof AppSettingsTokensRoute
+  '/_app/settings/tools': typeof AppSettingsToolsRoute
   '/_app/notes/': typeof AppNotesIndexRoute
   '/_app/para/': typeof AppParaIndexRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
@@ -224,6 +233,7 @@ export interface FileRouteTypes {
     | '/settings/integrations'
     | '/settings/notifications'
     | '/settings/tokens'
+    | '/settings/tools'
     | '/notes/'
     | '/para/'
     | '/settings/'
@@ -245,6 +255,7 @@ export interface FileRouteTypes {
     | '/settings/integrations'
     | '/settings/notifications'
     | '/settings/tokens'
+    | '/settings/tools'
     | '/notes'
     | '/para'
     | '/settings'
@@ -268,6 +279,7 @@ export interface FileRouteTypes {
     | '/_app/settings/integrations'
     | '/_app/settings/notifications'
     | '/_app/settings/tokens'
+    | '/_app/settings/tools'
     | '/_app/notes/'
     | '/_app/para/'
     | '/_app/settings/'
@@ -430,6 +442,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsTokensRouteImport
       parentRoute: typeof AppSettingsRoute
     }
+    '/_app/settings/tools': {
+      id: '/_app/settings/tools'
+      path: '/tools'
+      fullPath: '/settings/tools'
+      preLoaderRoute: typeof AppSettingsToolsRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
   }
 }
 
@@ -440,6 +459,7 @@ interface AppSettingsRouteChildren {
   AppSettingsIntegrationsRoute: typeof AppSettingsIntegrationsRoute
   AppSettingsNotificationsRoute: typeof AppSettingsNotificationsRoute
   AppSettingsTokensRoute: typeof AppSettingsTokensRoute
+  AppSettingsToolsRoute: typeof AppSettingsToolsRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
 }
 
@@ -450,6 +470,7 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsIntegrationsRoute: AppSettingsIntegrationsRoute,
   AppSettingsNotificationsRoute: AppSettingsNotificationsRoute,
   AppSettingsTokensRoute: AppSettingsTokensRoute,
+  AppSettingsToolsRoute: AppSettingsToolsRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
 }
 

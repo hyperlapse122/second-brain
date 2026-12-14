@@ -7,6 +7,7 @@ const TABS = [
   { to: "/settings/tokens", label: "접근 토큰" },
   { to: "/settings/connections", label: "연결된 앱" },
   { to: "/settings/integrations", label: "연동" },
+  { to: "/settings/tools", label: "도구" },
   { to: "/settings/notifications", label: "알림" },
   { to: "/settings/export", label: "내보내기" },
   { to: "/settings/account", label: "계정" },
