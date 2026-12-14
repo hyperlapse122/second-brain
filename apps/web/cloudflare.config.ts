@@ -1,10 +1,22 @@
-import { bindings, defineConfig, triggers } from "cf/config";
+import { bindings, defineConfig, defineContainer, exports, triggers } from "cf/config";
 import * as entrypoint from "./src/server.ts" with { type: "cf-worker" };
 import { CRON } from "./src/shared/cron.ts";
 
 const env = process.env;
 const hostname = env.BRAIN_HOSTNAME ?? "brain.localhost";
 const workerName = env.BRAIN_WORKER_NAME ?? "second-brain";
+
+/**
+ * The MIP decryption container (apps/mip). One small instance is enough: it decrypts one file at a time and sleeps
+ * when idle. The Worker reaches it only through the `MipDecryptor` Durable Object below.
+ */
+const mip = defineContainer({
+  name: `${workerName}-mip`,
+  schedulingPolicy: "regional",
+  image: { dockerfile: "../mip/Dockerfile" },
+  instanceType: "standard-1",
+  maxInstances: 2,
+});
 
 export default defineConfig({
   accountId: env.CLOUDFLARE_ACCOUNT_ID,
@@ -30,9 +42,13 @@ export default defineConfig({
       ANTHROPIC_API_KEY: bindings.secret(),
       VAPID_PRIVATE_KEY: bindings.secret(),
     },
+    exports: {
+      MipDecryptor: exports.durableObject({ storage: "sqlite", container: mip }),
+    },
     triggers: [
       ...Object.values(CRON).map((schedule) => triggers.scheduled({ schedule })),
       ...(env.BRAIN_INBOUND_EMAIL ? [triggers.email({ addresses: [env.BRAIN_INBOUND_EMAIL] })] : []),
     ],
   },
+  containers: [mip],
 });

@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
-import { noMip, type MipResolver } from "./mip.ts";
+import type { MipResolver } from "./mip.ts";
+import { openMip } from "./mip-binding.ts";
 import type { MailContext } from "./pipeline.ts";
 import type { MailPolicy } from "./policy.ts";
 
@@ -10,6 +11,6 @@ function once(resolve: MipResolver): MipResolver {
 }
 
 /** What the shared mail pipeline needs for one integration's sync. */
-export function mailContext(_workspaceId: string, policy: MailPolicy): MailContext {
-  return { policy, ai: env.AI, mip: once(noMip) };
+export function mailContext(workspaceId: string, policy: MailPolicy): MailContext {
+  return { policy, ai: env.AI, mip: once(() => openMip(workspaceId)) };
 }

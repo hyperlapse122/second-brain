@@ -8,7 +8,7 @@ export interface MipAuth {
   identity: string;
   /** The Entra app registration the sign-in used; MIP reports it as the application id. */
   clientId: string;
-  /** Access tokens by resource URL, such as `https://aadrm.com`. */
+  /** Access tokens by resource URL. The ProtectionOnly engine needs only `https://aadrm.com`. */
   tokens: Record<string, string>;
 }
 
@@ -37,6 +37,8 @@ export interface MipDecrypted {
 export interface RpmsgContents {
   bodyType: "html" | "rtf" | "text" | "unknown";
   body: Uint8Array;
+  /** Windows code page of `body` when it is text or HTML; UTF-8 when absent. */
+  codePage?: number;
   attachments: Array<{ name: string; data: Uint8Array }>;
 }
 
@@ -65,6 +67,9 @@ export function fromBase64(text: string): Uint8Array {
 
 type Send = (path: string, body: unknown) => Promise<Response>;
 
+/** What a status means when the body names no code. */
+const STATUS_CODES: Record<number, MipErrorCode> = { 401: "no_token", 403: "access_denied", 422: "unsupported" };
+
 const isErrorCode = (code: unknown): code is MipErrorCode => (MIP_ERROR_CODES as readonly unknown[]).includes(code);
 
 async function post<T>(send: Send, path: string, body: unknown): Promise<T> {
@@ -74,6 +79,7 @@ async function post<T>(send: Send, path: string, body: unknown): Promise<T> {
   } catch (error) {
     throw new MipError("unavailable", `The MIP container did not answer: ${error instanceof Error ? error.message : String(error)}`);
   }
+  if (response.status === 413) throw new MipError("unsupported", "The file is too large for the MIP container");
   const text = await response.text();
   let json: unknown;
   try {
@@ -83,7 +89,7 @@ async function post<T>(send: Send, path: string, body: unknown): Promise<T> {
   }
   if (!response.ok) {
     const { error, code, resource } = (json ?? {}) as { error?: unknown; code?: unknown; resource?: unknown };
-    throw new MipError(isErrorCode(code) ? code : "internal", typeof error === "string" ? error : `HTTP ${response.status}`, typeof resource === "string" ? resource : undefined);
+    throw new MipError(isErrorCode(code) ? code : (STATUS_CODES[response.status] ?? "internal"), typeof error === "string" ? error : `HTTP ${response.status}`, typeof resource === "string" ? resource : undefined);
   }
   return json as T;
 }
@@ -96,11 +102,27 @@ export function createMipClient(send: Send, auth: MipAuth): MipService {
       return { protected: r.protected, name: r.name, data: fromBase64(r.data), ...(r.label ? { label: r.label } : {}) };
     },
     async inspectRpmsg(data) {
-      const r = await post<{ bodyType: RpmsgContents["bodyType"]; body: string; attachments: Array<{ name: string; data: string }> }>(send, "/inspect-rpmsg", {
+      const r = await post<{ bodyType: RpmsgContents["bodyType"]; body: string; codePage?: number; attachments: Array<{ name: string; data: string }> }>(send, "/inspect-rpmsg", {
         auth,
         data: toBase64(data),
       });
-      return { bodyType: r.bodyType, body: fromBase64(r.body), attachments: r.attachments.map((a) => ({ name: a.name, data: fromBase64(a.data) })) };
+      return { bodyType: r.bodyType, body: fromBase64(r.body), ...(r.codePage ? { codePage: r.codePage } : {}), attachments: r.attachments.map((a) => ({ name: a.name, data: fromBase64(a.data) })) };
     },
   };
+}
+
+const CODE_PAGE_LABELS: Record<number, string> = { 949: "euc-kr", 932: "shift_jis", 936: "gbk", 950: "big5", 20127: "us-ascii", 65001: "utf-8" };
+
+/** Decodes message text in its Windows code page; a page this runtime has no decoder for reads as UTF-8. */
+export function decodeCodePage(bytes: Uint8Array, codePage?: number): string {
+  const labels = codePage ? [CODE_PAGE_LABELS[codePage], `windows-${codePage}`, codePage >= 28591 && codePage <= 28599 ? `iso-8859-${codePage - 28590}` : undefined] : [];
+  for (const label of labels) {
+    if (!label) continue;
+    try {
+      return new TextDecoder(label).decode(bytes);
+    } catch {
+      // An unknown label throws; try the next one.
+    }
+  }
+  return new TextDecoder().decode(bytes);
 }

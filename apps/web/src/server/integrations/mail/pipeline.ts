@@ -3,7 +3,7 @@ import { htmlToText } from "../mail-filter.ts";
 import { addr, mailBody, mailHeader, mailMeta, recipients } from "../mail-note.ts";
 import { isInlineImage, PROTECTED_LOCKED, readAttachments, type AttachmentInput, type AttachmentOutcome, type MarkdownConverter } from "./attachments.ts";
 import { detectMip } from "./mip-detect.ts";
-import type { MipResolver, RpmsgContents } from "./mip.ts";
+import { decodeCodePage, type MipResolver, type RpmsgContents } from "./mip.ts";
 import { buildMailContent } from "./note.ts";
 import type { MailPolicy } from "./policy.ts";
 import { rtfToText } from "./rtf.ts";
@@ -34,8 +34,8 @@ function toInput(a: Attachment): AttachmentInput {
   return { name: a.filename?.trim() || NO_NAME, mimeType: a.mimeType, bytes, inline: isInlineImage(a) };
 }
 
-function rpmsgBody({ bodyType, body }: RpmsgContents): string {
-  const text = new TextDecoder().decode(body);
+function rpmsgBody({ bodyType, body, codePage }: RpmsgContents): string {
+  const text = decodeCodePage(body, codePage);
   if (bodyType === "html") return htmlToText(text);
   if (bodyType === "rtf") return rtfToText(text);
   return bodyType === "text" ? text.trim() : "";
