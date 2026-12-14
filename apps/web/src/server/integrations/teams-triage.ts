@@ -1,13 +1,8 @@
 import { z } from "zod";
 import { askDecisionModel, buildDecisionRequest, heuristicDecision, triagePatchSchema, triageSchema, type Decision, type DecisionModel, type DecisionSpec } from "./decision.ts";
 
-/**
- * `model` (the default) lets the decision model keep a day out of the brain when it holds only small talk;
- * `heuristic` skips days that only bots or apps wrote; `all` keeps every day that has a readable message.
- */
 export const CHAT_TRIAGE_MODES = ["model", "heuristic", "all"] as const;
 
-/** What the owner wants done with the chat days of one Teams integration. Stored in `config.chat`; the default asks the decision model. A migration switched existing Teams rows to it. */
 export const chatPolicySchema = z.object({ triage: triageSchema(CHAT_TRIAGE_MODES, "model") });
 export const chatPolicyPatchSchema = z.object({ triage: triagePatchSchema(CHAT_TRIAGE_MODES).optional() });
 export type ChatPolicy = z.infer<typeof chatPolicySchema>;
@@ -15,7 +10,6 @@ export type ChatPolicyPatch = z.infer<typeof chatPolicyPatchSchema>;
 
 export const DEFAULT_CHAT_POLICY: ChatPolicy = chatPolicySchema.parse({});
 
-/** Reads `config.chat`, which may be absent or hold a partial policy. Never throws: a broken value falls back to the default. */
 export function readChatPolicy(config: Record<string, unknown>): ChatPolicy {
   const parsed = chatPolicySchema.safeParse(config.chat ?? {});
   return parsed.success ? parsed.data : DEFAULT_CHAT_POLICY;
@@ -53,22 +47,18 @@ export interface ChatTriageInput {
   chatType: string | null;
   participants: string[];
   day: string;
-  /** Messages written by a person rather than a bot or app. */
   humanMessages: number;
   transcript: string;
 }
 
 const HALF_CHARS = 3000;
 
-/** A long day is judged by how it starts and how it ends. */
 const excerpt = (text: string) => (text.length > 2 * HALF_CHARS ? `${text.slice(0, HALF_CHARS)}\n…\n${text.slice(-HALF_CHARS)}` : text);
 
 const stateOf = (input: ChatTriageInput) => ({ ...input, transcript: excerpt(input.transcript) });
 
-/** The `state` and `questions` sent to a Clef model. Pure, so the prompt can be tested. */
 export const buildChatTriageRequest = (input: ChatTriageInput, policy: ChatPolicy) => buildDecisionRequest(CHAT_SPEC, stateOf(input), policy.triage);
 
-/** Decides whether a chat day becomes a note. Without a model answer, a day that only bots wrote is dropped. */
 export async function triageChat(input: ChatTriageInput, policy: ChatPolicy, ai: DecisionModel | undefined): Promise<ChatDecision> {
   const { mode } = policy.triage;
   if (mode === "all") return { keep: true, pKeep: 1, category: null, model: "all" };

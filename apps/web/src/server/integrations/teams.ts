@@ -71,8 +71,8 @@ export const provider: Provider = {
             const prior = await mirror.version(externalId);
             if (prior === version) return "unchanged";
             const tags = noteTags(chat);
-            // Decided only when the note would be created: an edit rebuilds a kept day without asking again, and a dropped day leaves no trace.
-            if (prior === null) {
+            const firstSave = prior === null;
+            if (firstSave) {
               const decision = await triageChat({ ...triageContext(chat, config.upn), day, humanMessages: transcript.humanMessages, transcript: transcript.text }, config.chat, decisionModel());
               if (!decision.keep) return null;
               if (decision.category) tags.push(`chat:${decision.category}`);

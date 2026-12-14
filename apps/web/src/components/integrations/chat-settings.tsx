@@ -27,7 +27,6 @@ const COPY: TriageCopy<Mode> = {
     "모델이 응답하지 못하면 규칙으로 대신 판단하므로 사람이 쓴 채팅은 잃지 않습니다. 노트로 만들 때 한 번만 판단하고, 이미 남긴 날은 다시 판단하지 않습니다. 건너뛴 날은 설정을 바꿔도 다시 가져오지 않고, 그날 메시지가 바뀔 때만 다시 판단합니다.",
 };
 
-/** Name and chat-triage settings of one Teams connection. */
 export function ChatSettings({ item }: { item: ChatSettingsItem }) {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);

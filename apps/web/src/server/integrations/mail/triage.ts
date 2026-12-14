@@ -55,7 +55,6 @@ export const buildTriageRequest = (input: TriageInput, policy: MailPolicy) =>
 
 export const mapTriageResult = (response: unknown, policy: MailPolicy): MailDecision => mapDecisionResult(MAIL_SPEC, response, policy.triage);
 
-/** Decides whether a mail is worth a note. The automated-mail heuristic decides when the model cannot. */
 export async function triageMail(input: TriageInput, policy: MailPolicy, ai: DecisionModel | undefined): Promise<MailDecision> {
   const fallback = heuristicDecision<MailCategory>(!input.automatedHeuristic);
   if (policy.triage.mode !== "model") return fallback;

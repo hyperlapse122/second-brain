@@ -13,15 +13,12 @@ export interface TriageValue<Mode extends string> {
 const MODEL_LABEL: Record<Model, string> = { "clef-flash": "Clef Flash (빠르고 저렴)", clef: "Clef", "clef-2": "Clef 2 (가장 정확)" };
 
 export interface TriageCopy<Mode extends string> {
-  /** The question above the mode select. */
   question: string;
   modes: ReadonlyArray<{ value: Mode; label: string }>;
   placeholder: string;
-  /** What happens when the model cannot answer. */
   fallbackNote: string;
 }
 
-/** The mode, model, threshold, and instructions that every triage policy shares. The mode named `model` reveals the rest. */
 export function TriageFields<Mode extends string>({ value, onChange, copy }: { value: TriageValue<Mode>; onChange: (next: TriageValue<Mode>) => void; copy: TriageCopy<Mode> }) {
   const set = (patch: Partial<TriageValue<Mode>>) => onChange({ ...value, ...patch });
   return (

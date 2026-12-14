@@ -32,7 +32,6 @@ export const m365ConfigSchema = z.object({
   mail: mailPolicySchema.prefault({}),
 });
 export type M365Config = z.infer<typeof m365ConfigSchema>;
-/** A Teams row has no mailbox, so it has no mail policy; it has a chat policy instead. */
 export const teamsConfigSchema = m365ConfigSchema.omit({ mail: true }).extend({ chat: chatPolicySchema.prefault({}) });
 
 export const m365TokensSchema = z.object({ refreshToken: z.string(), accessToken: z.string(), expiresAt: z.number(), scope: z.string() });

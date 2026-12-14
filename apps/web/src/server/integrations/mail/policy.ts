@@ -9,7 +9,6 @@ export const MAIL_TRIAGE_MODES = ["heuristic", "model"] as const;
  * bulk mail, and attachments are read.
  */
 export const mailPolicySchema = z.object({
-  /** `heuristic` skips mail that looks automated; `model` lets the decision model decide. */
   triage: triageSchema(MAIL_TRIAGE_MODES, "heuristic"),
   attachments: z.boolean().default(true),
 });

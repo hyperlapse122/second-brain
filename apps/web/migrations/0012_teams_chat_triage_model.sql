@@ -1,6 +1,5 @@
--- The chat policy now defaults to the decision model. Switch every existing Teams row to it, keeping other chat and triage fields.
 -- json_set cannot write through a `chat` or `triage` that is present but not an object (null, a string), so each is reset to {} first.
--- Rows whose config is not valid JSON are skipped, so one broken row cannot fail the migration and block the deploy. Running it again changes nothing.
+-- SQLite JSON functions raise "malformed JSON" on an invalid config, which would fail the whole statement, so json_valid filters those rows.
 UPDATE `integrations`
 SET `config` = json_set(
   json_set(

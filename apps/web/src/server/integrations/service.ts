@@ -18,11 +18,9 @@ import type { MailSource, SourceContext } from "./types.ts";
 import { isChatSource, isMailSource } from "../../shared/enums.ts";
 
 export type IntegrationView = Omit<Integration, "secretEnc" | "cursor" | "config" | "oauthState"> & {
-  /** The plain settings, without the nested mail and chat policies. */
   config: Record<string, string | number | boolean | null>;
   /** The triage and attachment policy of a mail integration (IMAP, Microsoft 365); null for other sources. */
   mail: MailPolicy | null;
-  /** The triage policy of a chat integration (Teams); null for other sources. */
   chat: ChatPolicy | null;
 };
 
@@ -79,13 +77,15 @@ export async function createIntegration(access: Access, input: NewIntegration): 
   return view(row);
 }
 
+const setConfigPathsInPlace = (paths: ReadonlyArray<readonly [string, unknown]>) =>
+  paths.reduce((acc, [path, value]) => sql`json_set(${acc}, ${path}, json(${JSON.stringify(value)}))`, sql`${integrations.config}`);
+
 export interface IntegrationPatch {
   name?: string;
   mail?: MailPolicyPatch;
   chat?: ChatPolicyPatch;
 }
 
-/** Renames an integration and changes its mail and chat policies. Only what the patch names changes. */
 export async function updateIntegration(access: Access, id: string, patch: IntegrationPatch): Promise<IntegrationView> {
   assertManage(access);
   const row = await db().select().from(integrations).where(eq(integrations.id, id)).get();
@@ -96,9 +96,8 @@ export async function updateIntegration(access: Access, id: string, patch: Integ
   if (patch.chat && !isChatSource(row.provider)) throw invalid(`${row.provider} has no chat policy`);
   const mail = patch.mail ? applyMailPolicyPatch(readMailPolicy(row.config), patch.mail) : null;
   const chat = patch.chat ? applyChatPolicyPatch(readChatPolicy(row.config), patch.chat) : null;
-  // Nested json_set calls in one statement, so a sync that saves the account name at the same moment cannot be overwritten.
   const policies = [mail && (["$.mail", mail] as const), chat && (["$.chat", chat] as const)].filter((p) => p !== null);
-  const config = policies.reduce((acc, [path, value]) => sql`json_set(${acc}, ${path}, json(${JSON.stringify(value)}))`, sql`${integrations.config}`);
+  const config = setConfigPathsInPlace(policies);
   const updated = await db()
     .update(integrations)
     .set({

@@ -198,7 +198,6 @@ function chatName(chat: GraphChat, upn: string | undefined): string {
 
 export const noteTitle = (chat: GraphChat, upn: string | undefined, day: string) => `${chatName(chat, upn)} · ${day}`;
 
-/** The chat's name, its type, and the people in it other than the owner, for the decision model. */
 export const triageContext = (chat: GraphChat, upn: string | undefined) => ({ chat: chatName(chat, upn), chatType: chat.chatType ?? null, participants: otherNames(chat, upn) });
 
 export const noteTags = (chat: GraphChat) => ["teams", ...(chat.chatType ? [`teams:${chat.chatType.toLowerCase()}`] : [])];
