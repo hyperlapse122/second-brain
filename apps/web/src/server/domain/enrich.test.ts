@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("@tanstack/ai", () => ({ chat: vi.fn(), maxIterations: vi.fn() }));
 vi.mock("../ai/llm.ts", () => ({ fastModel: vi.fn(), hasLlm: () => true }));
 vi.mock("../db/client.ts", () => ({ db: vi.fn() }));
 vi.mock("../integrations/mail/original.ts", () => ({ readMailOriginal: vi.fn() }));
@@ -8,7 +9,11 @@ vi.mock("../tools/toolkit.ts", () => ({ openToolkit: vi.fn() }));
 vi.mock("./notes.ts", () => ({ loadNote: vi.fn(), normalizeTags: vi.fn() }));
 vi.mock("./vectors.ts", () => ({ searchVectors: vi.fn(), upsertNoteVectors: vi.fn() }));
 
-const { toSuggestion } = await import("./enrich.ts");
+const { chat } = await import("@tanstack/ai");
+const { db } = await import("../db/client.ts");
+const { normalizeTags } = await import("./notes.ts");
+const { searchVectors, upsertNoteVectors } = await import("./vectors.ts");
+const { enrichNote, toSuggestion } = await import("./enrich.ts");
 
 const options = [
   { id: "pj_imap", kind: "project" as const, name: "imap-mcp" },
@@ -57,5 +62,60 @@ describe("toSuggestion", () => {
 
   it("suggests nothing for a blank name", () => {
     expect(toSuggestion({ ...none, newContainer: { ...proposal, name: "   " } }, options)).toBeNull();
+  });
+});
+
+describe("enrichNote tag instructions", () => {
+  const ONE_SCRIPT_RULE =
+    "Each tag uses one script. Never mix alphabets inside a tag, such as Latin with Cyrillic or Greek letters; the one exception is a Hangul and Latin compound such as m365연동. Write a tag in the note's own language, or in plain English for a technical term or product name. Never transliterate a tag into another alphabet, and never add a second spelling of an existing tag.";
+
+  it("states the one-script rule in the prompt and in the tags field", async () => {
+    const note = {
+      id: "n_1",
+      workspaceId: "ws_1",
+      source: "review",
+      title: "원격판독",
+      content: "원격판독 요구사항",
+      externalUrl: null,
+      tags: ["telerad"],
+      kind: "note",
+      containerId: "pj_1",
+      dueAt: null,
+      summary: "",
+      deletedAt: null,
+      enrichState: "pending",
+      enrichAttempts: 0,
+      version: 1,
+    };
+    // Every query builder call chains; awaiting a query yields no rows, and `.get()` yields the note.
+    const query = (): unknown =>
+      new Proxy(() => {}, {
+        get: (_, key) =>
+          key === "then" ? (resolve: (rows: unknown[]) => void) => resolve([]) : key === "get" ? async () => note : query,
+        apply: query,
+      });
+    vi.mocked(db).mockImplementation(query as never);
+    vi.mocked(normalizeTags).mockImplementation((tags) => [...(tags ?? [])]);
+    vi.mocked(upsertNoteVectors).mockResolvedValue({ first: [0], count: 1 } as never);
+    vi.mocked(searchVectors).mockResolvedValue([]);
+    vi.mocked(chat).mockResolvedValue({
+      title: "",
+      kind: "note",
+      tags: ["telerad"],
+      dueAt: null,
+      containerId: null,
+      newContainer: null,
+      summary: "",
+      highlights: [],
+    } as never);
+
+    await enrichNote("n_1");
+
+    const request = vi.mocked(chat).mock.calls[0]![0] as unknown as {
+      messages: Array<{ content: string }>;
+      outputSchema: { shape: { tags: { meta(): { description?: string } | undefined } } };
+    };
+    expect(request.messages[0]!.content).toContain(`Tags: ${ONE_SCRIPT_RULE}`);
+    expect(request.outputSchema.shape.tags.meta()?.description).toBe(`Two to five lowercase topical tags without '#'. ${ONE_SCRIPT_RULE}`);
   });
 });

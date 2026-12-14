@@ -53,10 +53,13 @@ const TOOL_GUIDE = [
   "- When you read something, base the title, tags, and summary on it as well, and write the summary even if the note is short. Highlights may then quote what you read.",
 ].join("\n");
 
+const TAG_RULE =
+  "Each tag uses one script. Never mix alphabets inside a tag, such as Latin with Cyrillic or Greek letters; the one exception is a Hangul and Latin compound such as m365연동. Write a tag in the note's own language, or in plain English for a technical term or product name. Never transliterate a tag into another alphabet, and never add a second spelling of an existing tag.";
+
 const Classification = z.object({
   title: z.string().meta({ description: "A short, specific title in the note's own language, at most 80 characters." }),
   kind: z.enum(NOTE_KINDS).meta({ description: "What kind of memory this is." }),
-  tags: z.array(z.string()).meta({ description: "Two to five lowercase topical tags without '#'." }),
+  tags: z.array(z.string()).meta({ description: `Two to five lowercase topical tags without '#'. ${TAG_RULE}` }),
   dueAt: z
     .string()
     .nullable()
@@ -188,6 +191,7 @@ async function classify(note: Note, nowIso: string, original: string | null, lon
       ? `Pending proposals for new containers (kind | name). When the note fits one, set newContainer to that exact kind and name:\n${proposals.map((p) => `${p.kind} | ${p.name}`).join("\n")}`
       : "",
     `Existing tags: ${note.tags.join(", ") || "(none)"}`,
+    `Tags: ${TAG_RULE}`,
     "<note>",
     note.title ? `Title: ${note.title}` : "",
     note.externalUrl ? `Link: ${note.externalUrl}` : "",
