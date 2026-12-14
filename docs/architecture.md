@@ -46,6 +46,12 @@ Building a Second Brain method:
     encrypted in `secret_enc`. Every token write is a compare-and-swap (`integrations/secret.ts`), so a cron sync and a
     dashboard sync refreshing together cannot erase each other. A refresh that fails with `invalid_grant` sets the row
     back to `signin`, and scheduled syncs skip it until the owner signs in again.
+  - **Microsoft Teams (chats).** A separate provider, `teams`, on its own row with the same Entra app and sign-in flow
+    but its own consent: delegated `Chat.Read` (add it to the Entra app's API permissions) and no mail scopes, so the
+    owner signs in once more for this row. One note per chat per Seoul day (`teams:<chatId>:<YYYY-MM-DD>`), holding a
+    summary and a capped transcript; a day is rebuilt when a message in it is added, edited, or deleted. The cursor is
+    the newest last-message time handled plus, per chat, the newest `lastModifiedDateTime` already mirrored. It is not
+    a mail source: there is no deletion probe and no original to read back from a mailbox.
   - **One mail pipeline.** IMAP and Microsoft 365 both produce raw RFC 822 bytes (Graph `/me/messages/{id}/$value`) and
     share `integrations/mail/`: parse, triage, attachments, summary, note text. `config.mail` holds the `MailPolicy`:
     - **Triage.** `heuristic` skips mail that looks automated. `model` asks a Workers AI Clef decision model
@@ -187,7 +193,7 @@ links(source_id, target_id, type: relates_to|supersedes|duplicate_of|part_of|fol
       weight, created_at) PK(source_id, target_id, type)
 access_tokens(id, name, token_hash UNIQUE, workspace_ids JSON | NULL = all, default_workspace_id,
               created_at, last_used_at, revoked_at)
-integrations(id, provider: notion|ical|imap|m365, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365
+integrations(id, provider: notion|ical|imap|m365|teams, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365/teams
              row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy), cursor JSON,
              status: active|error|paused|signin, last_synced_at, last_attempt_at, last_error, oauth_state UNIQUE,
              created_at)

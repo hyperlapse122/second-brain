@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { authorityUrl, buildAuthorizeUrl, codeRedemption, M365_SCOPES, M365Tokens, m365ConfigSchema, parseM365Secret, pkceChallenge, requestToken, serializeM365Secret, SigninRequiredError, type M365Secret } from "./m365-auth.ts";
+import { authorityUrl, buildAuthorizeUrl, codeRedemption, M365_SCOPES, M365Tokens, m365ConfigSchema, parseM365Secret, pkceChallenge, requestToken, serializeM365Secret, SigninRequiredError, teamsConfigSchema, type M365Secret } from "./m365-auth.ts";
 import { readCapped } from "../lib/read-capped.ts";
 import { advance, externalIdOf, inboxUrl, listFresh, previewMail, readCursor, selectFresh, toGraphTime, type GraphCursor, type GraphMessage } from "./m365-graph.ts";
 
@@ -27,6 +27,18 @@ describe("m365 config", () => {
 
   it.each([{ tenantId: "not a tenant", clientId: CLIENT }, { tenantId: TENANT, clientId: "nope" }, { tenantId: "", clientId: CLIENT }])("rejects %j", (bad) => {
     expect(m365ConfigSchema.safeParse(bad).success).toBe(false);
+  });
+});
+
+describe("teams sign-in", () => {
+  it("asks for chat consent and nothing from the mailbox or the RMS and MIP resources", () => {
+    const { login, redeem, graph } = M365_SCOPES.teams;
+    expect(login.split(" ")).toEqual(expect.arrayContaining(["offline_access", "Chat.Read"]));
+    for (const scope of [login, redeem, graph]) expect(scope).not.toMatch(/Mail\.Read|:\/\//);
+  });
+
+  it("has no mail policy in its config", () => {
+    expect(teamsConfigSchema.parse({ tenantId: TENANT, clientId: CLIENT, mail: {} })).toEqual({ tenantId: TENANT, clientId: CLIENT, label: "" });
   });
 });
 

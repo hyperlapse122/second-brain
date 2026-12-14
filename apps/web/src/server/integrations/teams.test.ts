@@ -1,0 +1,128 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Integration } from "../db/schema.ts";
+import type { MirrorItem } from "./mirror.ts";
+import type { GraphChat, GraphChatMessage } from "./teams-graph.ts";
+import type { SyncContext } from "./types.ts";
+
+vi.mock("./mail/context.ts", () => ({ llmSummarizer: () => async () => "- 요약" }));
+
+const { provider } = await import("./teams.ts");
+
+const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: Date.now() + 3_600_000, scope: "s" } });
+const config = { tenantId: "7b5f3fb3-fa67-4870-aa34-d9dfa4e18bad", clientId: "6d9c8f47-81f2-4b7f-a4e9-548c3c837f79", upn: "me@x.com" };
+const NOW = Date.parse("2026-12-10T00:00:00Z");
+
+const m = (id: string, created: string, text: string, modified = created): GraphChatMessage => ({
+  id,
+  messageType: "message",
+  createdDateTime: created,
+  lastModifiedDateTime: modified,
+  from: { user: { displayName: "Ann" } },
+  body: { contentType: "text", content: text },
+});
+
+/** A tenant with chats and messages; answers the three kinds of Graph request the sync makes. */
+function graph(chats: GraphChat[], messages: Record<string, GraphChatMessage[]>) {
+  const urls: string[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = decodeURIComponent(String(input));
+      urls.push(url);
+      if (url.includes("/me/chats")) return Response.json({ value: [...chats].sort((a, b) => b.lastMessagePreview!.createdDateTime!.localeCompare(a.lastMessagePreview!.createdDateTime!)) });
+      const id = /\/chats\/([^/]+)\/messages/.exec(url)![1]!;
+      const all = messages[id] ?? [];
+      const gt = /lastModifiedDateTime gt (\S+)/.exec(url)?.[1];
+      const lt = /createdDateTime lt (\S+)/.exec(url)?.[1];
+      const picked = gt ? all.filter((x) => x.lastModifiedDateTime! > gt) : lt ? all.filter((x) => x.createdDateTime < lt) : all;
+      return Response.json({ value: picked });
+    }),
+  );
+  return urls;
+}
+
+/** A mirror that keeps items by external id and answers like the real one. */
+function memoryMirror() {
+  const items = new Map<string, MirrorItem>();
+  return {
+    items,
+    upsert: async (item: MirrorItem) => {
+      const had = items.get(item.externalId);
+      if (had?.version === item.version) return "unchanged" as const;
+      items.set(item.externalId, item);
+      return had ? ("updated" as const) : ("created" as const);
+    },
+  };
+}
+
+async function run(store: { cursor: Record<string, unknown> }, mirror: ReturnType<typeof memoryMirror>) {
+  const ctx: SyncContext = {
+    integration: { id: "int_1", workspaceId: "ws_1" } as Integration,
+    secret,
+    config,
+    cursor: store.cursor,
+    mirror: mirror as never,
+    now: NOW,
+    patchSecret: async () => secret,
+    saveCursor: async (cursor) => void (store.cursor = cursor),
+  };
+  const outcome = await provider.sync(ctx);
+  store.cursor = outcome.cursor;
+  return outcome;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+const chatA: GraphChat = { id: "A", chatType: "oneOnOne", webUrl: "https://teams/A", members: [{ displayName: "Me", email: "me@x.com" }, { displayName: "Ann", email: "ann@x.com" }], lastMessagePreview: { createdDateTime: "2026-12-09T02:00:00Z" } };
+const dataA = [m("1", "2026-12-08T01:00:00Z", "어제 이야기"), m("2", "2026-12-09T01:00:00Z", "오늘 아침"), m("3", "2026-12-09T02:00:00Z", "오늘 점심")];
+
+describe("teams sync", () => {
+  it("writes one note per chat per Seoul day, and a second run with the same Graph data writes nothing", async () => {
+    graph([chatA], { A: dataA });
+    const store = { cursor: {} as Record<string, unknown> };
+    const mirror = memoryMirror();
+
+    expect(await run(store, mirror)).toMatchObject({ created: 2, updated: 0, removed: 0 });
+    expect([...mirror.items.keys()].sort()).toEqual(["teams:A:2026-12-08", "teams:A:2026-12-09"]);
+    const today = mirror.items.get("teams:A:2026-12-09")!;
+    expect(today).toMatchObject({ title: "Ann · 2026-12-09", externalUrl: "https://teams/A", locator: { chatId: "A" }, tags: ["teams", "teams:oneonone"] });
+    expect(today.content).toContain("## 요약\n- 요약");
+    expect(today.original).toBe("10:00 Ann: 오늘 아침\n11:00 Ann: 오늘 점심");
+    expect(store.cursor.since).toBe("2026-12-09T02:00:00.000Z");
+
+    expect(await run(store, mirror)).toMatchObject({ created: 0, updated: 0 });
+    expect(mirror.items.size).toBe(2);
+  });
+
+  it("rebuilds only the day of an edited message", async () => {
+    const data = { A: [...dataA] };
+    graph([chatA], data);
+    const store = { cursor: {} as Record<string, unknown> };
+    const mirror = memoryMirror();
+    await run(store, mirror);
+
+    data.A[0] = m("1", "2026-12-08T01:00:00Z", "고친 말", "2026-12-09T05:00:00Z");
+    graph([{ ...chatA, lastMessagePreview: { createdDateTime: "2026-12-09T05:00:00Z" } }], data);
+    expect(await run(store, mirror)).toMatchObject({ created: 0, updated: 1 });
+    expect(mirror.items.get("teams:A:2026-12-08")!.original).toContain("고친 말");
+  });
+
+  it("starts no new chat once the day budget is spent, keeps the unfinished chat for the next run, and then catches up", async () => {
+    const chats: GraphChat[] = [];
+    const data: Record<string, GraphChatMessage[]> = {};
+    for (let i = 0; i < 12; i++) {
+      const at = `2026-12-09T${String(i).padStart(2, "0")}:30:00Z`;
+      chats.push({ id: `c${i}`, chatType: "group", lastMessagePreview: { createdDateTime: at } });
+      data[`c${i}`] = [m(`m${i}`, at, `chat ${i}`)];
+    }
+    graph(chats, data);
+    const store = { cursor: {} as Record<string, unknown> };
+    const mirror = memoryMirror();
+
+    expect((await run(store, mirror)).created).toBe(10);
+    expect(store.cursor.since).toBe("2026-12-07T00:00:00.000Z");
+    expect((await run(store, mirror)).created).toBe(2);
+    expect(mirror.items.size).toBe(12);
+    expect(store.cursor).toEqual({ since: "2026-12-09T11:30:00.000Z", chats: {} });
+  });
+});
