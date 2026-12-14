@@ -13,6 +13,8 @@ import { dueIntegrations } from "./due.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
 import { patchIntegrationSecret } from "./secret.ts";
+import type { MailSource, SourceContext } from "./types.ts";
+import { isMailSource } from "../../shared/enums.ts";
 
 export type IntegrationView = Omit<Integration, "secretEnc" | "cursor" | "config" | "oauthState"> & {
   /** The plain settings, without the nested mail policy. */
@@ -21,14 +23,12 @@ export type IntegrationView = Omit<Integration, "secretEnc" | "cursor" | "config
   mail: MailPolicy | null;
 };
 
-const MAIL_PROVIDERS: readonly ProviderName[] = ["imap", "m365"];
-
 const view = ({ secretEnc: _secret, cursor: _cursor, oauthState: _state, config, ...rest }: Integration): IntegrationView => {
   const { mail: _mail, ...plain } = config;
   return {
     ...rest,
     config: plain as IntegrationView["config"],
-    mail: MAIL_PROVIDERS.includes(rest.provider) ? readMailPolicy(config) : null,
+    mail: isMailSource(rest.provider) ? readMailPolicy(config) : null,
   };
 };
 
@@ -87,7 +87,7 @@ export async function updateIntegration(access: Access, id: string, patch: Integ
   if (!row) throw notFound(`Integration ${id}`);
   const name = patch.name?.trim();
   if (patch.name !== undefined && !name) throw invalid("The name cannot be empty");
-  if (patch.mail && !MAIL_PROVIDERS.includes(row.provider)) throw invalid(`${row.provider} has no mail policy`);
+  if (patch.mail && !isMailSource(row.provider)) throw invalid(`${row.provider} has no mail policy`);
   const mail = patch.mail ? applyMailPolicyPatch(readMailPolicy(row.config), patch.mail) : null;
   const updated = await db()
     .update(integrations)
@@ -132,6 +132,22 @@ export async function syncIntegration(access: Access, id: string): Promise<SyncS
   return runSync(id);
 }
 
+/** What a provider needs to reach its source for this row: the decrypted secret, and a way to save a rotated one. */
+async function sourceContext(row: Integration): Promise<SourceContext> {
+  return {
+    integration: row,
+    secret: row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "",
+    config: row.config,
+    patchSecret: (change) => patchIntegrationSecret(row.id, change),
+  };
+}
+
+/** Opens the mailbox behind a mail integration; null for a source that is not a mailbox. */
+export async function openMailSource(row: Integration): Promise<MailSource | null> {
+  const provider = await loadProvider(row.provider);
+  return provider.openMailSource ? provider.openMailSource(await sourceContext(row)) : null;
+}
+
 async function runSync(id: string): Promise<SyncSummary & { error?: string }> {
   const row = await db().select().from(integrations).where(eq(integrations.id, id)).get();
   if (!row) throw notFound(`Integration ${id}`);
@@ -141,13 +157,10 @@ async function runSync(id: string): Promise<SyncSummary & { error?: string }> {
   try {
     const provider = await loadProvider(row.provider);
     const outcome = await provider.sync({
-      integration: row,
-      secret: row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "",
-      config: row.config,
+      ...(await sourceContext(row)),
       cursor: row.cursor,
       mirror: new Mirror(row),
       now,
-      patchSecret: (change) => patchIntegrationSecret(id, change),
       saveCursor: async (cursor) => {
         await db().update(integrations).set({ cursor }).where(eq(integrations.id, id));
       },

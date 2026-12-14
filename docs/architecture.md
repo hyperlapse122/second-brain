@@ -47,13 +47,29 @@ Building a Second Brain method:
     dashboard sync refreshing together cannot erase each other. A refresh that fails with `invalid_grant` sets the row
     back to `signin`, and scheduled syncs skip it until the owner signs in again.
   - **One mail pipeline.** IMAP and Microsoft 365 both produce raw RFC 822 bytes (Graph `/me/messages/{id}/$value`) and
-    share `integrations/mail/`: parse, triage, attachments, note text. `config.mail` holds the `MailPolicy`:
+    share `integrations/mail/`: parse, triage, attachments, summary, note text. `config.mail` holds the `MailPolicy`:
     - **Triage.** `heuristic` skips mail that looks automated. `model` asks a Workers AI Clef decision model
       (`clef-flash`, `clef`, `clef-2`) whether the mail is worth keeping, with the owner's instructions and a
       probability threshold. If the model fails, the heuristic decides, so mail is never dropped silently and a sync
       never fails. Kept notes are tagged `email` and `mail:<category>`.
+    - **Summary, not the mail.** A mail note stores the header, `메일 ID`, a link that opens the mail (Graph `webLink`
+      for Microsoft 365, a Gmail search link for Gmail over IMAP), a summary under `## 요약`, and the attachment names
+      under `## 첨부`. The fast model writes the summary from the whole mail; without an LLM, or if it fails, the note
+      keeps the first 800 characters of the body. So a long mail never overflows a note.
+    - **Originals on demand.** `integration_items.locator` keeps where the mailbox has the mail (an IMAP mailbox,
+      UIDVALIDITY, and UID; an immutable Graph id). Enrichment, Ask's `read_original_mail`, and MCP `get` with
+      `original: true` find the mail through the provider's `MailSource` and render it whole; the body and attachment
+      caps keep it under about 140,000 characters. Reading never changes a note. The first enrichment after a sync gets
+      the original in memory instead of reading the mailbox again.
+    - **Deletion.** Each sync checks the 20 mirrored mails checked longest ago (`checked_at`), plus gone ones once a
+      week, and sorts each into present, gone, or unknown. A mail that first goes missing deprecates a canonical note
+      and sets `source_deprecated`; a mail that comes back restores only a note so marked. The owner's own status
+      changes stay as they are. IMAP follows a moved
+      mail by Message-ID through INBOX, archives, and every other folder, and calls it gone only when it is nowhere or
+      only in trash or junk; a mail it cannot search for everywhere is unknown. Graph calls a 404, or a message only in
+      Deleted Items or Junk Email, gone. Unknown changes nothing, and a session that throws ends the check for that run.
     - **Attachments.** With `attachments` on, `env.AI.toMarkdown` turns PDFs, Office files, images, and the like into
-      text under `## 첨부` (20,000 characters per file, 60,000 per mail). IMAP then fetches up to 10 MB per message
+      text for the original (20,000 characters per file, 60,000 per mail). IMAP then fetches up to 10 MB per message
       instead of 256 KB, and Graph reads a message whole up to 10 MB; a larger one becomes a note from its preview.
       Inline images and unsupported formats are skipped with a reason.
     - **Progress.** Before the heavy work on a message, the sync stores its position plus the message id and attempt
@@ -175,7 +191,8 @@ integrations(id, provider: notion|ical|imap|m365, name, workspace_id, container_
              row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy), cursor JSON,
              status: active|error|paused|signin, last_synced_at, last_attempt_at, last_error, oauth_state UNIQUE,
              created_at)
-integration_items(integration_id, external_id, note_id, version) PK(integration_id, external_id)
+integration_items(integration_id, external_id, note_id, version, locator JSON, checked_at, gone_at, source_deprecated)
+                  PK(integration_id, external_id), INDEX(note_id)
 push_subscriptions(id, endpoint UNIQUE, p256dh, auth, created_at, last_ok_at, fail_count)
 mcp_servers(id, name, url, auth_kind: headers|oauth, headers_enc (AES-GCM JSON), oauth_enc (AES-GCM JSON),
             oauth_state UNIQUE, allowed_tools JSON, workspace_ids JSON | NULL = all,

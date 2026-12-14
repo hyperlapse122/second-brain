@@ -1,10 +1,27 @@
+import type { Email } from "postal-mime";
+import { z } from "zod";
 import { readCapped } from "../lib/read-capped.ts";
 import { mailContext } from "./mail/context.ts";
-import { captureMail, parseMail } from "./mail/pipeline.ts";
+import { parseMail } from "./mail/pipeline.ts";
+import { mirrorMail, reconcileMail } from "./mail/sync.ts";
 import { m365ConfigSchema, M365Tokens, parseM365Secret, SigninRequiredError } from "./m365-auth.ts";
-import { advance, externalIdOf, listFresh, MAX_MIME_BYTES, mimeUrl, previewMail, readCursor, type GraphPage } from "./m365-graph.ts";
+import {
+  advance,
+  byInternetIdUrl,
+  DISCARD_FOLDER_URLS,
+  externalIdOf,
+  IMMUTABLE_IDS,
+  listFresh,
+  MAX_MIME_BYTES,
+  messageUrl,
+  mimeUrl,
+  previewMail,
+  readCursor,
+  type GraphMessage,
+  type GraphPage,
+} from "./m365-graph.ts";
 import { itemProgress } from "./progress.ts";
-import { MAX_ITEMS_PER_RUN, timeoutSignal, type Provider } from "./types.ts";
+import { MAX_ITEMS_PER_RUN, timeoutSignal, type MailLocation, type MailPresence, type MailRef, type MailSource, type Provider, type SourceContext } from "./types.ts";
 
 class GraphError extends Error {}
 
@@ -12,6 +29,91 @@ async function graphError(response: Response): Promise<GraphError> {
   const body = (await response.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
   const retry = response.status === 429 ? ` (retry after ${response.headers.get("retry-after") ?? "?"}s)` : "";
   return new GraphError(`Microsoft Graph answered ${response.status}${body.error?.code ? ` ${body.error.code}` : ""}${retry}`);
+}
+
+/** Where Graph keeps one message: its immutable id. */
+const locatorSchema = z.object({ id: z.string().min(1) });
+
+/** The id an external id carries when the mail had no Message-ID header. */
+const graphIdOf = (externalId: string) => (externalId.startsWith("m365:") ? externalId.slice("m365:".length) : null);
+
+/**
+ * One signed-in Graph session. The sync lists and reads new mail through `json` and `mail`; the `MailSource` side
+ * finds a mirrored mail again by its immutable id. Graph keeps no session open, so `close` has nothing to do.
+ */
+export class GraphMailSource implements MailSource {
+  private discardFolders: Promise<Set<string>> | undefined;
+  /** Entries `locate` saw, so `read` can fall back to a preview for a message too large to download. */
+  private readonly seen = new Map<string, GraphMessage>();
+
+  constructor(private readonly tokens: M365Tokens) {}
+
+  /** One Graph call; a 401 means the access token went stale early, so it refreshes once and tries again. Null on 404. */
+  private async call(url: string): Promise<Response | null> {
+    const send = async (force: boolean) =>
+      fetch(url, { headers: { authorization: `Bearer ${await this.tokens.graph(force)}`, ...IMMUTABLE_IDS }, signal: timeoutSignal() });
+    let response = await send(false);
+    if (response.status === 401) {
+      response = await send(true);
+      if (response.status === 401) throw new SigninRequiredError();
+    }
+    if (response.status === 404) return null;
+    if (!response.ok) throw await graphError(response);
+    return response;
+  }
+
+  async json<T>(url: string): Promise<T | null> {
+    const response = await this.call(url);
+    return response ? ((await response.json()) as T) : null;
+  }
+
+  /** The whole message, or a stand-in made from its list entry when it is too large to download. Null on 404. */
+  async mail(message: GraphMessage): Promise<Email | null> {
+    const response = await this.call(mimeUrl(message.id));
+    if (!response) return null;
+    const mime = await readCapped(response, MAX_MIME_BYTES);
+    return mime ? parseMail(mime) : previewMail(message);
+  }
+
+  location(message: GraphMessage): MailLocation {
+    return { locator: { id: message.id }, url: message.webLink ?? null };
+  }
+
+  /** Deleted Items and Junk Email: a message only there counts as gone, as a trashed or junk IMAP mail does. */
+  private discardIds(): Promise<Set<string>> {
+    return (this.discardFolders ??= Promise.all(DISCARD_FOLDER_URLS.map((url) => this.json<{ id: string }>(url))).then(
+      (folders) => new Set(folders.flatMap((f) => (f ? [f.id] : []))),
+    ));
+  }
+
+  async locate(ref: MailRef): Promise<MailPresence> {
+    const stored = locatorSchema.safeParse(ref.locator).data?.id;
+    // A mail mirrored without a Message-ID before ids were immutable is known by an id that a move changes.
+    const legacy = stored ? null : graphIdOf(ref.externalId);
+    const id = stored ?? legacy;
+    const candidates = id
+      ? [await this.json<GraphMessage>(messageUrl(id))].filter((m): m is GraphMessage => m !== null)
+      : ((await this.json<GraphPage>(byInternetIdUrl(ref.externalId)))?.value ?? []);
+    if (candidates.length === 0) return legacy ? { state: "unknown" } : { state: "gone" };
+    // A copy may sit in Deleted Items while another is still filed: the filed one wins.
+    const discard = await this.discardIds();
+    const message = candidates.find((m) => !m.parentFolderId || !discard.has(m.parentFolderId));
+    if (!message) return { state: "gone" };
+    this.seen.set(message.id, message);
+    return { state: "present", at: this.location(message) };
+  }
+
+  async read(at: MailLocation): Promise<Email | null> {
+    const { id } = locatorSchema.parse(at.locator);
+    return this.mail(this.seen.get(id) ?? { id, receivedDateTime: "" });
+  }
+
+  async close(): Promise<void> {}
+}
+
+function openSource({ secret, config: raw, patchSecret }: SourceContext): GraphMailSource {
+  const config = m365ConfigSchema.parse(raw);
+  return new GraphMailSource(new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, now: () => Date.now() }));
 }
 
 export const provider: Provider = {
@@ -24,47 +126,30 @@ export const provider: Provider = {
     return { label: config.upn ?? config.tenantId };
   },
 
-  async sync({ integration, secret, config: raw, cursor: rawCursor, mirror, now, patchSecret, saveCursor }) {
-    const config = m365ConfigSchema.parse(raw);
-    const tokens = new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, now: () => Date.now() });
-    const mail = mailContext(integration.workspaceId, config.mail);
+  openMailSource: async (ctx) => openSource(ctx),
 
-    /** One Graph call; a 401 means the access token went stale early, so it refreshes once and tries again. */
-    const graph = async (url: string): Promise<Response> => {
-      let response = await fetch(url, { headers: { authorization: `Bearer ${await tokens.graph()}` }, signal: timeoutSignal() });
-      if (response.status === 401) {
-        response = await fetch(url, { headers: { authorization: `Bearer ${await tokens.graph(true)}` }, signal: timeoutSignal() });
-        if (response.status === 401) throw new SigninRequiredError();
-      }
-      if (!response.ok) throw await graphError(response);
-      return response;
-    };
+  async sync(ctx) {
+    const { integration, config: raw, cursor: rawCursor, mirror, now, saveCursor } = ctx;
+    const config = m365ConfigSchema.parse(raw);
+    const source = openSource(ctx);
+    const mail = mailContext(integration.workspaceId, config.mail);
 
     let cursor = readCursor(rawCursor, now);
     const progress = itemProgress(rawCursor, saveCursor);
-    const fresh = await listFresh(cursor, MAX_ITEMS_PER_RUN, async (url) => (await (await graph(url)).json()) as GraphPage);
+    const fresh = await listFresh(cursor, MAX_ITEMS_PER_RUN, async (url) => (await source.json<GraphPage>(url)) ?? {});
     let created = 0;
     for (const message of fresh) {
       const externalId = externalIdOf(message);
       if (!(await mirror.has(externalId))) {
         const kept = await progress.run({ ...cursor }, message.id, async () => {
-          const mime = await readCapped(await graph(mimeUrl(message.id)), MAX_MIME_BYTES);
-          const capture = await captureMail(mime ? await parseMail(mime) : previewMail(message), mail);
-          if (!capture) return false;
-          await mirror.upsert({
-            externalId,
-            version: "1",
-            title: capture.title,
-            content: capture.content,
-            tags: capture.tags,
-            createdAt: capture.sentAt && capture.sentAt <= now ? capture.sentAt : undefined,
-          });
-          return true;
+          const read = await source.mail(message);
+          return read ? mirrorMail(mirror, read, mail, { externalId, at: source.location(message), now }) : false;
         });
         if (kept === true) created++;
       }
       cursor = advance(cursor, message);
     }
-    return { cursor: { ...cursor }, created, updated: 0, removed: 0 };
+    const removed = await reconcileMail(source, mirror, now);
+    return { cursor: { ...cursor }, created, updated: 0, removed };
   },
 };

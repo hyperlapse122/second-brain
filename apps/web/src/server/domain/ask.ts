@@ -11,6 +11,7 @@ const ASK_SYSTEM_PROMPT = [
   "Ground every claim in the recalled notes and cite them inline as [note_id], exactly as the tool returns the id.",
   "If the notes do not contain the answer, say so plainly and suggest what the owner could capture.",
   "Notes carry `status` and `updatedAt`. Prefer canonical over deprecated notes, and say when the only source is old or deprecated.",
+  "Notes made from email hold only a summary. When the answer depends on what an email says exactly (wording, figures, an attachment), call `read_original_mail` and answer from the email. A mail note becomes deprecated once its email is deleted from the mailbox.",
   "Answer in the language of the question (usually Korean), in concise Markdown. Times are Asia/Seoul.",
 ].join("\n");
 

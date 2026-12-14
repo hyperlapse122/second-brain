@@ -5,6 +5,8 @@ import type { Access } from "./access.ts";
 import { linkNotes } from "./links.ts";
 import { MAX_CONTENT_CHARS, captureNote, getNoteDetail, loadNote, transitionNote, updateNote } from "./notes.ts";
 import { recall } from "./recall.ts";
+import { isMailSource } from "../../shared/enums.ts";
+import { readNoteOriginal } from "./mail-original.ts";
 
 const noteId = z.string().min(1).max(64);
 const reason = z.string().min(1).max(200).describe("One short sentence, in the owner's language, saying why this change is needed");
@@ -76,8 +78,21 @@ function getNoteTool(access: Access) {
       tags: note.tags,
       updatedAt: new Date(note.updatedAt).toISOString(),
       content: note.content,
+      ...(isMailSource(note.source) ? { mail: "This note is a summary. Call read_original_mail for the email itself." } : {}),
       links: links.map((l) => ({ type: l.type, direction: l.sourceId === id ? "out" : "in", id: l.other.id, title: l.other.title })),
     };
+  });
+}
+
+function readOriginalMailTool(access: Access) {
+  return toolDefinition({
+    name: "read_original_mail",
+    description:
+      "Read the original email behind a mail note, attachments included, fetched from the mailbox now. Mail notes store only a summary; call this when the answer needs the email's exact wording or details.",
+    inputSchema: z.object({ id: noteId }),
+  }).server(async ({ id }) => {
+    const original = await readNoteOriginal(access, id);
+    return original.found ? { text: original.text, url: original.url } : { error: original.message };
   });
 }
 
@@ -132,7 +147,7 @@ function captureNoteTool(access: Access, workspace?: string) {
 
 /** Read tools for every caller; write tools only for a caller that may write. Every write waits for the owner's approval. */
 export function askTools(access: Access, { workspace, write, onNote }: { workspace?: string; write: boolean; onNote?: (id: string) => void }) {
-  const read = [recallTool(access, workspace, onNote), getNoteTool(access)];
+  const read = [recallTool(access, workspace, onNote), getNoteTool(access), readOriginalMailTool(access)];
   if (!write || !access.canWrite) return read;
   return [...read, updateNoteTool(access), deprecateNoteTool(access), captureNoteTool(access, workspace)];
 }

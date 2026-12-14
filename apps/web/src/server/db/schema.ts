@@ -193,8 +193,16 @@ export const integrationItems = sqliteTable(
     externalId: text("external_id").notNull(),
     noteId: text("note_id").notNull(),
     version: text("version").notNull(),
+    /** Where the source keeps the original (a mailbox and UID, a Graph id), so it can be read again. Each provider parses its own. */
+    locator: text("locator", { mode: "json" }).$type<Record<string, unknown>>(),
+    /** When the source last confirmed the original still exists. */
+    checkedAt: timestamp("checked_at"),
+    /** When the source reported the original deleted. */
+    goneAt: timestamp("gone_at"),
+    /** Set when this mirror deprecated the note because the original was gone, so only that deprecation is undone. */
+    sourceDeprecated: integer("source_deprecated", { mode: "boolean" }).notNull().default(false),
   },
-  (t) => [primaryKey({ columns: [t.integrationId, t.externalId] })],
+  (t) => [primaryKey({ columns: [t.integrationId, t.externalId] }), index("integration_items_note").on(t.noteId)],
 );
 
 /**

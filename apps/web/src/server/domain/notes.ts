@@ -38,6 +38,8 @@ export interface CaptureInput {
   source?: string;
   externalUrl?: string | null;
   createdAt?: number;
+  /** The whole text a summarized note stands for (a mail); its first enrichment reads it instead of fetching it. Never stored. */
+  original?: string;
 }
 
 export interface NotePatch {
@@ -128,10 +130,10 @@ export function eventStatement(access: Access, note: Pick<Note, "id" | "workspac
     );
 }
 
-function scheduleEnrichment(noteId: string) {
+function scheduleEnrichment(noteId: string, original?: string) {
   waitUntil(
     import("./enrich.ts")
-      .then(({ enrichNote }) => enrichNote(noteId))
+      .then(({ enrichNote }) => enrichNote(noteId, { original }))
       .catch((error: unknown) => console.error("enrich failed", noteId, error)),
   );
 }
@@ -165,7 +167,7 @@ export async function captureNote(access: Access, input: CaptureInput): Promise<
       .returning(),
     eventStatement(access, { id, workspaceId: workspace.id }, "created"),
   ]);
-  scheduleEnrichment(id);
+  scheduleEnrichment(id, input.original);
   return inserted[0]!;
 }
 

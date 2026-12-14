@@ -131,14 +131,20 @@ const msg = (id: string, at: string): GraphMessage => ({ id, receivedDateTime: a
 describe("Graph cursor", () => {
   it("starts three days back on the first run and reads a saved cursor back", () => {
     const now = Date.parse("2026-12-14T00:00:00Z");
-    expect(readCursor({}, now)).toEqual({ since: "2026-12-11T00:00:00Z", atSince: [] });
-    expect(readCursor({ since: "2026-12-13T01:02:03Z", atSince: ["a", 5] }, now)).toEqual({ since: "2026-12-13T01:02:03Z", atSince: ["a"] });
+    expect(readCursor({}, now)).toEqual({ since: "2026-12-11T00:00:00Z", atSince: [], ids: "immutable" });
+    expect(readCursor({ since: "2026-12-13T01:02:03Z", atSince: ["a", 5], ids: "immutable" }, now)).toEqual({ since: "2026-12-13T01:02:03Z", atSince: ["a"], ids: "immutable" });
     expect(readCursor({ since: "garbage" }, now).since).toBe("2026-12-11T00:00:00Z");
     expect(toGraphTime(Date.parse("2026-12-14T00:00:00.123Z"))).toBe("2026-12-14T00:00:00Z");
   });
 
+  it("lists the stamp of a cursor saved with regular ids again, since immutable ids cannot match them", () => {
+    const now = Date.parse("2026-12-14T00:00:00Z");
+    expect(readCursor({ since: "2026-12-13T01:02:03Z", atSince: ["regular"] }, now)).toEqual({ since: "2026-12-13T01:02:03Z", atSince: [], ids: "immutable" });
+    expect(readCursor({ since: "2026-12-13T01:02:03Z", atSince: [] }, now)).toEqual({ since: "2026-12-13T01:02:03Z", atSince: [], ids: "immutable" });
+  });
+
   it("asks for the oldest messages at or after the cursor, making room for ones already handled", () => {
-    const url = inboxUrl({ since: "2026-12-13T01:02:03Z", atSince: ["a", "b"] }, 10);
+    const url = inboxUrl({ since: "2026-12-13T01:02:03Z", atSince: ["a", "b"], ids: "immutable" }, 10);
     expect(url).toContain("/me/mailFolders/inbox/messages?");
     expect(url).toContain(`$filter=${encodeURIComponent("receivedDateTime ge 2026-12-13T01:02:03Z")}`);
     expect(url).toContain("$orderby=receivedDateTime%20asc");
@@ -146,21 +152,21 @@ describe("Graph cursor", () => {
   });
 
   it("skips messages handled at the cursor's own stamp and bounds the batch", () => {
-    const cursor: GraphCursor = { since: "T1", atSince: ["a"] };
+    const cursor: GraphCursor = { since: "T1", atSince: ["a"], ids: "immutable" };
     const page = [msg("a", "T1"), msg("b", "T1"), msg("c", "T2"), msg("d", "T3")];
     expect(selectFresh(cursor, page, 2).map((m) => m.id)).toEqual(["b", "c"]);
   });
 
   it("moves forward message by message, collecting ids that share a stamp", () => {
-    let cursor: GraphCursor = { since: "2026-12-01T00:00:00Z", atSince: [] };
+    let cursor: GraphCursor = { since: "2026-12-01T00:00:00Z", atSince: [], ids: "immutable" };
     for (const m of [msg("a", "2026-12-02T00:00:00Z"), msg("b", "2026-12-02T00:00:00Z"), msg("c", "2026-12-03T00:00:00Z")]) cursor = advance(cursor, m);
-    expect(cursor).toEqual({ since: "2026-12-03T00:00:00Z", atSince: ["c"] });
+    expect(cursor).toEqual({ since: "2026-12-03T00:00:00Z", atSince: ["c"], ids: "immutable" });
     expect(advance(cursor, msg("late", "2026-12-01T00:00:00Z"))).toBe(cursor);
   });
 
   it("walks a backlog across runs without repeating or skipping a message", () => {
     const inbox = ["a", "b", "c", "d", "e"].map((id, i) => msg(id, i < 3 ? "2026-12-02T00:00:00Z" : `2026-12-0${i}T00:00:00Z`));
-    let cursor: GraphCursor = { since: "2026-12-01T00:00:00Z", atSince: [] };
+    let cursor: GraphCursor = { since: "2026-12-01T00:00:00Z", atSince: [], ids: "immutable" };
     const seen: string[] = [];
     for (let run = 0; run < 5; run++) {
       const page = inbox.filter((m) => Date.parse(m.receivedDateTime) >= Date.parse(cursor.since));
@@ -183,7 +189,7 @@ describe("listFresh", () => {
   const at = (n: number): GraphMessage => ({ id: `m${n}`, receivedDateTime: STAMP });
 
   it("follows nextLink past a full page of messages already handled at the cursor's stamp", async () => {
-    const cursor: GraphCursor = { since: STAMP, atSince: Array.from({ length: 50 }, (_, i) => `m${i}`) };
+    const cursor: GraphCursor = { since: STAMP, atSince: Array.from({ length: 50 }, (_, i) => `m${i}`), ids: "immutable" };
     const pages: Record<string, { value: GraphMessage[]; "@odata.nextLink"?: string }> = {
       first: { value: Array.from({ length: 50 }, (_, i) => at(i)), "@odata.nextLink": "second" },
       second: { value: Array.from({ length: 10 }, (_, i) => at(50 + i)) },
@@ -196,7 +202,7 @@ describe("listFresh", () => {
 
   it("stops at the first page once it has enough", async () => {
     const getPage = vi.fn(async () => ({ value: [at(1), at(2)], "@odata.nextLink": "more" }));
-    expect(await listFresh({ since: STAMP, atSince: [] }, 2, getPage)).toHaveLength(2);
+    expect(await listFresh({ since: STAMP, atSince: [], ids: "immutable" }, 2, getPage)).toHaveLength(2);
     expect(getPage).toHaveBeenCalledTimes(1);
   });
 });

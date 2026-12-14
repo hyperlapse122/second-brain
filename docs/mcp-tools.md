@@ -37,7 +37,7 @@ A `container` argument takes a container id, an exact container name, or `inbox`
 | --- | --- | --- |
 | `recall` | read | Hybrid semantic and keyword search, filtered like `list_recent` by container, kind, status, tag, or trash. |
 | `ask` | read | Prose answer with `[note_id]` citations (RAG over the caller's scope; needs an LLM key). |
-| `get` | read | One note in full, with summary, highlights, and links. |
+| `get` | read | One note in full, with summary, highlights, and links. For a mail note, `original: true` also reads the email from the mailbox. |
 | `list_recent` | read | List notes by container (`inbox` shows suggestions), kind, status, tag, due, or trash. |
 | `connections` | read | Notes linked to a note. |
 | `history` | read | Versions and event log of a note, without versions from workspaces the grant cannot read. |
