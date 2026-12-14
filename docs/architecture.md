@@ -53,8 +53,10 @@ Building a Second Brain method:
     with `@tanstack/ai-mcp`. A server signs in one of two ways, both AES-GCM encrypted like integration secrets:
     - **Headers**, such as a GitLab fine-grained token.
     - **OAuth**, for servers that only accept a login. The owner presses 로그인. The Worker discovers the
-      authorization server, registers itself with Dynamic Client Registration when it has no client yet, and sends
-      the browser there with PKCE. `/api/mcp-oauth/callback` (owner session required, single-use `state`) trades the
+      authorization server and picks a client identity. When the server advertises
+      `client_id_metadata_document_supported` and the dashboard runs on https, the client_id is the URL of the
+      Client ID Metadata Document at `/api/mcp-oauth/client-metadata` (public, no brain data). Otherwise the Worker
+      registers itself with Dynamic Client Registration. Then it sends the browser to the server with PKCE. `/api/mcp-oauth/callback` (owner session required, single-use `state`) trades the
       code for tokens. Ingest and Ask then refresh tokens themselves (`server/tools/mcp-oauth.ts`). Every write
       to the stored login is a compare-and-swap on `oauth_enc`, so two runs refreshing at once cannot erase each
       other, and a run whose tokens went stale adopts the newer ones instead of deleting them. Only the dashboard
@@ -86,6 +88,7 @@ One Worker serves everything. It is built with TanStack Start and `@cloudflare/v
 | Path | Handler |
 | --- | --- |
 | `/mcp` | MCP Streamable HTTP (`@modelcontextprotocol/server`). better-auth OAuth access tokens protect it; personal access tokens also work. |
+| `/api/mcp-oauth/callback`, `/api/mcp-oauth/client-metadata` | The owner's OAuth login to a remote MCP server: the redirect target (owner session required) and the public CIMD JSON. |
 | `/api/auth/*`, `/.well-known/oauth-*` | better-auth: owner sign-in with a password or a passkey, and the OAuth 2.1 provider of `@better-auth/mcp` with Dynamic Client Registration, PKCE, refresh tokens, and Client ID Metadata Documents. The `/consent` page chooses which workspaces a client may access and whether it is read-only. |
 | `/api/v1/*` | REST for CLI tools, shortcuts, and bookmarklets. It takes a bearer personal access token. |
 | everything else | TanStack Start: SSR dashboard and server functions. The better-auth session cookie authenticates them. |

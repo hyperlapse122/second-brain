@@ -19,7 +19,7 @@ vi.mock("../db/client.ts", () => ({
   }),
 }));
 
-const { StoredOAuthProvider } = await import("./mcp-oauth.ts");
+const { clientMetadataDocument, StoredOAuthProvider } = await import("./mcp-oauth.ts");
 const { describeError } = await import("./mcp-servers.ts");
 const { decryptString } = await import("../lib/crypto.ts");
 const { auth } = await import("@modelcontextprotocol/client");
@@ -27,9 +27,9 @@ const { createMCPClient } = await import("@tanstack/ai-mcp");
 const { CfWorkerJsonSchemaValidator } = await import("@modelcontextprotocol/client/validators/cf-worker");
 const { createMcpHandler, McpServer } = await import("@modelcontextprotocol/server");
 
-it("signs in to an OAuth MCP server once, then calls it and refreshes the token unattended", async () => {
-  let valid = "";
-  let issued = 0;
+/** A local OAuth authorization server in front of an MCP server, close enough to GitLab's for the SDK flow. */
+async function oauthServer(options: { cimd?: boolean } = {}) {
+  const grant = { valid: "", issued: 0 };
   const log: string[] = [];
   const mcp = createMcpHandler(() => {
     const s = new McpServer({ name: "oauth-gitlab", version: "1" });
@@ -45,17 +45,17 @@ it("signs in to an OAuth MCP server once, then calls it and refreshes the token 
     const json = (status: number, v: unknown, headers: Record<string, string> = {}) => { res.writeHead(status, { "content-type": "application/json", ...headers }); res.end(JSON.stringify(v)); };
     log.push(`${req.method} ${url.pathname}`);
     if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) return json(200, { resource: `${origin}/mcp`, authorization_servers: [origin], scopes_supported: ["mcp"] });
-    if (url.pathname.startsWith("/.well-known/oauth-authorization-server")) return json(200, { issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, registration_endpoint: `${origin}/register`, response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"] });
+    if (url.pathname.startsWith("/.well-known/oauth-authorization-server")) return json(200, { issuer: origin, authorization_endpoint: `${origin}/authorize`, token_endpoint: `${origin}/token`, registration_endpoint: `${origin}/register`, response_types_supported: ["code"], grant_types_supported: ["authorization_code", "refresh_token"], code_challenge_methods_supported: ["S256"], token_endpoint_auth_methods_supported: ["none"], ...(options.cimd ? { client_id_metadata_document_supported: true } : {}) });
     if (url.pathname.startsWith("/.well-known/openid-configuration")) return json(404, {});
     if (url.pathname === "/register") { const meta = JSON.parse(body); return json(201, { ...meta, client_id: "client-1" }); }
     if (url.pathname === "/token") {
       const p = new URLSearchParams(body);
-      if (p.get("grant_type") === "authorization_code" && p.get("code") === "code-1" && p.get("code_verifier")) { valid = `at${++issued}`; return json(200, { access_token: valid, token_type: "Bearer", refresh_token: "rt1", expires_in: 3600 }); }
-      if (p.get("grant_type") === "refresh_token" && p.get("refresh_token") === "rt1") { valid = `at${++issued}`; return json(200, { access_token: valid, token_type: "Bearer", refresh_token: "rt1", expires_in: 3600 }); }
+      if (p.get("grant_type") === "authorization_code" && p.get("code") === "code-1" && p.get("code_verifier")) { grant.valid = `at${++grant.issued}`; return json(200, { access_token: grant.valid, token_type: "Bearer", refresh_token: "rt1", expires_in: 3600 }); }
+      if (p.get("grant_type") === "refresh_token" && p.get("refresh_token") === "rt1") { grant.valid = `at${++grant.issued}`; return json(200, { access_token: grant.valid, token_type: "Bearer", refresh_token: "rt1", expires_in: 3600 }); }
       return json(400, { error: "invalid_grant" });
     }
     if (url.pathname === "/mcp") {
-      if (req.headers.authorization !== `Bearer ${valid}` || !valid) {
+      if (req.headers.authorization !== `Bearer ${grant.valid}` || !grant.valid) {
         return json(401, { error: "invalid_token" }, { "www-authenticate": `Bearer error="invalid_token", resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="mcp"` });
       }
       const r = await mcp.fetch(new Request(url, { method: req.method, headers: req.headers as Record<string, string>, body: body || undefined }));
@@ -71,6 +71,14 @@ it("signs in to an OAuth MCP server once, then calls it and refreshes the token 
   await new Promise<void>((ok) => http.listen(0, ok));
   const origin = `http://localhost:${(http.address() as { port: number }).port}`;
   const serverUrl = `${origin}/mcp`;
+  const close = () => { http.closeAllConnections(); http.close(); };
+  return { serverUrl, log, grant, close };
+}
+
+it("signs in with dynamic client registration, then calls the server and refreshes the token unattended", async () => {
+  Object.assign(row, { oauthEnc: null, oauthState: null });
+  const server = await oauthServer();
+  const { serverUrl } = server;
 
   // 1. Start login in the dashboard: interactive provider captures the authorization URL.
   const start = new StoredOAuthProvider("mcp_1", {}, true);
@@ -100,17 +108,17 @@ it("signs in to an OAuth MCP server once, then calls it and refreshes the token 
   await client.close();
 
   // 4. Token expires server-side: the next connection refreshes and persists the new token.
-  valid = "rotated-away";
-  issued = 1;
+  server.grant.valid = "rotated-away";
+  server.grant.issued = 1;
   const later = new StoredOAuthProvider("mcp_1", await persisted(), false);
   const client2 = await createMCPClient({ transport: { type: "http", url: serverUrl, authProvider: later }, clientOptions: { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() } });
   await client2.close();
   expect((await persisted()).tokens.access_token).toBe("at2");
-  expect(log.filter((l) => l === "POST /register")).toHaveLength(1);
+  expect(server.log.filter((l) => l === "POST /register")).toHaveLength(1);
 
   // 5. A run that lost a refresh race holds tokens the server no longer honours. Dropping them must keep the
   // winner's newer tokens, which this run then adopts and refreshes with instead of failing.
-  valid = "rotated-away-again";
+  server.grant.valid = "rotated-away-again";
   const current = await persisted();
   const loser = new StoredOAuthProvider("mcp_1", { ...current, tokens: { ...current.tokens, access_token: "x", refresh_token: "rt-lost-race" } }, false);
   const client3 = await createMCPClient({ transport: { type: "http", url: serverUrl, authProvider: loser }, clientOptions: { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() } });
@@ -118,11 +126,37 @@ it("signs in to an OAuth MCP server once, then calls it and refreshes the token 
   expect((await persisted()).tokens.access_token).toBe("at3");
 
   // 6. When refresh fails too, an unattended run fails with a sign-in hint and leaves the login state alone.
-  valid = "gone";
+  server.grant.valid = "gone";
   const latest = await persisted();
   const stale = new StoredOAuthProvider("mcp_1", { ...latest, tokens: { ...latest.tokens, refresh_token: undefined } }, false);
   const failure = await createMCPClient({ transport: { type: "http", url: serverUrl, authProvider: stale }, clientOptions: { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() } }).catch((e: unknown) => e);
   expect(describeError(failure)).toMatch(/sign in again/);
   expect(row.oauthState).toBe(state);
-  http.closeAllConnections(); http.close();
+  server.close();
 }, 20_000);
+
+it("uses the dashboard's client metadata document as the client_id when the server supports CIMD", async () => {
+  Object.assign(row, { oauthEnc: null, oauthState: null });
+  const server = await oauthServer({ cimd: true });
+  const start = new StoredOAuthProvider("mcp_1", {}, true);
+  await start.prepareLogin("https://brain.test/api/mcp-oauth/callback", undefined);
+  expect(await auth(start, { serverUrl: server.serverUrl })).toBe("REDIRECT");
+  expect(start.authorizationUrl!.searchParams.get("client_id")).toBe("https://brain.test/api/mcp-oauth/client-metadata");
+  expect(server.log).not.toContain("POST /register");
+
+  // A plain-http dev origin cannot be fetched by the server, so it still registers.
+  Object.assign(row, { oauthEnc: null, oauthState: null });
+  const local = new StoredOAuthProvider("mcp_1", {}, true);
+  await local.prepareLogin("http://localhost:3000/api/mcp-oauth/callback", undefined);
+  expect(await auth(local, { serverUrl: server.serverUrl })).toBe("REDIRECT");
+  expect(local.authorizationUrl!.searchParams.get("client_id")).toBe("client-1");
+  server.close();
+});
+
+it("publishes a metadata document that names its own URL and the callback", () => {
+  expect(clientMetadataDocument("https://brain.test")).toMatchObject({
+    client_id: "https://brain.test/api/mcp-oauth/client-metadata",
+    redirect_uris: ["https://brain.test/api/mcp-oauth/callback"],
+    token_endpoint_auth_method: "none",
+  });
+});

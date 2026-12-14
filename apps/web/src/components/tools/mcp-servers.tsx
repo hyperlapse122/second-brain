@@ -13,6 +13,12 @@ import { createMcpServerFn, deleteMcpServerFn, getToolsStatusFn, inspectMcpServe
 
 const TOOLS_KEY = ["tools-status"] as const;
 
+const REGISTRATION_HINT = {
+  cimd: "서버가 이 대시보드의 클라이언트 메타데이터 문서(CIMD)로 Second Brain을 알아봐요.",
+  dcr: "서버에 Second Brain을 동적 클라이언트 등록(DCR)으로 등록했어요.",
+  none: "아직 로그인하지 않아 클라이언트를 정하지 않았어요.",
+} as const;
+
 type Status = Awaited<ReturnType<typeof getToolsStatusFn>>;
 type Server = Status["servers"][number];
 type ToolInfo = Awaited<ReturnType<typeof inspectMcpServerFn>>["tools"][number];
@@ -126,7 +132,11 @@ function ServerRow({ server }: { server: Server }) {
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{server.name}</span>
         <Badge variant={server.enabled ? "secondary" : "outline"}>{server.enabled ? "사용 중" : "꺼짐"}</Badge>
-        {server.authKind === "oauth" ? <Badge variant="outline">OAuth</Badge> : null}
+        {server.authKind === "oauth" ? (
+          <Badge variant="outline" title={REGISTRATION_HINT[server.clientRegistration ?? "none"]}>
+            {server.clientRegistration ? `OAuth · ${server.clientRegistration.toUpperCase()}` : "OAuth"}
+          </Badge>
+        ) : null}
         {!server.authorized ? <Badge variant="destructive">로그인 필요</Badge> : server.lastError ? <Badge variant="destructive">오류</Badge> : null}
         <span className="text-xs text-muted-foreground">도구 {server.allowedTools.length}개 허용</span>
       </div>

@@ -7,7 +7,7 @@ import { assertFullAccess, resolveWorkspace, type Access } from "../domain/acces
 import { invalid, notFound } from "../domain/errors.ts";
 import { decryptString, encryptString } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
-import { OAUTH_CALLBACK_PATH, readOAuthState, StoredOAuthProvider } from "./mcp-oauth.ts";
+import { CLIENT_METADATA_PATH, OAUTH_CALLBACK_PATH, readOAuthState, StoredOAuthProvider } from "./mcp-oauth.ts";
 
 const CONNECT_TIMEOUT_MS = 10_000;
 const CALL_TIMEOUT_MS = 30_000;
@@ -23,6 +23,8 @@ export type McpServerView = Omit<McpServer, "headersEnc" | "oauthEnc" | "oauthSt
   headerNames: string[];
   /** False for an OAuth server whose login has not finished or has expired. */
   authorized: boolean;
+  /** How the brain identifies itself to an OAuth server: a metadata document URL (CIMD) or a registered client (DCR). */
+  clientRegistration: "cimd" | "dcr" | null;
 };
 
 /** How the brain reaches a server for one connection. */
@@ -47,8 +49,14 @@ async function readHeaders(row: Pick<McpServer, "headersEnc">): Promise<Record<s
 
 async function view(row: McpServer): Promise<McpServerView> {
   const { headersEnc: _headers, oauthEnc: _oauth, oauthState: _state, ...rest } = row;
-  const authorized = row.authKind === "headers" || Boolean((await readOAuthState(row)).tokens);
-  return { ...rest, headerNames: Object.keys(await readHeaders(row)), authorized };
+  const oauth = await readOAuthState(row);
+  const clientId = oauth.clientInformation?.client_id;
+  return {
+    ...rest,
+    headerNames: Object.keys(await readHeaders(row)),
+    authorized: row.authKind === "headers" || Boolean(oauth.tokens),
+    clientRegistration: !clientId ? null : clientId.endsWith(CLIENT_METADATA_PATH) && URL.canParse(clientId) ? "cimd" : "dcr",
+  };
 }
 
 async function credentials(row: McpServer): Promise<Credentials> {

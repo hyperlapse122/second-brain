@@ -12,6 +12,29 @@ import { mcpServers, type McpServer } from "../db/schema.ts";
 import { decryptString, encryptString, randomToken } from "../lib/crypto.ts";
 
 export const OAUTH_CALLBACK_PATH = "/api/mcp-oauth/callback";
+export const CLIENT_METADATA_PATH = "/api/mcp-oauth/client-metadata";
+
+/**
+ * The Client ID Metadata Document (CIMD) this dashboard origin publishes. An authorization server that advertises
+ * `client_id_metadata_document_supported` takes its URL as the client_id and fetches this instead of asking for
+ * dynamic client registration, so the brain needs no registration per server. The document must name its own URL.
+ */
+export function clientMetadataDocument(origin: string): OAuthClientMetadata & { client_id: string } {
+  return {
+    ...CLIENT,
+    client_id: new URL(CLIENT_METADATA_PATH, origin).href,
+    client_uri: new URL("/", origin).href,
+    redirect_uris: [new URL(OAUTH_CALLBACK_PATH, origin).href],
+  };
+}
+
+/** What the brain says about itself both in the CIMD and in a DCR request. A public client: PKCE, no secret. */
+const CLIENT = {
+  client_name: "Second Brain",
+  grant_types: ["authorization_code", "refresh_token"],
+  response_types: ["code"],
+  token_endpoint_auth_method: "none",
+} satisfies Partial<OAuthClientMetadata>;
 
 /** Everything an OAuth MCP server needs between requests. Stored encrypted in `mcp_servers.oauth_enc`. */
 export interface OAuthState {
@@ -54,13 +77,17 @@ export class StoredOAuthProvider implements OAuthClientProvider {
     return this.data.scope;
   }
 
+  /** Offered only on https: an authorization server cannot fetch a document from a local http dev origin, so those use DCR. */
+  get clientMetadataUrl(): string | undefined {
+    const origin = this.data.redirectUrl && new URL(this.data.redirectUrl);
+    return origin && origin.protocol === "https:" ? clientMetadataDocument(origin.origin).client_id : undefined;
+  }
+
+  /** Sent for dynamic client registration (DCR) when the authorization server does not take CIMD. */
   get clientMetadata(): OAuthClientMetadata {
     return {
-      client_name: "Second Brain",
+      ...CLIENT,
       redirect_uris: this.data.redirectUrl ? [this.data.redirectUrl] : [],
-      grant_types: ["authorization_code", "refresh_token"],
-      response_types: ["code"],
-      token_endpoint_auth_method: "none",
       ...(this.data.scope ? { scope: this.data.scope } : {}),
     };
   }

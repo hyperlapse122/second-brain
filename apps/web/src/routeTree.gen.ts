@@ -32,6 +32,7 @@ import { Route as AppSettingsNotificationsRouteImport } from './routes/_app/sett
 import { Route as AppSettingsTokensRouteImport } from './routes/_app/settings.tokens'
 import { Route as AppSettingsToolsRouteImport } from './routes/_app/settings.tools'
 import { Route as ApiMcpOauthCallbackRouteImport } from './routes/api/mcp-oauth.callback'
+import { Route as ApiMcpOauthClientMetadataRouteImport } from './routes/api/mcp-oauth.client-metadata'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -148,6 +149,12 @@ const ApiMcpOauthCallbackRoute = ApiMcpOauthCallbackRouteImport.update({
   path: '/api/mcp-oauth/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiMcpOauthClientMetadataRoute =
+  ApiMcpOauthClientMetadataRouteImport.update({
+    id: '/api/mcp-oauth/client-metadata',
+    path: '/api/mcp-oauth/client-metadata',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -169,6 +176,7 @@ export interface FileRoutesByFullPath {
   '/settings/tokens': typeof AppSettingsTokensRoute
   '/settings/tools': typeof AppSettingsToolsRoute
   '/api/mcp-oauth/callback': typeof ApiMcpOauthCallbackRoute
+  '/api/mcp-oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
   '/notes/': typeof AppNotesIndexRoute
   '/para/': typeof AppParaIndexRoute
   '/settings/': typeof AppSettingsIndexRoute
@@ -192,6 +200,7 @@ export interface FileRoutesByTo {
   '/settings/tokens': typeof AppSettingsTokensRoute
   '/settings/tools': typeof AppSettingsToolsRoute
   '/api/mcp-oauth/callback': typeof ApiMcpOauthCallbackRoute
+  '/api/mcp-oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
   '/notes': typeof AppNotesIndexRoute
   '/para': typeof AppParaIndexRoute
   '/settings': typeof AppSettingsIndexRoute
@@ -218,6 +227,7 @@ export interface FileRoutesById {
   '/_app/settings/tokens': typeof AppSettingsTokensRoute
   '/_app/settings/tools': typeof AppSettingsToolsRoute
   '/api/mcp-oauth/callback': typeof ApiMcpOauthCallbackRoute
+  '/api/mcp-oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
   '/_app/notes/': typeof AppNotesIndexRoute
   '/_app/para/': typeof AppParaIndexRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
@@ -244,6 +254,7 @@ export interface FileRouteTypes {
     | '/settings/tokens'
     | '/settings/tools'
     | '/api/mcp-oauth/callback'
+    | '/api/mcp-oauth/client-metadata'
     | '/notes/'
     | '/para/'
     | '/settings/'
@@ -267,6 +278,7 @@ export interface FileRouteTypes {
     | '/settings/tokens'
     | '/settings/tools'
     | '/api/mcp-oauth/callback'
+    | '/api/mcp-oauth/client-metadata'
     | '/notes'
     | '/para'
     | '/settings'
@@ -292,6 +304,7 @@ export interface FileRouteTypes {
     | '/_app/settings/tokens'
     | '/_app/settings/tools'
     | '/api/mcp-oauth/callback'
+    | '/api/mcp-oauth/client-metadata'
     | '/_app/notes/'
     | '/_app/para/'
     | '/_app/settings/'
@@ -304,6 +317,7 @@ export interface RootRouteChildren {
   ApiChatRoute: typeof ApiChatRoute
   ApiExportRoute: typeof ApiExportRoute
   ApiMcpOauthCallbackRoute: typeof ApiMcpOauthCallbackRoute
+  ApiMcpOauthClientMetadataRoute: typeof ApiMcpOauthClientMetadataRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -469,6 +483,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMcpOauthCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/mcp-oauth/client-metadata': {
+      id: '/api/mcp-oauth/client-metadata'
+      path: '/api/mcp-oauth/client-metadata'
+      fullPath: '/api/mcp-oauth/client-metadata'
+      preLoaderRoute: typeof ApiMcpOauthClientMetadataRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -531,6 +552,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiChatRoute: ApiChatRoute,
   ApiExportRoute: ApiExportRoute,
   ApiMcpOauthCallbackRoute: ApiMcpOauthCallbackRoute,
+  ApiMcpOauthClientMetadataRoute: ApiMcpOauthClientMetadataRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
