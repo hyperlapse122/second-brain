@@ -30,20 +30,20 @@ export interface MipDecrypted {
   protected: boolean;
   /** The output name; a `.pfile` wrapper comes back with its original extension. */
   name: string;
-  data: Uint8Array;
+  data: Uint8Array<ArrayBuffer>;
   label?: string;
 }
 
 export interface RpmsgContents {
   bodyType: "html" | "rtf" | "text" | "unknown";
-  body: Uint8Array;
+  body: Uint8Array<ArrayBuffer>;
   /** Windows code page of `body` when it is text or HTML; UTF-8 when absent. */
   codePage?: number;
-  attachments: Array<{ name: string; data: Uint8Array }>;
+  attachments: Array<{ name: string; data: Uint8Array<ArrayBuffer> }>;
 }
 
 export interface MipService {
-  decrypt(name: string, data: Uint8Array): Promise<MipDecrypted>;
+  decrypt(name: string, data: Uint8Array<ArrayBuffer>): Promise<MipDecrypted>;
   inspectRpmsg(data: Uint8Array): Promise<RpmsgContents>;
 }
 
@@ -58,7 +58,7 @@ export function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export function fromBase64(text: string): Uint8Array {
+export function fromBase64(text: string): Uint8Array<ArrayBuffer> {
   const binary = atob(text);
   const out = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);

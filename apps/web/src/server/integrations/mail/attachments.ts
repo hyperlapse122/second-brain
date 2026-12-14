@@ -9,7 +9,7 @@ export type AttachmentOutcome =
 export interface AttachmentInput {
   name: string;
   mimeType: string;
-  bytes: Uint8Array;
+  bytes: Uint8Array<ArrayBuffer>;
   /** Set for an image the HTML body embeds (a logo or a signature); such parts are not attachments to read. */
   inline?: boolean;
 }
@@ -22,6 +22,7 @@ export const MAX_ATTACHMENTS = 8;
 export const MAX_ATTACHMENT_BYTES = 10_000_000;
 
 const UNSUPPORTED = "건너뜀 (지원하지 않는 형식)";
+export const TOO_LARGE = "건너뜀 (파일이 너무 큼)";
 export const PROTECTED_LOCKED = "보호됨 (복호화 불가)";
 
 /** What `env.AI.toMarkdown` converts, by extension. */
@@ -67,9 +68,9 @@ export function routeAttachment(name: string, mimeType: string): AttachmentRoute
 export const isInlineImage = (a: { mimeType: string; disposition: string | null; related?: boolean | undefined }) =>
   a.mimeType.startsWith("image/") && (a.related === true || a.disposition === "inline");
 
-type Slot = { name: string; mip?: "decrypted"; outcome?: AttachmentOutcome; convert?: { mimeType: string; bytes: Uint8Array } };
+type Slot = { name: string; mip?: "decrypted"; outcome?: AttachmentOutcome; convert?: { mimeType: string; bytes: Uint8Array<ArrayBuffer> } };
 
-async function decryptFile(file: AttachmentInput, resolveMip: MipResolver): Promise<{ name: string; bytes: Uint8Array } | { skipped: string } | null> {
+async function decryptFile(file: AttachmentInput, resolveMip: MipResolver): Promise<{ name: string; bytes: Uint8Array<ArrayBuffer> } | { skipped: string } | null> {
   try {
     const mip = await resolveMip();
     if (!mip) return { skipped: PROTECTED_LOCKED };
@@ -97,7 +98,7 @@ export async function readAttachments(files: readonly AttachmentInput[], deps: {
       continue;
     }
     if (file.bytes.length > MAX_ATTACHMENT_BYTES) {
-      slots.push({ name: file.name, outcome: { name: file.name, kind: "skipped", note: "건너뜀 (파일이 너무 큼)" } });
+      slots.push({ name: file.name, outcome: { name: file.name, kind: "skipped", note: TOO_LARGE } });
       continue;
     }
     let { name, bytes } = file;
@@ -132,7 +133,7 @@ export async function readAttachments(files: readonly AttachmentInput[], deps: {
     if (!deps.converter) failed("건너뜀 (변환할 수 없음)");
     else {
       try {
-        const results = await deps.converter.toMarkdown(pending.map((s) => ({ name: s.name, blob: new Blob([s.convert!.bytes.slice().buffer], { type: s.convert!.mimeType }) })));
+        const results = await deps.converter.toMarkdown(pending.map((s) => ({ name: s.name, blob: new Blob([s.convert!.bytes], { type: s.convert!.mimeType }) })));
         pending.forEach((s, i) => {
           const r = results[i];
           s.outcome =

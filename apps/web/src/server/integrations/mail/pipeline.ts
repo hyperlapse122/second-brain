@@ -1,7 +1,7 @@
 import type { Attachment, Email } from "postal-mime";
 import { htmlToText } from "../mail-filter.ts";
 import { addr, mailBody, mailHeader, mailMeta, recipients } from "../mail-note.ts";
-import { isInlineImage, PROTECTED_LOCKED, readAttachments, type AttachmentInput, type AttachmentOutcome, type MarkdownConverter } from "./attachments.ts";
+import { isInlineImage, MAX_ATTACHMENT_BYTES, PROTECTED_LOCKED, readAttachments, TOO_LARGE, type AttachmentInput, type AttachmentOutcome, type MarkdownConverter } from "./attachments.ts";
 import { detectMip } from "./mip-detect.ts";
 import { decodeCodePage, type MipResolver, type RpmsgContents } from "./mip.ts";
 import { buildMailContent } from "./note.ts";
@@ -30,7 +30,8 @@ export interface MailCapture {
 const NO_NAME = "(이름 없음)";
 
 function toInput(a: Attachment): AttachmentInput {
-  const bytes = typeof a.content === "string" ? new TextEncoder().encode(a.content) : a.content instanceof Uint8Array ? a.content : new Uint8Array(a.content);
+  // postal-mime hands out an ArrayBuffer by default, which is viewed without a copy.
+  const bytes = typeof a.content === "string" ? new TextEncoder().encode(a.content) : a.content instanceof ArrayBuffer ? new Uint8Array(a.content) : new Uint8Array(a.content);
   return { name: a.filename?.trim() || NO_NAME, mimeType: a.mimeType, bytes, inline: isInlineImage(a) };
 }
 
@@ -64,13 +65,15 @@ export async function captureMail(mail: Email, ctx: MailContext): Promise<MailCa
   const rpmsg = files.find((f) => detectMip(f) === "mail");
   if (rpmsg) {
     files = files.filter((f) => f !== rpmsg);
-    const opened = await openRpmsg(rpmsg, ctx.mip);
+    // The attachment cap applies before the container too: the decrypted contents come back into this isolate.
+    const tooLarge = rpmsg.bytes.length > MAX_ATTACHMENT_BYTES;
+    const opened = tooLarge ? null : await openRpmsg(rpmsg, ctx.mip);
     if (opened) {
       protectedMail = "decrypted";
       body = rpmsgBody(opened).slice(0, 80_000);
       files = [...opened.attachments.map((a) => ({ name: a.name || NO_NAME, mimeType: "application/octet-stream", bytes: a.data })), ...files];
     } else {
-      locked.push({ name: rpmsg.name, kind: "skipped", note: PROTECTED_LOCKED });
+      locked.push({ name: rpmsg.name, kind: "skipped", note: tooLarge ? TOO_LARGE : PROTECTED_LOCKED });
     }
   }
 

@@ -1,6 +1,6 @@
 import type { Attachment, Email } from "postal-mime";
 import { describe, expect, it, vi } from "vitest";
-import { MAX_ATTACHMENTS, routeAttachment } from "./attachments.ts";
+import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, routeAttachment } from "./attachments.ts";
 import { MipError, type MipService } from "./mip.ts";
 import { captureMail, type MailAi, type MailContext } from "./pipeline.ts";
 import { mailPolicySchema } from "./policy.ts";
@@ -117,6 +117,14 @@ describe("captureMail", () => {
     const kept = await captureMail(email({ text: "This message is protected.", attachments: [attachment("message.rpmsg")] }), ctx());
     expect(kept?.content).toContain("This message is protected.");
     expect(kept?.content).toContain("### message.rpmsg — 보호됨 (복호화 불가)");
+  });
+
+  it("does not send a protected mail over the attachment cap to the container", async () => {
+    const service = mip();
+    const big: Attachment = { filename: "message.rpmsg", mimeType: "application/octet-stream", disposition: "attachment", content: new ArrayBuffer(MAX_ATTACHMENT_BYTES + 1) };
+    const kept = await captureMail(email({ text: "This message is protected.", attachments: [big] }), ctx({ mip: async () => service }));
+    expect(service.inspectRpmsg).not.toHaveBeenCalled();
+    expect(kept?.content).toContain("### message.rpmsg — 건너뜀 (파일이 너무 큼)");
   });
 });
 
