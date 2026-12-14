@@ -2,13 +2,13 @@ import { z } from "zod";
 import { askDecisionModel, buildDecisionRequest, heuristicDecision, triagePatchSchema, triageSchema, type Decision, type DecisionModel, type DecisionSpec } from "./decision.ts";
 
 /**
- * `all` keeps every day that has a readable message; `heuristic` skips days that only bots or apps wrote; `model`
- * lets the decision model keep a day out of the brain when it holds only small talk.
+ * `model` (the default) lets the decision model keep a day out of the brain when it holds only small talk;
+ * `heuristic` skips days that only bots or apps wrote; `all` keeps every day that has a readable message.
  */
-export const CHAT_TRIAGE_MODES = ["all", "heuristic", "model"] as const;
+export const CHAT_TRIAGE_MODES = ["model", "heuristic", "all"] as const;
 
-/** What the owner wants done with the chat days of one Teams integration. Stored in `config.chat`; the default keeps every day, as before the policy existed. */
-export const chatPolicySchema = z.object({ triage: triageSchema(CHAT_TRIAGE_MODES, "all") });
+/** What the owner wants done with the chat days of one Teams integration. Stored in `config.chat`; the default asks the decision model. A migration switched existing Teams rows to it. */
+export const chatPolicySchema = z.object({ triage: triageSchema(CHAT_TRIAGE_MODES, "model") });
 export const chatPolicyPatchSchema = z.object({ triage: triagePatchSchema(CHAT_TRIAGE_MODES).optional() });
 export type ChatPolicy = z.infer<typeof chatPolicySchema>;
 export type ChatPolicyPatch = z.infer<typeof chatPolicyPatchSchema>;

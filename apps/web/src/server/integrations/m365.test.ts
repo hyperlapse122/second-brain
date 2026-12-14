@@ -38,7 +38,7 @@ describe("teams sign-in", () => {
   });
 
   it("has a chat policy, not a mail policy, in its config", () => {
-    expect(teamsConfigSchema.parse({ tenantId: TENANT, clientId: CLIENT, mail: {} })).toEqual({ tenantId: TENANT, clientId: CLIENT, label: "", chat: { triage: { mode: "all", model: "clef-flash", instructions: "", threshold: 0.5 } } });
+    expect(teamsConfigSchema.parse({ tenantId: TENANT, clientId: CLIENT, mail: {} })).toEqual({ tenantId: TENANT, clientId: CLIENT, label: "", chat: { triage: { mode: "model", model: "clef-flash", instructions: "", threshold: 0.5 } } });
   });
 });
 

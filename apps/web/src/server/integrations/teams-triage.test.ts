@@ -32,7 +32,7 @@ describe("buildChatTriageRequest", () => {
 describe("triageChat", () => {
   it("never calls the model in all mode, even for a bot-only day", async () => {
     const run = vi.fn();
-    expect(await triageChat({ ...input, humanMessages: 0 }, chatPolicySchema.parse({}), { run })).toMatchObject({ keep: true, model: "all" });
+    expect(await triageChat({ ...input, humanMessages: 0 }, chatPolicySchema.parse({ triage: { mode: "all" } }), { run })).toMatchObject({ keep: true, model: "all" });
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -61,8 +61,8 @@ describe("triageChat", () => {
 
 describe("readChatPolicy", () => {
   it("reads a config with no policy, or a broken one, as keep-everything", () => {
-    expect(readChatPolicy({}).triage.mode).toBe("all");
-    expect(readChatPolicy({ chat: { triage: { threshold: "high" } } }).triage.mode).toBe("all");
+    expect(readChatPolicy({}).triage.mode).toBe("model");
+    expect(readChatPolicy({ chat: { triage: { threshold: "high" } } }).triage.mode).toBe("model");
     expect(readChatPolicy({ chat: { triage: { mode: "model" } } }).triage.mode).toBe("model");
   });
 });

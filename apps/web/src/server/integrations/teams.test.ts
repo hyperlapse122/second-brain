@@ -226,12 +226,29 @@ describe("teams sync", () => {
       expect(ask).not.toHaveBeenCalled();
     });
 
-    it("keeps every day with today's tags, and never asks the model, by default", async () => {
+    it("asks the model when a row has no chat policy: a small-talk answer drops the day and skips the summary", async () => {
+      graph([chatA], { A: dataA });
+      decider.run = async () => answer(0.1, "small_talk");
+      const before = summaries.count;
+      const mirror = memoryMirror();
+      expect(await run({ cursor: {} }, mirror)).toMatchObject({ created: 0, updated: 0 });
+      expect(mirror.items.size).toBe(0);
+      expect(summaries.count).toBe(before);
+    });
+
+    it("keeps a day a person wrote when a row with no chat policy has no model binding", async () => {
+      graph([chatA], { A: dataA });
+      const mirror = memoryMirror();
+      expect(await run({ cursor: {} }, mirror)).toMatchObject({ created: 2 });
+      expect(mirror.items.get("teams:A:2026-12-09")!.tags).toEqual(["teams", "teams:oneonone"]);
+    });
+
+    it("keeps every day with today's tags, and never asks the model, in all mode", async () => {
       graph([chatA], { A: dataA });
       const ask = vi.fn();
       decider.run = ask;
       const mirror = memoryMirror();
-      expect(await run({ cursor: {} }, mirror)).toMatchObject({ created: 2 });
+      expect(await run({ cursor: {} }, mirror, { chat: { triage: { mode: "all" } } })).toMatchObject({ created: 2 });
       expect(mirror.items.get("teams:A:2026-12-09")!.tags).toEqual(["teams", "teams:oneonone"]);
       expect(ask).not.toHaveBeenCalled();
     });
