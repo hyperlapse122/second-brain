@@ -2,7 +2,8 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { CONTAINER_KINDS, LIFECYCLE_STATUSES, WORKSPACE_COLORS, WORKSPACE_KINDS } from "../../shared/enums.ts";
 import { MAX_INSTRUCTION_CHARS, instructNote } from "../domain/instruct.ts";
-import { acceptSuggestion } from "../domain/notes.ts";
+import { MAX_CONTENT_CHARS, acceptSuggestion } from "../domain/notes.ts";
+import { ContainerFields, MAX_REWRITE_INSTRUCTION_CHARS, NoteFields, rewriteDraft } from "../domain/rewrite.ts";
 import {
   createContainer,
   createWorkspace,
@@ -108,3 +109,19 @@ export const instructNoteFn = createServerFn({ method: "POST" })
     const result = await instructNote(context.access, data.noteId, data.instruction);
     return { ...result, note: toRow(result.note) };
   });
+
+const rewriteInstruction = z.string().trim().min(1).max(MAX_REWRITE_INSTRUCTION_CHARS);
+
+export const rewriteDraftFn = createServerFn({ method: "POST" })
+  .validator(
+    z.discriminatedUnion("target", [
+      z.object({ target: z.literal("container"), fields: ContainerFields, instruction: rewriteInstruction }),
+      z.object({
+        target: z.literal("note"),
+        fields: NoteFields.extend({ content: z.string().max(MAX_CONTENT_CHARS) }),
+        instruction: rewriteInstruction,
+      }),
+    ]),
+  )
+  .middleware([ownerOnly])
+  .handler(({ context, data }) => rewriteDraft(context.access, data));

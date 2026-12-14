@@ -60,6 +60,9 @@ export const SERVER_FN_PARITY: Record<string, Parity> = {
   instructNoteFn: {
     excluded: "An MCP client is itself a model: it reads the note and calls create_container and move directly, so a tool that wraps a second model call adds nothing.",
   },
+  rewriteDraftFn: {
+    excluded: "An MCP client is itself a model: it rewrites the fields and calls update or update_container directly, so a tool that wraps a second model call adds nothing.",
+  },
   getPushConfigFn: { excluded: `${browserOnly} It exists to hand the browser the VAPID public key and subscription count.` },
   subscribePushFn: { excluded: `${browserOnly} A push subscription is created by a browser's service worker.` },
   unsubscribePushFn: { excluded: `${browserOnly} A push subscription is removed by the browser that owns it.` },
