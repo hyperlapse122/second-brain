@@ -21,7 +21,7 @@ function AskPage() {
   const [historyOpen, setHistoryOpen] = useState(false);
 
   // Always mint a new id when the URL carries none: a mount-time fallback would reopen the first conversation forever.
-  // `q` stays, so a deep link or the command palette still asks its question in the new thread.
+  // `q` stays until AskChat sends it, so a deep link or the command palette still asks its question in the new thread.
   useEffect(() => {
     if (thread) return;
     void navigate({ search: (prev) => ({ ...prev, thread: crypto.randomUUID() }), replace: true });
@@ -48,7 +48,12 @@ function AskPage() {
           {thread ? <AskHistory currentId={thread} /> : null}
         </aside>
         {thread ? (
-          <AskChat key={thread} threadId={thread} initialQuestion={q} />
+          <AskChat
+            key={thread}
+            threadId={thread}
+            initialQuestion={q}
+            onInitialAsked={() => void navigate({ search: (prev) => ({ ...prev, q: undefined }), replace: true })}
+          />
         ) : (
           <p className="flex flex-1 items-center justify-center">
             <Spinner />

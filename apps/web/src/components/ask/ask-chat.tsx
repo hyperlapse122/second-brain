@@ -28,7 +28,15 @@ function textOf(message: UIMessage): string {
   return message.parts.map((p) => (p.type === "text" ? p.content : "")).join("");
 }
 
-export function AskChat({ threadId, initialQuestion }: { threadId: string; initialQuestion?: string }) {
+export function AskChat({
+  threadId,
+  initialQuestion,
+  onInitialAsked,
+}: {
+  threadId: string;
+  initialQuestion?: string;
+  onInitialAsked?: () => void;
+}) {
   const { current, slug, workspaces } = useWorkspaceScope();
   const { messages, sendMessage, isLoading, isHydrating, error, stop, interrupts, resuming } = useChat({
     connection: fetchServerSentEvents("/api/chat"),
@@ -42,11 +50,13 @@ export function AskChat({ threadId, initialQuestion }: { threadId: string; initi
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    // Asking before the hydrate lands would post the question into an empty transcript.
-    if (!initialQuestion || isHydrating || sentInitial.current) return;
+    // Asking before the hydrate lands would post the question into an empty transcript, and a deep link into a
+    // thread that already has messages would ask its question a second time.
+    if (!initialQuestion || isHydrating || messages.length > 0 || sentInitial.current) return;
     sentInitial.current = true;
     void sendMessage(initialQuestion);
-  }, [initialQuestion, isHydrating, sendMessage]);
+    onInitialAsked?.();
+  }, [initialQuestion, isHydrating, messages.length, sendMessage, onInitialAsked]);
 
   // A run writes the thread and its title, so the list is stale when a send starts and again when it settles.
   const wasLoading = useRef(false);
