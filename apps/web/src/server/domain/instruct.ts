@@ -9,6 +9,7 @@ import { invalid } from "./errors.ts";
 import { NewContainerShape } from "./new-container.ts";
 import { loadNote, moveNote, trashNote } from "./notes.ts";
 import { ensureContainer, updateContainer } from "./organize.ts";
+import { nameKey } from "../../shared/names.ts";
 
 export const MAX_INSTRUCTION_CHARS = 500;
 
@@ -93,7 +94,7 @@ export function toPlan(raw: ModelPlan, options: readonly Option[]): Plan {
     const name = raw.newContainer.name.trim().slice(0, 120);
     if (name) {
       // The model sometimes asks to create what already exists; file into that one instead of making a twin.
-      const existing = options.find((c) => c.kind === raw.newContainer!.kind && c.name.toLowerCase() === name.toLowerCase());
+      const existing = options.find((c) => c.kind === raw.newContainer!.kind && nameKey(c.name) === nameKey(name));
       if (existing) return { action: "move", container: { id: existing.id, name: existing.name, kind: existing.kind }, update: null };
       return {
         action: "create",
@@ -161,6 +162,8 @@ export async function instructNote(access: Access, id: string, instruction: stri
   if (text.length > MAX_INSTRUCTION_CHARS) throw invalid(`Instruction exceeds ${MAX_INSTRUCTION_CHARS} characters`);
   if (!hasLlm()) throw invalid("AI is not configured, so natural-language filing is unavailable");
   const note = await loadNote(access, id);
+  // Checked before the plan: a create would otherwise make its container and then fail on the move, leaving it empty.
+  if (note.deletedAt) throw invalid("Restore the note from the trash before changing it");
   const plan = await planInstruction(note, text);
   switch (plan.action) {
     case "unclear":
