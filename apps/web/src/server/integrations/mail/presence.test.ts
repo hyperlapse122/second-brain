@@ -12,6 +12,10 @@ describe("presenceChange", () => {
     expect(again).toEqual({ item: { checkedAt: 20, goneAt: 10, sourceDeprecated: true }, note: null, at: null });
   });
 
+  it("leaves a note the owner made canonical again after its mail went away", () => {
+    expect(presenceChange({ goneAt: 10, sourceDeprecated: true }, "canonical", { state: "gone" }, 20).note).toBeNull();
+  });
+
   it("restores only a note this mirror deprecated", () => {
     expect(presenceChange({ goneAt: 10, sourceDeprecated: true }, "deprecated", here, 20).note).toBe("restore");
     // The owner deprecated it before the mail went away: the mail coming back does not undo that.

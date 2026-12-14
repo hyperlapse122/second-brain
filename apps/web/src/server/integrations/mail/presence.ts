@@ -23,7 +23,8 @@ export interface PresenceChange {
 export function presenceChange(state: PresenceState, noteStatus: NoteStatus | null, presence: MailPresence, now: number): PresenceChange {
   if (presence.state === "unknown") return { item: { checkedAt: now }, note: null, at: null };
   if (presence.state === "gone") {
-    const deprecate = noteStatus === "canonical";
+    // Only when the mail first goes missing: a note the owner made canonical again afterwards stays canonical.
+    const deprecate = state.goneAt === null && noteStatus === "canonical";
     return {
       item: { checkedAt: now, goneAt: state.goneAt ?? now, sourceDeprecated: state.sourceDeprecated || deprecate },
       note: deprecate ? "deprecate" : null,

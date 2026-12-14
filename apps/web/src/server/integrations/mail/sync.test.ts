@@ -25,7 +25,7 @@ describe("reconcileMail", () => {
     };
     const m = mirror();
     expect(await reconcileMail({ locate: async (ref) => answers[ref.externalId]! }, m, 5)).toBe(1);
-    expect(m.stalest).toHaveBeenCalledWith(PROBE_PER_RUN);
+    expect(m.stalest).toHaveBeenCalledWith(PROBE_PER_RUN, 5);
     expect(Object.fromEntries(m.recorded)).toEqual({ "<here@x>": "present", "<gone@x>": "gone", "<unknown@x>": "unknown", "<later@x>": "unknown" });
   });
 

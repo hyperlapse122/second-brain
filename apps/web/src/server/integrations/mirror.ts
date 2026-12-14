@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, or } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { integrationItems, notes, type Integration, type NoteKind } from "../db/schema.ts";
 import { ownerAccess } from "../domain/access.ts";
@@ -21,6 +21,9 @@ export interface MirrorItem {
   /** The whole text behind a summarized note; enrichment reads it now instead of fetching it again. Never stored. */
   original?: string;
 }
+
+/** How often a mail already found gone is looked for again. */
+const GONE_RECHECK_MS = 7 * 86_400_000;
 
 export type MirrorResult = "created" | "updated" | "unchanged" | "tombstone";
 
@@ -92,12 +95,20 @@ export class Mirror {
       .where(and(eq(integrationItems.integrationId, this.integration.id), eq(integrationItems.externalId, externalId)));
   }
 
-  /** The mirrored mails that have gone longest without a check, never-checked ones first. Gone ones stay in the rotation, so a restored mail is noticed. */
-  async stalest(limit: number): Promise<MailRef[]> {
+  /**
+   * The mirrored mails that have gone longest without a check, never-checked ones first. A gone mail costs a search of
+   * every folder, so it comes back only once a week, which is still enough to notice a restored mail.
+   */
+  async stalest(limit: number, now = Date.now()): Promise<MailRef[]> {
     return db()
       .select({ externalId: integrationItems.externalId, locator: integrationItems.locator })
       .from(integrationItems)
-      .where(eq(integrationItems.integrationId, this.integration.id))
+      .where(
+        and(
+          eq(integrationItems.integrationId, this.integration.id),
+          or(isNull(integrationItems.goneAt), lt(integrationItems.checkedAt, now - GONE_RECHECK_MS)),
+        ),
+      )
       .orderBy(asc(integrationItems.checkedAt))
       .limit(limit);
   }

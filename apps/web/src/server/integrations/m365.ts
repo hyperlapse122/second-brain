@@ -8,7 +8,7 @@ import { m365ConfigSchema, M365Tokens, parseM365Secret, SigninRequiredError } fr
 import {
   advance,
   byInternetIdUrl,
-  DELETED_ITEMS_URL,
+  DISCARD_FOLDER_URLS,
   externalIdOf,
   IMMUTABLE_IDS,
   listFresh,
@@ -42,7 +42,7 @@ const graphIdOf = (externalId: string) => (externalId.startsWith("m365:") ? exte
  * finds a mirrored mail again by its immutable id. Graph keeps no session open, so `close` has nothing to do.
  */
 export class GraphMailSource implements MailSource {
-  private deletedItems: Promise<string | null> | undefined;
+  private discardFolders: Promise<Set<string>> | undefined;
   /** Entries `locate` saw, so `read` can fall back to a preview for a message too large to download. */
   private readonly seen = new Map<string, GraphMessage>();
 
@@ -79,19 +79,26 @@ export class GraphMailSource implements MailSource {
     return { locator: { id: message.id }, url: message.webLink ?? null };
   }
 
-  private deletedItemsId(): Promise<string | null> {
-    return (this.deletedItems ??= this.json<{ id: string }>(DELETED_ITEMS_URL).then((folder) => folder?.id ?? null));
+  /** Deleted Items and Junk Email: a message only there counts as gone, as a trashed or junk IMAP mail does. */
+  private discardIds(): Promise<Set<string>> {
+    return (this.discardFolders ??= Promise.all(DISCARD_FOLDER_URLS.map((url) => this.json<{ id: string }>(url))).then(
+      (folders) => new Set(folders.flatMap((f) => (f ? [f.id] : []))),
+    ));
   }
 
   async locate(ref: MailRef): Promise<MailPresence> {
     const stored = locatorSchema.safeParse(ref.locator).data?.id;
     // A mail mirrored without a Message-ID before ids were immutable is known by an id that a move changes.
     const legacy = stored ? null : graphIdOf(ref.externalId);
-    const message = stored ?? legacy
-      ? await this.json<GraphMessage>(messageUrl((stored ?? legacy)!))
-      : ((await this.json<GraphPage>(byInternetIdUrl(ref.externalId)))?.value?.[0] ?? null);
-    if (!message) return legacy ? { state: "unknown" } : { state: "gone" };
-    if (message.parentFolderId && message.parentFolderId === (await this.deletedItemsId())) return { state: "gone" };
+    const id = stored ?? legacy;
+    const candidates = id
+      ? [await this.json<GraphMessage>(messageUrl(id))].filter((m): m is GraphMessage => m !== null)
+      : ((await this.json<GraphPage>(byInternetIdUrl(ref.externalId)))?.value ?? []);
+    if (candidates.length === 0) return legacy ? { state: "unknown" } : { state: "gone" };
+    // A copy may sit in Deleted Items while another is still filed: the filed one wins.
+    const discard = await this.discardIds();
+    const message = candidates.find((m) => !m.parentFolderId || !discard.has(m.parentFolderId));
+    if (!message) return { state: "gone" };
     this.seen.set(message.id, message);
     return { state: "present", at: this.location(message) };
   }

@@ -137,9 +137,9 @@ describe("Graph cursor", () => {
     expect(toGraphTime(Date.parse("2026-12-14T00:00:00.123Z"))).toBe("2026-12-14T00:00:00Z");
   });
 
-  it("starts just after a cursor saved with regular ids, which immutable ids can no longer match", () => {
+  it("lists the stamp of a cursor saved with regular ids again, since immutable ids cannot match them", () => {
     const now = Date.parse("2026-12-14T00:00:00Z");
-    expect(readCursor({ since: "2026-12-13T01:02:03Z", atSince: ["regular"] }, now)).toEqual({ since: "2026-12-13T01:02:04Z", atSince: [], ids: "immutable" });
+    expect(readCursor({ since: "2026-12-13T01:02:03Z", atSince: ["regular"] }, now)).toEqual({ since: "2026-12-13T01:02:03Z", atSince: [], ids: "immutable" });
     expect(readCursor({ since: "2026-12-13T01:02:03Z", atSince: [] }, now)).toEqual({ since: "2026-12-13T01:02:03Z", atSince: [], ids: "immutable" });
   });
 

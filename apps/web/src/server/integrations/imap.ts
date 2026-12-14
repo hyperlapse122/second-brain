@@ -33,8 +33,8 @@ const INBOX = "INBOX";
 const ARCHIVE_FLAGS = new Set(["\\all", "\\archive"]);
 /** Special-use mailboxes that hold deleted or junk mail: a mail found only there counts as gone. */
 const DISCARD_FLAGS = new Set(["\\trash", "\\junk"]);
-/** The same mailboxes by name, for servers without special-use flags. */
-const DISCARD_NAMES = /^(trash|bin|deleted( items| messages)?|junk|spam|bulk mail|휴지통|지운 편지함|스팸.*|정크.*)$/i;
+/** The same mailboxes by name, for servers without special-use flags. Non-ASCII names arrive in modified UTF-7, so only English ones are matched. */
+const DISCARD_NAMES = /^(trash|bin|deleted( items| messages)?|junk|spam|bulk mail)$/i;
 const NOT_SELECTABLE = new Set(["\\noselect", "\\nonexistent"]);
 /** Mailboxes one search for a moved mail may open. An account with more leaves the rest unsearched, so not-found is unknown. */
 const MAX_SEARCH_MAILBOXES = 40;
@@ -142,10 +142,13 @@ export class ImapMailSource implements MailSource {
     if (this.plan) return this.plan;
     const reply = await this.session.command(`LIST "" "*"`);
     if (reply.status !== "OK") return (this.plan = { mailboxes: [INBOX], complete: false });
-    const filed = parseList(reply).filter((m) => !m.flags.some((f) => NOT_SELECTABLE.has(f.toLowerCase())) && !isDiscard(m) && m.name.toUpperCase() !== INBOX);
+    const listed = parseList(reply);
+    // A name sent as a literal is not parsed, so a mailbox may be missing from the plan.
+    const everyName = listed.length === reply.untagged.filter((u) => /^\* LIST /i.test(u.text)).length;
+    const filed = listed.filter((m) => !m.flags.some((f) => NOT_SELECTABLE.has(f.toLowerCase())) && !isDiscard(m) && m.name.toUpperCase() !== INBOX);
     const archives = filed.filter((m) => m.flags.some((f) => ARCHIVE_FLAGS.has(f.toLowerCase())));
     const ordered = [INBOX, ...archives.map((m) => m.name), ...filed.filter((m) => !archives.includes(m)).map((m) => m.name)];
-    return (this.plan = { mailboxes: ordered.slice(0, MAX_SEARCH_MAILBOXES), complete: ordered.length <= MAX_SEARCH_MAILBOXES });
+    return (this.plan = { mailboxes: ordered.slice(0, MAX_SEARCH_MAILBOXES), complete: everyName && ordered.length <= MAX_SEARCH_MAILBOXES });
   }
 
   /** The stored place, if it still holds the mail. */

@@ -17,7 +17,7 @@ interface Box {
 }
 
 /** A real `ImapSession` whose server is these mailboxes. Commands the server does not know fail the test. */
-function server(boxes: Record<string, Box>, { listFails = false } = {}) {
+function server(boxes: Record<string, Box>, { listFails = false, literalName = false } = {}) {
   let open = "";
   const commands: string[] = [];
   const answer = (command: string): Reply => {
@@ -28,7 +28,11 @@ function server(boxes: Record<string, Box>, { listFails = false } = {}) {
       open = examine[1]!;
       return ok([`* OK [UIDVALIDITY ${box.validity}] UIDs valid`]);
     }
-    if (command === 'LIST "" "*"') return listFails ? no : ok(Object.entries(boxes).map(([name, b]) => `* LIST (${b.flags ?? "\\HasNoChildren"}) "/" "${name}"`));
+    if (command === 'LIST "" "*"') {
+      if (listFails) return no;
+      const lines = Object.entries(boxes).map(([name, b]) => `* LIST (${b.flags ?? "\\HasNoChildren"}) "/" "${name}"`);
+      return ok(literalName ? [...lines, '* LIST (\\HasNoChildren) "/" {9}'] : lines);
+    }
     const mails = boxes[open]!.mails;
     const byUid = /^UID SEARCH UID (\d+) UNDELETED$/.exec(command);
     if (byUid) return ok([`* SEARCH${mails[Number(byUid[1])] !== undefined ? ` ${byUid[1]}` : ""}`]);
@@ -79,6 +83,11 @@ describe("ImapMailSource.locate", () => {
   it("says unknown, never gone, when it could not search everywhere the mail could be", async () => {
     const source = open(server(boxes(), { listFails: true }));
     expect(await source.locate({ externalId: "<moved@x>", locator: at("INBOX", 7, 4) })).toEqual({ state: "unknown" });
+  });
+
+  it("says unknown when a folder name came as a literal it could not search", async () => {
+    const source = open(server(boxes(), { literalName: true }));
+    expect(await source.locate({ externalId: "<nowhere@x>", locator: null })).toEqual({ state: "unknown" });
   });
 
   it("reads a mail mirrored without a Message-ID from the inbox UID its id names, and cannot call it gone", async () => {

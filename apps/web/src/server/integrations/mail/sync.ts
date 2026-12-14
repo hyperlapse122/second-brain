@@ -35,7 +35,7 @@ export async function mirrorMail(mirror: Pick<Mirror, "upsert">, mail: Email, ct
 export async function reconcileMail(source: Pick<MailSource, "locate">, mirror: Pick<Mirror, "stalest" | "recordPresence">, now: number): Promise<number> {
   let gone = 0;
   try {
-    for (const ref of await mirror.stalest(PROBE_PER_RUN)) {
+    for (const ref of await mirror.stalest(PROBE_PER_RUN, now)) {
       let presence: MailPresence;
       try {
         presence = await source.locate(ref);

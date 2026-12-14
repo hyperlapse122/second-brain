@@ -38,8 +38,9 @@ export function readCursor(raw: Record<string, unknown>, now: number): GraphCurs
   const since = typeof raw.since === "string" && Number.isFinite(Date.parse(raw.since)) ? raw.since : null;
   if (!since) return { since: toGraphTime(now - FIRST_RUN_LOOKBACK_DAYS * DAY), atSince: [], ids: "immutable" };
   const atSince = Array.isArray(raw.atSince) ? raw.atSince.filter((id): id is string => typeof id === "string") : [];
-  // Regular ids cannot be matched against immutable ones. The old cursor's stamp was handled, so start just after it.
-  if (raw.ids !== "immutable" && atSince.length) return { since: toGraphTime(Date.parse(since) + 1000), atSince: [], ids: "immutable" };
+  // Regular ids cannot be matched against immutable ones. Messages at the old stamp are listed again; the mirror
+  // already has each one with a Message-ID, which is safer than skipping the second and losing one not yet handled.
+  if (raw.ids !== "immutable") return { since, atSince: [], ids: "immutable" };
   return { since, atSince, ids: "immutable" };
 }
 
@@ -63,10 +64,10 @@ export const messageUrl = (id: string) => `${GRAPH}/me/messages/${encodeURICompo
 
 /** Finds a message by its Message-ID header, for a mail mirrored before its Graph id was kept. */
 export const byInternetIdUrl = (internetMessageId: string) =>
-  `${GRAPH}/me/messages?$filter=${encodeURIComponent(`internetMessageId eq '${internetMessageId.replace(/'/g, "''")}'`)}&$select=${MESSAGE_FIELDS}&$top=1`;
+  `${GRAPH}/me/messages?$filter=${encodeURIComponent(`internetMessageId eq '${internetMessageId.replace(/'/g, "''")}'`)}&$select=${MESSAGE_FIELDS}&$top=10`;
 
-/** The id of Deleted Items: a message there is deleted as far as the brain is concerned. */
-export const DELETED_ITEMS_URL = `${GRAPH}/me/mailFolders/deleteditems?$select=id`;
+/** Folders whose messages are deleted as far as the brain is concerned, by well-known name. */
+export const DISCARD_FOLDER_URLS = ["deleteditems", "junkemail"].map((name) => `${GRAPH}/me/mailFolders/${name}?$select=id`);
 
 /** Asks Graph for ids that do not change when a message moves between folders. */
 export const IMMUTABLE_IDS = { prefer: 'IdType="ImmutableId"' } as const;

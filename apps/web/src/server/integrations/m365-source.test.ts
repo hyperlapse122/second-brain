@@ -17,6 +17,7 @@ function graph(messages: Record<string, ReturnType<typeof message>>) {
       const url = decodeURIComponent(String(input));
       calls.push({ url, prefer: new Headers(init?.headers).get("prefer") });
       if (url.includes("/mailFolders/deleteditems")) return Response.json({ id: "trash" });
+      if (url.includes("/mailFolders/junkemail")) return Response.json({ id: "junk" });
       const byFilter = /internetMessageId eq '(.+?)'/.exec(url);
       if (byFilter) return Response.json({ value: Object.values(messages).filter((m) => m.internetMessageId === byFilter[1]) });
       const id = /\/me\/messages\/([^/?]+)/.exec(url)?.[1];
@@ -39,6 +40,13 @@ describe("GraphMailSource", () => {
     expect(await source.locate({ externalId: "<B@x>", locator: { id: "B" } })).toEqual({ state: "gone" });
     expect(await source.locate({ externalId: "<C@x>", locator: { id: "C" } })).toEqual({ state: "gone" });
     expect(calls.every((c) => c.prefer === 'IdType="ImmutableId"')).toBe(true);
+  });
+
+  it("counts a mail in Junk Email gone, and prefers a filed copy over one in Deleted Items", async () => {
+    graph({ J: message("J", "junk"), T: { ...message("T", "trash"), internetMessageId: "<dup@x>" }, F: { ...message("F", "inbox"), internetMessageId: "<dup@x>" } });
+    const source = new GraphMailSource(tokens);
+    expect(await source.locate({ externalId: "<J@x>", locator: { id: "J" } })).toEqual({ state: "gone" });
+    expect(await source.locate({ externalId: "<dup@x>", locator: null })).toMatchObject({ state: "present", at: { locator: { id: "F" } } });
   });
 
   it("finds a mail mirrored before its id was kept by its Message-ID, and reads it whole", async () => {

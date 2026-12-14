@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { isMailSource } from "../../../shared/enums.ts";
 import { db } from "../../db/client.ts";
 import { integrationItems, integrations } from "../../db/schema.ts";
 import { openMailSource } from "../service.ts";
@@ -24,7 +25,7 @@ export async function readMailOriginal(noteId: string): Promise<MailOriginalResu
     .innerJoin(integrations, eq(integrations.id, integrationItems.integrationId))
     .where(eq(integrationItems.noteId, noteId))
     .get();
-  if (!found) return null;
+  if (!found || !isMailSource(found.integration.provider)) return null;
   const { item, integration } = found;
   if (integration.status === "paused" || integration.status === "signin") {
     return { state: "unavailable", reason: integration.status === "paused" ? "the mail integration is paused" : "the mail integration needs its owner to sign in again" };
