@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { integrationItems, integrations, type Integration } from "../db/schema.ts";
 import { invalid, notFound } from "../domain/errors.ts";
@@ -9,6 +9,7 @@ import { decryptString, encryptString } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
 import { applyMailPolicyPatch, readMailPolicy, type MailPolicy, type MailPolicyPatch } from "./mail/policy.ts";
 import { SigninRequiredError } from "./m365-auth.ts";
+import { dueIntegrations } from "./due.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
 import { patchIntegrationSecret } from "./secret.ts";
@@ -135,6 +136,8 @@ async function runSync(id: string): Promise<SyncSummary & { error?: string }> {
   const row = await db().select().from(integrations).where(eq(integrations.id, id)).get();
   if (!row) throw notFound(`Integration ${id}`);
   const now = Date.now();
+  // Stamped before any work, so a run that dies here still sends this integration to the back of the due list.
+  await db().update(integrations).set({ lastAttemptAt: now }).where(eq(integrations.id, id));
   try {
     const provider = await loadProvider(row.provider);
     const outcome = await provider.sync({
@@ -167,13 +170,13 @@ async function runSync(id: string): Promise<SyncSummary & { error?: string }> {
   }
 }
 
+/**
+ * Runs the due integrations one after another in this invocation. A separate invocation each (a Queue, a self-call,
+ * `waitUntil`) would not reliably contain a crash: invocations of one Worker can share an isolate, and running out of
+ * memory ends every request in it. The due list's order does contain it: the integration whose run died goes last.
+ */
 export async function syncDueIntegrations(limit = 5): Promise<number> {
-  const rows = await db()
-    .select({ id: integrations.id })
-    .from(integrations)
-    .where(inArray(integrations.status, ["active", "error"]))
-    .orderBy(sql`${integrations.lastSyncedAt} IS NOT NULL`, asc(integrations.lastSyncedAt))
-    .limit(limit);
+  const rows = await dueIntegrations(db(), limit);
   for (const { id } of rows) await runSync(id);
   return rows.length;
 }
