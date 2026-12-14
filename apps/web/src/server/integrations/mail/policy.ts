@@ -1,13 +1,7 @@
 import { z } from "zod";
+import { triagePatchSchema, triageSchema } from "../decision.ts";
 
-export const TRIAGE_MODES = ["heuristic", "model"] as const;
-/** Workers AI Clef decision models, cheapest first. */
-export const TRIAGE_MODELS = ["clef-flash", "clef", "clef-2"] as const;
-
-const mode = z.enum(TRIAGE_MODES);
-const model = z.enum(TRIAGE_MODELS);
-const instructions = z.string().trim().max(2000);
-const threshold = z.number().min(0).max(1);
+export const MAIL_TRIAGE_MODES = ["heuristic", "model"] as const;
 
 /**
  * What the owner wants done with the mail of one IMAP or Microsoft 365 integration. Stored in `config.mail` and
@@ -15,23 +9,13 @@ const threshold = z.number().min(0).max(1);
  * bulk mail, and attachments are read.
  */
 export const mailPolicySchema = z.object({
-  triage: z
-    .object({
-      /** `heuristic` skips mail that looks automated; `model` lets the decision model decide. */
-      mode: mode.default("heuristic"),
-      model: model.default("clef-flash"),
-      /** The owner's words on what mail is worth keeping. */
-      instructions: instructions.default(""),
-      /** Keep a mail when the model's probability that it is worth keeping reaches this. */
-      threshold: threshold.default(0.5),
-    })
-    .prefault({}),
+  triage: triageSchema(MAIL_TRIAGE_MODES, "heuristic"),
   attachments: z.boolean().default(true),
 });
 
 /** A change to a policy: only what is named changes. */
 export const mailPolicyPatchSchema = z.object({
-  triage: z.object({ mode: mode.optional(), model: model.optional(), instructions: instructions.optional(), threshold: threshold.optional() }).optional(),
+  triage: triagePatchSchema(MAIL_TRIAGE_MODES).optional(),
   attachments: z.boolean().optional(),
 });
 export type MailPolicyPatch = z.infer<typeof mailPolicyPatchSchema>;

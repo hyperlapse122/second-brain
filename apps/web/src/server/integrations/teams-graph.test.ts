@@ -74,6 +74,12 @@ describe("dayTranscript", () => {
     expect(t?.text).toBe("09:05 Ann: 첫 줄 [첨부: a.pdf]\n10:30 Bot: 두 번째 & 끝");
   });
 
+  it("counts the messages a person wrote, not those of a bot or app", () => {
+    const bot = { from: { application: { displayName: "Bot" } } };
+    expect(dayTranscript([msg("1", "2026-12-02T00:00:00Z", "a", bot), msg("2", "2026-12-02T00:01:00Z", "b", bot)])?.humanMessages).toBe(0);
+    expect(dayTranscript([msg("1", "2026-12-02T00:00:00Z", "a", bot), msg("2", "2026-12-02T00:01:00Z", "b")])?.humanMessages).toBe(1);
+  });
+
   it("skips system events and deleted messages, and is null when nothing is left", () => {
     expect(dayTranscript([msg("s", "2026-12-02T00:00:00Z", "joined", { messageType: "systemEventMessage" }), msg("d", "2026-12-02T00:01:00Z", "gone", { deletedDateTime: "2026-12-02T01:00:00Z" })])).toBeNull();
   });

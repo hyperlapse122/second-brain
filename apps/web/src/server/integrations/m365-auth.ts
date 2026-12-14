@@ -2,6 +2,7 @@ import { z } from "zod";
 import { toBase64Url } from "../lib/crypto.ts";
 import type { M365Provider } from "../../shared/enums.ts";
 import { mailPolicySchema } from "./mail/policy.ts";
+import { chatPolicySchema } from "./teams-triage.ts";
 import type { PatchSecret } from "./secret.ts";
 
 /** Thrown when the owner has to sign in again: no login yet, or Entra refused to refresh it. */
@@ -31,8 +32,7 @@ export const m365ConfigSchema = z.object({
   mail: mailPolicySchema.prefault({}),
 });
 export type M365Config = z.infer<typeof m365ConfigSchema>;
-/** A Teams row has no mailbox, so it has no mail policy. */
-export const teamsConfigSchema = m365ConfigSchema.omit({ mail: true });
+export const teamsConfigSchema = m365ConfigSchema.omit({ mail: true }).extend({ chat: chatPolicySchema.prefault({}) });
 
 export const m365TokensSchema = z.object({ refreshToken: z.string(), accessToken: z.string(), expiresAt: z.number(), scope: z.string() });
 

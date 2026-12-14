@@ -39,3 +39,5 @@ export function llmSummarizer(kind: SummaryKind): MailSummarizer | undefined {
 export function mailContext(workspaceId: string, policy: MailPolicy): MailContext {
   return { policy, ai: env.AI, mip: once(() => openMip(workspaceId)), summarize: llmSummarizer("mail") };
 }
+
+export const decisionModel = () => env.AI;
