@@ -22,7 +22,7 @@ const email = (over: Partial<Email> = {}): Email => ({
 });
 
 const converter = (): MailAi => ({
-  run: vi.fn().mockResolvedValue({ answers: { keep: 0.9, category: { choice: "document" } } }),
+  run: vi.fn().mockResolvedValue({ answers: { keep: { type: "noul", noul: 0.9 }, category: { choice: "document" } } }),
   toMarkdown: vi.fn(async (files: Array<{ name: string }>) => files.map((f) => ({ name: f.name, format: "markdown", data: `markdown of ${f.name}` }))),
 });
 const mip = (over: Partial<MipService> = {}): MipService => ({
@@ -45,7 +45,7 @@ describe("captureMail", () => {
     const policy = mailPolicySchema.parse({ triage: { mode: "model" } });
     const kept = await captureMail(email({ from: { name: "", address: "no-reply@example.com" } }), ctx({ ai, policy }));
     expect(kept?.tags).toEqual(["email", "mail:document"]);
-    vi.mocked(ai.run).mockResolvedValue({ answers: { keep: 0.1, category: { choice: "newsletter" } } });
+    vi.mocked(ai.run).mockResolvedValue({ answers: { keep: { type: "noul", noul: 0.1 }, category: { choice: "newsletter" } } });
     expect(await captureMail(email(), ctx({ ai, policy }))).toBeNull();
   });
 

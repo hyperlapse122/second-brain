@@ -76,12 +76,12 @@ export function buildTriageRequest(input: TriageInput, policy: MailPolicy) {
 const isCategory = (value: unknown): value is MailCategory => (MAIL_CATEGORIES as readonly unknown[]).includes(value);
 
 /**
- * Reads a Clef response: `answers.keep` is the probability of true, and `answers.category.choice` names the
- * option. Throws on anything else, so the caller falls back to the heuristic instead of guessing.
+ * Reads a Clef response: `answers.keep.noul` is the probability of true, and `answers.category.choice` names the
+ * option (shape checked against the live `@cf/cloudflare/clef-flash`). Throws on anything else, so the caller falls back to the heuristic instead of guessing.
  */
 export function mapTriageResult(response: unknown, policy: MailPolicy): MailDecision {
   const answers = (response as { answers?: Record<string, unknown> } | null)?.answers;
-  const pKeep = answers?.keep;
+  const pKeep = (answers?.keep as { noul?: unknown } | undefined)?.noul;
   if (typeof pKeep !== "number" || !Number.isFinite(pKeep) || pKeep < 0 || pKeep > 1) {
     throw new Error("The decision model returned no keep probability");
   }

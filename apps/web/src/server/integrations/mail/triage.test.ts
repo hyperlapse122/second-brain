@@ -12,7 +12,7 @@ const input: TriageInput = {
   body: "x".repeat(9000),
 };
 const modelPolicy = mailPolicySchema.parse({ triage: { mode: "model", instructions: "Keep mail about hiring.", threshold: 0.6 } });
-const answer = (keep: unknown, choice: unknown = "meeting") => ({ model: "clef-flash", answers: { keep, category: { choice, confidence: 0.9, probabilities: {} } } });
+const answer = (keep: unknown, choice: unknown = "meeting") => ({ model: "clef-flash", answers: { keep: { type: "noul", noul: keep }, category: { choice, confidence: 0.9, probabilities: {} } } });
 
 describe("buildTriageRequest", () => {
   it("sends the mail as state, cuts the body at 6000 characters, and carries the owner's words", () => {
