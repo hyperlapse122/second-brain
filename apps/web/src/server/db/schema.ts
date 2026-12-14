@@ -9,6 +9,7 @@ import {
   LINK_PROVENANCES,
   LINK_TYPES,
   NOTE_KINDS,
+  MCP_AUTH_KINDS,
   NOTE_STATUSES,
   SOURCE_VIAS,
   WORKSPACE_KINDS,
@@ -196,7 +197,12 @@ export const mcpServers = sqliteTable("mcp_servers", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
   url: text("url").notNull(),
+  authKind: text("auth_kind", { enum: MCP_AUTH_KINDS }).notNull().default("headers"),
   headersEnc: text("headers_enc"),
+  /** AES-GCM JSON: the OAuth client registration, tokens, and the PKCE verifier of a login in progress. */
+  oauthEnc: text("oauth_enc"),
+  /** The `state` of the login in progress, so the callback finds its server. Cleared once used. */
+  oauthState: text("oauth_state").unique(),
   allowedTools: text("allowed_tools", { mode: "json" }).$type<string[]>().notNull().default(sql`'[]'`),
   workspaceIds: text("workspace_ids", { mode: "json" }).$type<string[] | null>(),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),

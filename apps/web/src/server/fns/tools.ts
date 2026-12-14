@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { ownerOnly } from "./middleware.ts";
 
@@ -12,16 +13,32 @@ export const getToolsStatusFn = createServerFn({ method: "GET" })
     return { browser: hasBrowser(), llm: hasLlm(), servers: await listMcpServers(context.access) };
   });
 
+const origin = () => new URL(getRequest().url).origin;
+
 export const createMcpServerFn = createServerFn({ method: "POST" })
   .validator(
-    z.object({
-      name: z.string().trim().max(40),
-      url: z.string().trim().min(1).max(500),
-      headers: z.record(z.string().max(64), z.string().max(4000)).default({}),
-    }),
+    z.discriminatedUnion("auth", [
+      z.object({
+        auth: z.literal("headers"),
+        name: z.string().trim().max(40),
+        url: z.string().trim().min(1).max(500),
+        headers: z.record(z.string().max(64), z.string().max(4000)).default({}),
+      }),
+      z.object({
+        auth: z.literal("oauth"),
+        name: z.string().trim().max(40),
+        url: z.string().trim().min(1).max(500),
+        scope: z.string().trim().max(500).optional(),
+      }),
+    ]),
   )
   .middleware([ownerOnly])
-  .handler(async ({ context, data }) => (await load()).createMcpServer(context.access, data));
+  .handler(async ({ context, data }) => (await load()).createMcpServer(context.access, data, origin()));
+
+export const startMcpLoginFn = createServerFn({ method: "POST" })
+  .validator(z.object({ id }))
+  .middleware([ownerOnly])
+  .handler(async ({ context, data }) => (await load()).startMcpLogin(context.access, data.id, origin()));
 
 export const inspectMcpServerFn = createServerFn({ method: "POST" })
   .validator(z.object({ id }))

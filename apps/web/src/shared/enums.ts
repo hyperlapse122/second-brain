@@ -40,4 +40,8 @@ export const INTEGRATION_PROVIDERS = ["notion", "ical", "imap"] as const;
 export const SOURCE_VIAS = ["web", "mcp"] as const;
 export type SourceVia = (typeof SOURCE_VIAS)[number];
 
+/** How the brain signs in to a remote MCP server: static headers, or an OAuth login the owner completes once. */
+export const MCP_AUTH_KINDS = ["headers", "oauth"] as const;
+export type McpAuthKind = (typeof MCP_AUTH_KINDS)[number];
+
 export const INTEGRATION_STATUSES = ["active", "error", "paused"] as const;

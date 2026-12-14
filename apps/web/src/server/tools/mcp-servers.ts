@@ -7,6 +7,7 @@ import { assertFullAccess, resolveWorkspace, type Access } from "../domain/acces
 import { invalid, notFound } from "../domain/errors.ts";
 import { decryptString, encryptString } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
+import { OAUTH_CALLBACK_PATH, readOAuthState, StoredOAuthProvider } from "./mcp-oauth.ts";
 
 const CONNECT_TIMEOUT_MS = 10_000;
 const CALL_TIMEOUT_MS = 30_000;
@@ -18,7 +19,14 @@ export interface McpToolInfo {
   readOnly: boolean;
 }
 
-export type McpServerView = Omit<McpServer, "headersEnc"> & { headerNames: string[] };
+export type McpServerView = Omit<McpServer, "headersEnc" | "oauthEnc" | "oauthState"> & {
+  headerNames: string[];
+  /** False for an OAuth server whose login has not finished or has expired. */
+  authorized: boolean;
+};
+
+/** How the brain reaches a server for one connection. */
+type Credentials = { headers: Record<string, string> } | { authProvider: StoredOAuthProvider };
 
 const assertManage = (access: Access) => assertFullAccess(access, "manage MCP servers");
 
@@ -38,8 +46,14 @@ async function readHeaders(row: Pick<McpServer, "headersEnc">): Promise<Record<s
 }
 
 async function view(row: McpServer): Promise<McpServerView> {
-  const { headersEnc: _secret, ...rest } = row;
-  return { ...rest, headerNames: Object.keys(await readHeaders(row)) };
+  const { headersEnc: _headers, oauthEnc: _oauth, oauthState: _state, ...rest } = row;
+  const authorized = row.authKind === "headers" || Boolean((await readOAuthState(row)).tokens);
+  return { ...rest, headerNames: Object.keys(await readHeaders(row)), authorized };
+}
+
+async function credentials(row: McpServer): Promise<Credentials> {
+  if (row.authKind === "headers") return { headers: await readHeaders(row) };
+  return { authProvider: new StoredOAuthProvider(row.id, await readOAuthState(row), false) };
 }
 
 function parseServerUrl(raw: string): string {
@@ -66,13 +80,13 @@ function parseHeaders(headers: Record<string, string>): Record<string, string> {
   return clean;
 }
 
-async function connect(url: string, headers: Record<string, string>, allowed?: readonly string[], prefix?: string) {
+async function connect(url: string, auth: Credentials, allowed?: readonly string[], prefix?: string) {
   const [{ createMCPClient }, { CfWorkerJsonSchemaValidator }] = await Promise.all([
     import("@tanstack/ai-mcp"),
     import("@modelcontextprotocol/client/validators/cf-worker"),
   ]);
   return createMCPClient({
-    transport: { type: "http", url, headers },
+    transport: { type: "http", url, ...auth },
     name: "second-brain",
     ...(prefix ? { prefix } : {}),
     // A predicate, not a name list: a list throws when the server drops a tool, which would take every tool down.
@@ -83,8 +97,8 @@ async function connect(url: string, headers: Record<string, string>, allowed?: r
   });
 }
 
-async function discoverTools(url: string, headers: Record<string, string>): Promise<McpToolInfo[]> {
-  const client = await connect(url, headers);
+async function discoverTools(url: string, auth: Credentials): Promise<McpToolInfo[]> {
+  const client = await connect(url, auth);
   try {
     const tools = await client.tools();
     return tools.map((t) => ({
@@ -104,24 +118,64 @@ export async function listMcpServers(access: Access): Promise<McpServerView[]> {
   return Promise.all(rows.map(view));
 }
 
-export interface NewMcpServer {
-  name: string;
-  url: string;
-  headers: Record<string, string>;
+export type NewMcpServer = { name: string; url: string } & (
+  | { auth: "headers"; headers: Record<string, string> }
+  | { auth: "oauth"; scope?: string }
+);
+
+export interface CreatedMcpServer {
+  server: McpServerView;
+  tools: McpToolInfo[];
+  /** Set for an OAuth server: send the owner's browser here to sign in. */
+  authorizationUrl: string | null;
 }
 
-/** Connects once to prove the URL and credentials work, then stores the server with only its read-only tools allowed. */
-export async function createMcpServer(access: Access, input: NewMcpServer): Promise<{ server: McpServerView; tools: McpToolInfo[] }> {
+const readOnlyNames = (tools: readonly McpToolInfo[]) => tools.filter((t) => t.readOnly).map((t) => t.name);
+/** The MCP client wraps failures ("Failed to connect"), so the useful reason, such as an expired login, sits in `cause`. */
+export function describeError(error: unknown): string {
+  const parts: string[] = [];
+  for (let e: unknown = error; e !== undefined && e !== null; e = e instanceof Error ? e.cause : undefined) {
+    const text = e instanceof Error ? e.message : String(e);
+    if (text && !parts.includes(text)) parts.push(text);
+    if (!(e instanceof Error)) break;
+  }
+  return parts.join(": ").slice(0, 300);
+}
+
+const message = describeError;
+
+/**
+ * Header servers are connected once to prove the URL and credentials work. OAuth servers are stored first and
+ * finish in the owner's browser. Either way only the read-only tools start allowed.
+ */
+export async function createMcpServer(access: Access, input: NewMcpServer, origin: string): Promise<CreatedMcpServer> {
   assertManage(access);
   const url = parseServerUrl(input.url);
-  const headers = parseHeaders(input.headers);
-  const tools = await discoverTools(url, headers).catch((error: unknown) => {
-    throw invalid(`Could not connect to the MCP server: ${error instanceof Error ? error.message : String(error)}`);
-  });
   const name = input.name.trim() || new URL(url).hostname;
   // Tool names carry the prefix, and two servers with one prefix would collide and fail every run that loads both.
   const taken = (await db().select({ name: mcpServers.name }).from(mcpServers)).find((r) => serverPrefix(r.name) === serverPrefix(name));
   if (taken) throw invalid(`"${name}" clashes with the MCP server "${taken.name}"; choose a more distinct name`);
+
+  if (input.auth === "oauth") {
+    const row = await db()
+      .insert(mcpServers)
+      .values({ id: newId("mcp"), name, url, authKind: "oauth", allowedTools: [] })
+      .returning()
+      .get();
+    try {
+      return await startMcpLogin(access, row.id, origin, input.scope?.trim() || undefined);
+    } catch (error) {
+      // A server that never got a login is not worth keeping; it would only block a retry under the same name.
+      await db().delete(mcpServers).where(eq(mcpServers.id, row.id));
+      throw error;
+    }
+  }
+
+  const headers = parseHeaders(input.headers);
+  const tools = await discoverTools(url, { headers }).catch((error: unknown) => {
+    const hint = /\b401\b|unauthori[sz]ed/i.test(message(error)) ? " The server may need an OAuth login instead of a header token." : "";
+    throw invalid(`Could not connect to the MCP server: ${message(error)}${hint}`);
+  });
   const row = await db()
     .insert(mcpServers)
     .values({
@@ -129,12 +183,82 @@ export async function createMcpServer(access: Access, input: NewMcpServer): Prom
       name,
       url,
       headersEnc: Object.keys(headers).length ? await encryptString(env.ENCRYPTION_KEY, JSON.stringify(headers)) : null,
-      allowedTools: tools.filter((t) => t.readOnly).map((t) => t.name),
+      allowedTools: readOnlyNames(tools),
       lastCheckedAt: Date.now(),
     })
     .returning()
     .get();
-  return { server: await view(row), tools };
+  return { server: await view(row), tools, authorizationUrl: null };
+}
+
+/**
+ * Starts (or restarts) an OAuth login: discovery, dynamic client registration when needed, and PKCE. The redirect
+ * URI follows the dashboard origin the owner is on, so a registration made for another origin is dropped.
+ */
+export async function startMcpLogin(access: Access, id: string, origin: string, scope?: string): Promise<CreatedMcpServer> {
+  assertManage(access);
+  const row = await loadServer(id);
+  if (row.authKind !== "oauth") throw invalid("This MCP server signs in with headers, not OAuth");
+  const provider = new StoredOAuthProvider(row.id, await readOAuthState(row), true);
+  const { auth } = await import("@modelcontextprotocol/client");
+  try {
+    await provider.prepareLogin(new URL(OAUTH_CALLBACK_PATH, origin).href, scope);
+    // Forced, so 다시 로그인 really asks again (another account, new scopes) instead of quietly refreshing.
+    const result = await auth(provider, { serverUrl: row.url, forceReauthorization: true, ...(provider.scope ? { scope: provider.scope } : {}) });
+    if (result === "REDIRECT" && provider.authorizationUrl) {
+      // The URL comes from the remote server's metadata, and the dashboard navigates to it.
+      if (!/^https?:$/.test(provider.authorizationUrl.protocol)) throw new Error("The authorization server gave a non-web sign-in URL");
+      return { server: await view(await loadServer(id)), tools: [], authorizationUrl: provider.authorizationUrl.href };
+    }
+    return { ...(await afterLogin(id)), authorizationUrl: null };
+  } catch (error) {
+    await db().update(mcpServers).set({ lastError: message(error), lastCheckedAt: Date.now() }).where(eq(mcpServers.id, id));
+    throw invalid(`Could not start the OAuth login: ${message(error)}`);
+  }
+}
+
+/**
+ * The OAuth callback: trades the code for tokens, then lists tools so the read-only ones start allowed.
+ * Returns null when the state matches no login in progress (stale, or already used).
+ */
+export async function finishMcpLogin(access: Access, input: { state: string; code: string; iss?: string }): Promise<McpServerView | null> {
+  assertManage(access);
+  // One statement claims the state, so a duplicated callback cannot exchange the same code twice.
+  const row = await db().update(mcpServers).set({ oauthState: null }).where(eq(mcpServers.oauthState, input.state)).returning().get();
+  if (!row) return null;
+  const state = await readOAuthState(row);
+  const provider = new StoredOAuthProvider(row.id, state, false);
+  const { auth } = await import("@modelcontextprotocol/client");
+  try {
+    await auth(provider, {
+      serverUrl: row.url,
+      authorizationCode: input.code,
+      ...(input.iss ? { iss: input.iss } : {}),
+      ...(state.scope ? { scope: state.scope } : {}),
+    });
+    await provider.invalidateCredentials("verifier");
+    return (await afterLogin(row.id)).server;
+  } catch (error) {
+    // The callback page shows only a fixed message, so the reason has to be on the server row.
+    await db().update(mcpServers).set({ lastError: message(error), lastCheckedAt: Date.now() }).where(eq(mcpServers.id, row.id));
+    throw invalid(`The OAuth login failed: ${message(error)}`);
+  }
+}
+
+async function afterLogin(id: string): Promise<{ server: McpServerView; tools: McpToolInfo[] }> {
+  const row = await loadServer(id);
+  const tools = await discoverTools(row.url, await credentials(row));
+  const updated = await db()
+    .update(mcpServers)
+    .set({
+      lastError: null,
+      lastCheckedAt: Date.now(),
+      ...(row.allowedTools.length === 0 ? { allowedTools: readOnlyNames(tools) } : {}),
+    })
+    .where(eq(mcpServers.id, id))
+    .returning()
+    .get();
+  return { server: await view(updated), tools };
 }
 
 async function loadServer(id: string): Promise<McpServer> {
@@ -148,13 +272,13 @@ export async function inspectMcpServer(access: Access, id: string): Promise<{ se
   assertManage(access);
   const row = await loadServer(id);
   try {
-    const tools = await discoverTools(row.url, await readHeaders(row));
+    const tools = await discoverTools(row.url, await credentials(row));
     const updated = await db().update(mcpServers).set({ lastError: null, lastCheckedAt: Date.now() }).where(eq(mcpServers.id, id)).returning().get();
     return { server: await view(updated), tools };
   } catch (error) {
-    const message = (error instanceof Error ? error.message : String(error)).slice(0, 300);
-    const updated = await db().update(mcpServers).set({ lastError: message, lastCheckedAt: Date.now() }).where(eq(mcpServers.id, id)).returning().get();
-    return { server: await view(updated), tools: [], error: message };
+    const text = message(error);
+    const updated = await db().update(mcpServers).set({ lastError: text, lastCheckedAt: Date.now() }).where(eq(mcpServers.id, id)).returning().get();
+    return { server: await view(updated), tools: [], error: text };
   }
 }
 
@@ -196,19 +320,19 @@ export async function deleteMcpServer(access: Access, id: string): Promise<void>
  * allowlist. A server that does not answer is skipped, so one broken server never blocks ingest or Ask.
  */
 export async function openMcpSources(workspaceIds: readonly string[]): Promise<MCPToolSource[]> {
-  const rows = (await db().select().from(mcpServers).where(eq(mcpServers.enabled, true))).filter(
+  const enabled = (await db().select().from(mcpServers).where(eq(mcpServers.enabled, true))).filter(
     (r) => r.allowedTools.length > 0 && (r.workspaceIds === null || workspaceIds.some((w) => r.workspaceIds!.includes(w))),
   );
+  // An OAuth server with no tokens waits for the owner to sign in; connecting would only fail and log noise.
+  const signedIn = await Promise.all(enabled.map(async (r) => r.authKind === "headers" || Boolean((await readOAuthState(r)).tokens)));
+  const rows = enabled.filter((_, i) => signedIn[i]);
   const opened = await Promise.all(
     rows.map(async (row) => {
       try {
-        return await connect(row.url, await readHeaders(row), row.allowedTools, serverPrefix(row.name));
+        return await connect(row.url, await credentials(row), row.allowedTools, serverPrefix(row.name));
       } catch (error) {
         console.error("MCP server unavailable", row.name, error);
-        await db()
-          .update(mcpServers)
-          .set({ lastError: (error instanceof Error ? error.message : String(error)).slice(0, 300), lastCheckedAt: Date.now() })
-          .where(eq(mcpServers.id, row.id));
+        await db().update(mcpServers).set({ lastError: message(error), lastCheckedAt: Date.now() }).where(eq(mcpServers.id, row.id));
         return null;
       }
     }),

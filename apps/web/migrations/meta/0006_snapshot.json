@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d007ad1a-a9dd-4cb6-b062-f350f6e835b2",
+  "id": "a2e5f135-6cbb-4276-8f65-e068a5899c4d",
   "prevId": "161b3814-4bfd-4467-b672-6d9d69dd3d71",
   "tables": {
     "access_tokens": {
@@ -602,8 +602,30 @@
           "notNull": true,
           "autoincrement": false
         },
+        "auth_kind": {
+          "name": "auth_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'headers'"
+        },
         "headers_enc": {
           "name": "headers_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "oauth_enc": {
+          "name": "oauth_enc",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "oauth_state": {
+          "name": "oauth_state",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -655,7 +677,15 @@
           "default": "(unixepoch('subsec') * 1000)"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "mcp_servers_oauth_state_unique": {
+          "name": "mcp_servers_oauth_state_unique",
+          "columns": [
+            "oauth_state"
+          ],
+          "isUnique": true
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},

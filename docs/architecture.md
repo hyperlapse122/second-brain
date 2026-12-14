@@ -50,7 +50,19 @@ Building a Second Brain method:
     tool result therefore cannot build a URL that carries data out. Local hosts, raw IPs, and URLs with credentials
     are refused. One run opens at most three pages.
   - **MCP servers.** Remote Streamable HTTP servers (GitLab and the like) registered under Settings → 도구, connected
-    with `@tanstack/ai-mcp`. Header credentials are AES-GCM encrypted like integration secrets. Each server exposes
+    with `@tanstack/ai-mcp`. A server signs in one of two ways, both AES-GCM encrypted like integration secrets:
+    - **Headers**, such as a GitLab fine-grained token.
+    - **OAuth**, for servers that only accept a login. The owner presses 로그인. The Worker discovers the
+      authorization server, registers itself with Dynamic Client Registration when it has no client yet, and sends
+      the browser there with PKCE. `/api/mcp-oauth/callback` (owner session required, single-use `state`) trades the
+      code for tokens. Ingest and Ask then refresh tokens themselves (`server/tools/mcp-oauth.ts`). Every write
+      to the stored login is a compare-and-swap on `oauth_enc`, so two runs refreshing at once cannot erase each
+      other, and a run whose tokens went stale adopts the newer ones instead of deleting them. Only the dashboard
+      starts a login; an unattended run that cannot refresh fails with a sign-in hint and leaves `oauth_state`
+      alone. Servers without tokens are skipped. 다시 로그인 always shows the authorization page again. The
+      redirect URI follows the dashboard origin the login started from, so local dev works too.
+
+    Each server exposes
     only the owner's allowlist of tools (new servers start with the tools marked `readOnlyHint`), and it can be
     limited to some workspaces. A server that does not answer is skipped. Two servers whose names give the same tool
     prefix are refused. Managing servers is owner-session only; MCP clients cannot add or read them.
@@ -130,7 +142,8 @@ integrations(id, provider: notion|ical|imap, name, workspace_id, container_id, s
              config JSON, cursor JSON, status: active|error|paused, last_synced_at, last_error, created_at)
 integration_items(integration_id, external_id, note_id, version) PK(integration_id, external_id)
 push_subscriptions(id, endpoint UNIQUE, p256dh, auth, created_at, last_ok_at, fail_count)
-mcp_servers(id, name, url, headers_enc (AES-GCM JSON), allowed_tools JSON, workspace_ids JSON | NULL = all,
+mcp_servers(id, name, url, auth_kind: headers|oauth, headers_enc (AES-GCM JSON), oauth_enc (AES-GCM JSON),
+            oauth_state UNIQUE, allowed_tools JSON, workspace_ids JSON | NULL = all,
             enabled, last_error, last_checked_at, created_at)
 note_sources(note_id, ref, via: web|mcp, url, title, content, fetched_at) PK(note_id, ref)
 events(id, note_id, workspace_id, actor, action, detail JSON, created_at) — feeds history and undo

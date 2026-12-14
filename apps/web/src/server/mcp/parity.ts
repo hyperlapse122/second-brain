@@ -10,6 +10,7 @@ const mcpServers =
 export const SERVER_FN_PARITY: Record<string, Parity> = {
   getToolsStatusFn: { excluded: mcpServers },
   createMcpServerFn: { excluded: mcpServers },
+  startMcpLoginFn: { excluded: mcpServers },
   inspectMcpServerFn: { excluded: mcpServers },
   updateMcpServerFn: { excluded: mcpServers },
   deleteMcpServerFn: { excluded: mcpServers },
@@ -68,6 +69,7 @@ export const SERVER_FN_PARITY: Record<string, Parity> = {
 export const API_ROUTE_PARITY: Record<string, Parity> = {
   chat: { tool: "ask" },
   export: { tool: "export_brain" },
+  "mcp-oauth.callback": { excluded: "Browser-only: the OAuth redirect that finishes the owner's sign-in to a remote MCP server." },
 };
 
 export const MCP_EXTRAS: Record<string, string> = {

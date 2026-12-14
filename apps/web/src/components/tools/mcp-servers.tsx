@@ -8,7 +8,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { workspacesQuery } from "@/lib/queries";
-import { createMcpServerFn, deleteMcpServerFn, getToolsStatusFn, inspectMcpServerFn, updateMcpServerFn } from "@/server/fns/tools";
+import { nativeSelectClass } from "@/components/integrations/target-select";
+import { createMcpServerFn, deleteMcpServerFn, getToolsStatusFn, inspectMcpServerFn, startMcpLoginFn, updateMcpServerFn } from "@/server/fns/tools";
 
 const TOOLS_KEY = ["tools-status"] as const;
 
@@ -94,6 +95,15 @@ function ServerRow({ server }: { server: Server }) {
     onSettled: refresh,
   });
   const remove = useMutation({ mutationFn: () => deleteMcpServerFn({ data: { id: server.id } }), onSettled: refresh });
+  const login = useMutation({
+    mutationFn: () => startMcpLoginFn({ data: { id: server.id } }),
+    onSuccess: (result) => {
+      if (result.authorizationUrl) window.location.assign(result.authorizationUrl);
+      else void refresh();
+    },
+    // A failed start records lastError on the server; show it.
+    onError: refresh,
+  });
 
   const allowed = new Set(server.allowedTools);
   const toggleTool = (name: string, on: boolean) => {
@@ -116,7 +126,8 @@ function ServerRow({ server }: { server: Server }) {
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{server.name}</span>
         <Badge variant={server.enabled ? "secondary" : "outline"}>{server.enabled ? "사용 중" : "꺼짐"}</Badge>
-        {server.lastError ? <Badge variant="destructive">오류</Badge> : null}
+        {server.authKind === "oauth" ? <Badge variant="outline">OAuth</Badge> : null}
+        {!server.authorized ? <Badge variant="destructive">로그인 필요</Badge> : server.lastError ? <Badge variant="destructive">오류</Badge> : null}
         <span className="text-xs text-muted-foreground">도구 {server.allowedTools.length}개 허용</span>
       </div>
       <p className="truncate text-xs text-muted-foreground">
@@ -126,6 +137,11 @@ function ServerRow({ server }: { server: Server }) {
       {server.lastError ? (
         <Alert variant="destructive">
           <AlertDescription>{server.lastError}</AlertDescription>
+        </Alert>
+      ) : null}
+      {login.error ? (
+        <Alert variant="destructive">
+          <AlertDescription>{login.error.message}</AlertDescription>
         </Alert>
       ) : null}
 
@@ -165,7 +181,13 @@ function ServerRow({ server }: { server: Server }) {
       ) : null}
 
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="outline" disabled={inspect.isPending} onClick={() => inspect.mutate()}>
+        {server.authKind === "oauth" ? (
+          <Button size="sm" variant={server.authorized ? "outline" : "default"} disabled={login.isPending} onClick={() => login.mutate()}>
+            {login.isPending ? <Spinner /> : null}
+            {server.authorized ? "다시 로그인" : "로그인"}
+          </Button>
+        ) : null}
+        <Button size="sm" variant="outline" disabled={inspect.isPending || !server.authorized} onClick={() => inspect.mutate()}>
           {inspect.isPending ? <Spinner /> : null}
           {tools ? "도구 다시 불러오기" : "도구 고르기"}
         </Button>
@@ -186,16 +208,29 @@ function ServerRow({ server }: { server: Server }) {
   );
 }
 
+type AuthMode = "oauth" | "headers";
+
 export function AddMcpServer() {
   const queryClient = useQueryClient();
+  const [mode, setMode] = useState<AuthMode>("oauth");
   const [name, setName] = useState("");
   const [url, setUrl] = useState("");
+  const [scope, setScope] = useState("");
   const [headerName, setHeaderName] = useState("Authorization");
   const [headerValue, setHeaderValue] = useState("");
   const create = useMutation({
     mutationFn: () =>
-      createMcpServerFn({ data: { name, url, headers: headerValue.trim() ? { [headerName.trim()]: headerValue.trim() } : {} } }),
-    onSuccess: () => {
+      createMcpServerFn({
+        data:
+          mode === "oauth"
+            ? { auth: "oauth", name, url, scope: scope.trim() || undefined }
+            : { auth: "headers", name, url, headers: headerValue.trim() ? { [headerName.trim()]: headerValue.trim() } : {} },
+      }),
+    onSuccess: (result) => {
+      if (result.authorizationUrl) {
+        window.location.assign(result.authorizationUrl);
+        return;
+      }
       setName("");
       setUrl("");
       setHeaderValue("");
@@ -212,11 +247,18 @@ export function AddMcpServer() {
       <CardHeader>
         <CardTitle>MCP 서버 추가</CardTitle>
         <CardDescription>
-          Streamable HTTP를 지원하는 원격 MCP 서버를 연결해요. 추가할 때 실제로 접속해 보고, 읽기 전용으로 표시된 도구만 먼저 허용해요.
+          Streamable HTTP를 지원하는 원격 MCP 서버를 연결해요. 접속을 확인한 뒤 읽기 전용으로 표시된 도구만 먼저 허용해요.
         </CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={submit} className="grid gap-4">
+          <label className="grid gap-1.5 text-sm">
+            인증 방식
+            <select className={nativeSelectClass} value={mode} onChange={(e) => setMode(e.target.value as AuthMode)}>
+              <option value="oauth">OAuth 로그인 (GitLab 등)</option>
+              <option value="headers">헤더 토큰</option>
+            </select>
+          </label>
           <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
             <label className="grid gap-1.5 text-sm">
               이름
@@ -227,20 +269,35 @@ export function AddMcpServer() {
               <Input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://gitlab.example.com/api/v4/mcp" required />
             </label>
           </div>
-          <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
-            <label className="grid gap-1.5 text-sm">
-              인증 헤더
-              <Input value={headerName} onChange={(e) => setHeaderName(e.target.value)} placeholder="Authorization" />
-            </label>
-            <label className="grid gap-1.5 text-sm">
-              값 (선택)
-              <Input type="password" value={headerValue} onChange={(e) => setHeaderValue(e.target.value)} placeholder="Bearer glpat-…" autoComplete="off" />
-            </label>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            값은 암호화해서 저장하고 다시 보여 주지 않아요. 토큰은 읽기 권한만 있는 걸로 만드세요. GitLab은 fine-grained 개인 액세스 토큰(MCP tool
-            Execute 권한과 읽을 리소스의 Read 권한)만 받고, 기존 방식의 토큰은 거부해요. OAuth 로그인만 받는 서버는 아직 연결할 수 없어요.
-          </p>
+          {mode === "oauth" ? (
+            <>
+              <label className="grid gap-1.5 text-sm">
+                권한 범위 (선택)
+                <Input value={scope} onChange={(e) => setScope(e.target.value)} placeholder="비워 두면 서버가 알려 준 범위를 써요. 예: mcp" />
+              </label>
+              <p className="text-xs text-muted-foreground">
+                추가하면 서버의 로그인 화면으로 이동해요. 승인하고 돌아오면 연결이 끝나요. 토큰은 암호화해서 저장하고 만료되면 자동으로 갱신해요. 갱신이 안
+                되면 이 목록에 &lsquo;로그인 필요&rsquo;로 표시돼요.
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="grid gap-3 sm:grid-cols-[10rem_1fr]">
+                <label className="grid gap-1.5 text-sm">
+                  인증 헤더
+                  <Input value={headerName} onChange={(e) => setHeaderName(e.target.value)} placeholder="Authorization" />
+                </label>
+                <label className="grid gap-1.5 text-sm">
+                  값 (선택)
+                  <Input type="password" value={headerValue} onChange={(e) => setHeaderValue(e.target.value)} placeholder="Bearer glpat-…" autoComplete="off" />
+                </label>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                값은 암호화해서 저장하고 다시 보여 주지 않아요. 토큰은 읽기 권한만 있는 걸로 만드세요. GitLab은 fine-grained 개인 액세스 토큰(MCP tool
+                Execute 권한과 읽을 리소스의 Read 권한)만 받고, 기존 방식의 토큰은 거부해요.
+              </p>
+            </>
+          )}
           {create.error ? (
             <Alert variant="destructive">
               <AlertDescription>{create.error.message}</AlertDescription>
@@ -249,7 +306,7 @@ export function AddMcpServer() {
           <div>
             <Button type="submit" disabled={create.isPending || !url.trim()}>
               {create.isPending ? <Spinner /> : null}
-              접속해 보고 추가
+              {mode === "oauth" ? "추가하고 로그인" : "접속해 보고 추가"}
             </Button>
           </div>
         </form>
