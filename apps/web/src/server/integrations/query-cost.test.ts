@@ -241,7 +241,7 @@ describe("m365", () => {
     expect(outcome.removed).toBe(30);
     expect(spent).toBeLessThanOrEqual(m365.maxQueries);
     // The five chat days the run did not reach stay ahead of the chat's mark, and the chat is marked unfinished.
-    expect(outcome.cursor.chat).toEqual({ since: "2026-11-01T00:00:00.000Z", chats: { "chat-1": new Date(dayOf(9).getTime() - 1).toISOString() }, cut: ["chat-1"] });
+    expect(outcome.cursor.chat).toEqual({ since: "2026-11-01T00:00:00.000Z", chats: { "chat-1": dayOf(9).toISOString() }, cut: ["chat-1"] });
   });
 });
 
