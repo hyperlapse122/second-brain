@@ -43,25 +43,31 @@ Building a Second Brain method:
   - **Notion.** Mirrors pages using an internal integration token.
   - **Calendars.** Reads secret iCal URLs from Google, Outlook, or iCloud.
   - **Email over IMAP.** Logs in with an app password over `cloudflare:sockets`.
-  - **Microsoft 365 (Outlook).** One integration per workspace, polling the Graph inbox oldest-first from a cursor of
-    (newest `receivedDateTime`, ids handled at that stamp). It is an Entra **public client** with PKCE and no client
+  - **Microsoft 365.** One integration per workspace, and one sign-in that feeds every Microsoft source the row
+    reads: Outlook mail and Teams chats. The authorize request asks consent for Graph (`Mail.Read`, `Chat.Read`),
+    Azure RMS, and the MIP sync service at once. Each source keeps its own cursor under its key (`cursor.mail`,
+    `cursor.chat`) and its own policy (`config.mail`, `config.chat`), and writes notes under its own `source` (`m365`
+    for mail, `teams` for chats). One run syncs both; a source that fails does not hold back the other, and the run
+    then reports the first error, a lost sign-in first. A login stored before mail and chats shared a row lacks a
+    scope; the first Graph call refreshes it with the wider scope, which works without a new sign-in when the account
+    already consented to it, and otherwise sets the row to `signin`. Mail is polled from the Graph inbox oldest-first
+    from a cursor of (newest `receivedDateTime`, ids handled at that stamp). It is an Entra **public client** with PKCE and no client
     secret, so `tenantId` and `clientId` are plain config and a row can be inserted straight into D1 with
     `secret_enc = ''` and status `signin`. The owner presses 로그인; `/api/integration-oauth/callback` (owner session
     required, single-use `oauth_state`) redeems the code, reads `/me` for the UPN, and stores the tokens, AES-GCM
     encrypted in `secret_enc`. Every token write is a compare-and-swap (`integrations/secret.ts`), so a cron sync and a
     dashboard sync refreshing together cannot erase each other. A refresh that fails with `invalid_grant` sets the row
     back to `signin`, and scheduled syncs skip it until the owner signs in again.
-  - **Microsoft Teams (chats).** A separate provider, `teams`, on its own row with the same Entra app and sign-in flow
-    but its own consent: delegated `Chat.Read` (add it to the Entra app's API permissions) and no mail scopes, so the
-    owner signs in once more for this row. One note per chat per Seoul day (`teams:<chatId>:<YYYY-MM-DD>`), holding a
+  - **Teams chats (part of Microsoft 365).** Read through the same sign-in as mail, with delegated `Chat.Read` (add it
+    to the Entra app's API permissions). One note per chat per Seoul day (`teams:<chatId>:<YYYY-MM-DD>`), holding a
     summary and a capped transcript; a day is rebuilt when a message in it is added, edited, or deleted. The cursor is
     the newest last-message time handled plus, per chat, the newest `lastModifiedDateTime` already mirrored. It is not
-    a mail source: there is no deletion probe and no original to read back from a mailbox.
+    a mail source: the mail deletion probe skips chat notes, and there is no original to read back from a mailbox.
     `config.chat` holds the chat policy, which exists to keep small talk (잡담) out of the brain. Its `triage.mode` is
     `model` (the default: the Clef decision model with the same model, instructions, and threshold fields as mail,
     judging one chat day on its transcript; the model sees the first and last 3,000 characters of a long day),
     `heuristic` (skip days that only bots or apps wrote), or `all` (every day with a readable message). Migration
-    `0012_teams_chat_triage_model` switched every existing Teams row to `model`, keeping its other chat and triage
+    `0012_teams_chat_triage_model` switched every Teams row that existed then to `model`, keeping its other chat and triage
     fields. A day is kept when the keep probability reaches the threshold, with one gate and no category-based drop; a
     failing model falls back to the heuristic. Chat categories are `action_required`, `decision_or_update`, `meeting`,
     `document`, `notification`, `small_talk`, `personal`, and a kept note is tagged `chat:<category>`. The decision
@@ -211,8 +217,9 @@ links(source_id, target_id, type: relates_to|supersedes|duplicate_of|part_of|fol
       weight, created_at) PK(source_id, target_id, type)
 access_tokens(id, name, token_hash UNIQUE, workspace_ids JSON | NULL = all, default_workspace_id,
               created_at, last_used_at, revoked_at)
-integrations(id, provider: notion|ical|imap|m365|teams, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365/teams
-             row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy; teams carries `chat`: the chat triage policy), cursor JSON,
+integrations(id, provider: notion|ical|imap|m365, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365
+             row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy; m365 also carries `chat`: the Teams chat triage policy),
+             cursor JSON (m365: `mail` and `chat`, one per source),
              status: active|error|paused|signin, last_synced_at, last_attempt_at, last_error, oauth_state UNIQUE,
              created_at)
 integration_items(integration_id, external_id, note_id, version, locator JSON, checked_at, gone_at, source_deprecated)

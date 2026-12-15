@@ -1,13 +1,13 @@
 import { sha256Hex } from "../lib/crypto.ts";
 import { GraphClient, GraphError } from "./graph-client.ts";
-import { M365_SCOPES, M365Tokens, parseM365Secret, teamsConfigSchema } from "./m365-auth.ts";
+import { m365ConfigSchema, M365Tokens, parseM365Secret } from "./m365-auth.ts";
 import { decisionModel, llmSummarizer } from "./mail/context.ts";
 import { summarizeMail } from "./mail/summary.ts";
 import type { MirrorResult } from "./mirror.ts";
 import { itemProgress } from "./progress.ts";
 import { buildTeamsNote, changedDays, dayTranscript, listCandidates, listChanged, listDay, noteTags, noteTitle, readTeamsCursor, triageContext, type GetPage, type GraphChatMessage, type TeamsCursor } from "./teams-graph.ts";
 import { triageChat } from "./teams-triage.ts";
-import { MAX_ITEMS_PER_RUN, type Provider } from "./types.ts";
+import { MAX_ITEMS_PER_RUN, type SyncContext, type SyncOutcome } from "./types.ts";
 
 const latestTime = (a: string, b: string | undefined | null) => (b && Date.parse(b) > Date.parse(a) ? b : a);
 
@@ -18,96 +18,85 @@ const latestTime = (a: string, b: string | undefined | null) => (b && Date.parse
 const refusesChat = (error: unknown) => error instanceof GraphError && (error.status === 400 || error.status === 403);
 
 /**
- * Mirrors the owner's Teams chats, one note per chat per Seoul day. A chat's note is rebuilt from the whole day each
- * time something in it changes, so an edit or a deletion reaches the note too. The version is a hash of the transcript,
- * so a change that leaves the text alone (a reaction) costs no summary.
+ * Mirrors the owner's Teams chats, one note per chat per Seoul day: the chat half of a Microsoft 365 row's sync. A
+ * chat's note is rebuilt from the whole day each time something in it changes, so an edit or a deletion reaches the
+ * note too. The version is a hash of the transcript, so a change that leaves the text alone (a reaction) costs no summary.
  */
-export const provider: Provider = {
-  needsSignin: true,
-  parseConfig: (raw) => teamsConfigSchema.parse(raw),
+export async function syncChats({ config: rawConfig, secret, cursor: rawCursor, mirror, now, patchSecret, saveCursor }: SyncContext): Promise<SyncOutcome> {
+  const config = m365ConfigSchema.parse(rawConfig);
+  const client = new GraphClient(new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, now: () => Date.now() }));
+  const getPage: GetPage = async (url) => (await client.json<never>(url)) ?? {};
+  const summarize = llmSummarizer("chat");
+  const progress = itemProgress(rawCursor, saveCursor);
 
-  // There is nothing to check against Microsoft before the owner signs in; the sign-in itself proves the tenant and client.
-  async validate(_secret, raw) {
-    const config = teamsConfigSchema.parse(raw);
-    return { label: config.upn ?? config.tenantId };
-  },
+  let cursor: TeamsCursor = readTeamsCursor(rawCursor, now);
+  const { candidates, complete } = await listCandidates(cursor, getPage);
+  if (!complete) console.error("teams sync: more active chats than one run walks; the oldest wait for a later run");
 
-  async sync({ config: rawConfig, secret, cursor: rawCursor, mirror, now, patchSecret, saveCursor }) {
-    const config = teamsConfigSchema.parse(rawConfig);
-    const client = new GraphClient(new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, graphScope: M365_SCOPES.teams.graph, now: () => Date.now() }));
-    const getPage: GetPage = async (url) => (await client.json<never>(url)) ?? {};
-    const summarize = llmSummarizer("chat");
-    const progress = itemProgress(rawCursor, saveCursor);
-
-    let cursor: TeamsCursor = readTeamsCursor(rawCursor, now);
-    const { candidates, complete } = await listCandidates(cursor, getPage);
-    if (!complete) console.error("teams sync: more active chats than one run walks; the oldest wait for a later run");
-
-    const tally: Record<"created" | "updated" | "removed", number> = { created: 0, updated: 0, removed: 0 };
-    let days = 0;
-    let handledAll = complete;
-    for (const { chat, previewAt } of candidates) {
-      // A chat that was started is finished, so its mark never sits halfway through its days.
-      if (days >= MAX_ITEMS_PER_RUN) {
-        handledAll = false;
-        break;
-      }
-      const mark = cursor.chats[chat.id] ?? cursor.since;
-      let changedMessages: GraphChatMessage[] = [];
-      try {
-        const changed = await listChanged(chat.id, mark, getPage);
-        if (changed.truncated) console.error("teams sync: a chat changed more than one run reads; its oldest changes are not mirrored", chat.id);
-        for (const day of changedDays(changed.messages)) {
-          days++;
-          const externalId = `teams:${chat.id}:${day}`;
-          const result = await progress.run({ ...cursor }, externalId, async (): Promise<MirrorResult | "removed" | null> => {
-            const messages = await listDay(chat.id, day, getPage);
-            // An empty answer (a 404, a lagging replica) says nothing about the day, so it must not remove the note.
-            if (messages.length === 0) return null;
-            const transcript = dayTranscript(messages);
-            // Every readable message of the day was deleted: the deleted words must not stay in the brain.
-            if (!transcript) return (await mirror.remove(externalId)) ? "removed" : null;
-            const version = await sha256Hex(transcript.text);
-            const prior = await mirror.version(externalId);
-            if (prior === version) return "unchanged";
-            const tags = noteTags(chat);
-            const firstSave = prior === null;
-            if (firstSave) {
-              const decision = await triageChat({ ...triageContext(chat, config.upn), day, humanMessages: transcript.humanMessages, transcript: transcript.text }, config.chat, decisionModel());
-              if (!decision.keep) return null;
-              if (decision.category) tags.push(`chat:${decision.category}`);
-            }
-            const title = noteTitle(chat, config.upn, day);
-            const summary = await summarizeMail({ subject: title, body: transcript.text, original: transcript.text }, summarize);
-            return mirror.upsert({
-              externalId,
-              version,
-              title,
-              content: buildTeamsNote({ chat, upn: config.upn, day, summary, transcript: transcript.text }),
-              original: transcript.text,
-              externalUrl: chat.webUrl ?? null,
-              locator: { chatId: chat.id },
-              tags,
-              createdAt: transcript.firstAt <= now ? transcript.firstAt : undefined,
-            });
+  const tally: Record<"created" | "updated" | "removed", number> = { created: 0, updated: 0, removed: 0 };
+  let days = 0;
+  let handledAll = complete;
+  for (const { chat, previewAt } of candidates) {
+    // A chat that was started is finished, so its mark never sits halfway through its days.
+    if (days >= MAX_ITEMS_PER_RUN) {
+      handledAll = false;
+      break;
+    }
+    const mark = cursor.chats[chat.id] ?? cursor.since;
+    let changedMessages: GraphChatMessage[] = [];
+    try {
+      const changed = await listChanged(chat.id, mark, getPage);
+      if (changed.truncated) console.error("teams sync: a chat changed more than one run reads; its oldest changes are not mirrored", chat.id);
+      for (const day of changedDays(changed.messages)) {
+        days++;
+        const externalId = `teams:${chat.id}:${day}`;
+        const result = await progress.run({ ...cursor }, externalId, async (): Promise<MirrorResult | "removed" | null> => {
+          const messages = await listDay(chat.id, day, getPage);
+          // An empty answer (a 404, a lagging replica) says nothing about the day, so it must not remove the note.
+          if (messages.length === 0) return null;
+          const transcript = dayTranscript(messages);
+          // Every readable message of the day was deleted: the deleted words must not stay in the brain.
+          if (!transcript) return (await mirror.remove(externalId)) ? "removed" : null;
+          const version = await sha256Hex(transcript.text);
+          const prior = await mirror.version(externalId);
+          if (prior === version) return "unchanged";
+          const tags = noteTags(chat);
+          const firstSave = prior === null;
+          if (firstSave) {
+            const decision = await triageChat({ ...triageContext(chat, config.upn), day, humanMessages: transcript.humanMessages, transcript: transcript.text }, config.chat, decisionModel());
+            if (!decision.keep) return null;
+            if (decision.category) tags.push(`chat:${decision.category}`);
+          }
+          const title = noteTitle(chat, config.upn, day);
+          const summary = await summarizeMail({ subject: title, body: transcript.text, original: transcript.text }, summarize);
+          return mirror.upsert({
+            externalId,
+            version,
+            title,
+            content: buildTeamsNote({ chat, upn: config.upn, day, summary, transcript: transcript.text }),
+            original: transcript.text,
+            externalUrl: chat.webUrl ?? null,
+            locator: { chatId: chat.id },
+            tags,
+            createdAt: transcript.firstAt <= now ? transcript.firstAt : undefined,
           });
-          if (result === "created" || result === "updated" || result === "removed") tally[result]++;
-        }
-        // Only a chat read to the end moves past its changes; a refusal halfway leaves the rest for the preview mark.
-        changedMessages = changed.messages;
-      } catch (error) {
-        if (!refusesChat(error)) throw error;
-        console.error("teams sync: Graph refuses to read a chat; skipping it", chat.id, error instanceof Error ? error.message : error);
+        });
+        if (result === "created" || result === "updated" || result === "removed") tally[result]++;
       }
-      // The preview time is in the mark too, so a chat whose changes read back empty still leaves the candidates.
-      const next = changedMessages.reduce((m, msg) => latestTime(m, msg.lastModifiedDateTime), latestTime(mark, new Date(previewAt).toISOString()));
-      cursor = { ...cursor, chats: { ...cursor.chats, [chat.id]: next } };
+      // Only a chat read to the end moves past its changes; a refusal halfway leaves the rest for the preview mark.
+      changedMessages = changed.messages;
+    } catch (error) {
+      if (!refusesChat(error)) throw error;
+      console.error("teams sync: Graph refuses to read a chat; skipping it", chat.id, error instanceof Error ? error.message : error);
     }
+    // The preview time is in the mark too, so a chat whose changes read back empty still leaves the candidates.
+    const next = changedMessages.reduce((m, msg) => latestTime(m, msg.lastModifiedDateTime), latestTime(mark, new Date(previewAt).toISOString()));
+    cursor = { ...cursor, chats: { ...cursor.chats, [chat.id]: next } };
+  }
 
-    if (handledAll && candidates.length > 0) {
-      const since = new Date(Math.max(...candidates.map((c) => c.previewAt))).toISOString();
-      cursor = { since, chats: Object.fromEntries(Object.entries(cursor.chats).filter(([, mark]) => Date.parse(mark) > Date.parse(since))) };
-    }
-    return { cursor: { ...cursor }, ...tally };
-  },
-};
+  if (handledAll && candidates.length > 0) {
+    const since = new Date(Math.max(...candidates.map((c) => c.previewAt))).toISOString();
+    cursor = { since, chats: Object.fromEntries(Object.entries(cursor.chats).filter(([, mark]) => Date.parse(mark) > Date.parse(since))) };
+  }
+  return { cursor: { ...cursor }, ...tally };
+}

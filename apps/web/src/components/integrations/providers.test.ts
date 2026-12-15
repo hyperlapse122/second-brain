@@ -26,7 +26,7 @@ describe("credentialPayload", () => {
   });
 
   it("sends no secret for Microsoft sign-in, even if one was typed before switching provider", () => {
-    expect(credentialPayload(PROVIDERS.teams.credential, values)).toEqual({ secret: "", config: { tenantId: "contoso", clientId: "app-id" } });
+    expect(credentialPayload(PROVIDERS.m365.credential, values)).toEqual({ secret: "", config: { tenantId: "contoso", clientId: "app-id" } });
   });
 
   it("starts IMAP on Gmail's server", () => {

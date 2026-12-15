@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { toBase64Url } from "../lib/crypto.ts";
-import type { M365Provider } from "../../shared/enums.ts";
 import { mailPolicySchema } from "./mail/policy.ts";
 import { chatPolicySchema } from "./teams-triage.ts";
 import type { PatchSecret } from "./secret.ts";
@@ -15,7 +14,7 @@ export class SigninRequiredError extends Error {
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 
-/** Plain `integrations.config` of a Microsoft 365 row. There is no secret in it. */
+/** Plain `integrations.config` of a Microsoft 365 row: one sign-in, with a policy for each source it feeds. There is no secret in it. */
 export const m365ConfigSchema = z.object({
   /** A directory GUID or a verified domain. */
   tenantId: z
@@ -30,9 +29,9 @@ export const m365ConfigSchema = z.object({
   upn: z.string().optional(),
   label: z.string().default(""),
   mail: mailPolicySchema.prefault({}),
+  chat: chatPolicySchema.prefault({}),
 });
 export type M365Config = z.infer<typeof m365ConfigSchema>;
-export const teamsConfigSchema = m365ConfigSchema.omit({ mail: true }).extend({ chat: chatPolicySchema.prefault({}) });
 
 export const m365TokensSchema = z.object({ refreshToken: z.string(), accessToken: z.string(), expiresAt: z.number(), scope: z.string() });
 
@@ -47,31 +46,35 @@ export type M365Secret = z.infer<typeof m365SecretSchema>;
 export const parseM365Secret = (plain: string): M365Secret => (plain ? m365SecretSchema.parse(JSON.parse(plain)) : {});
 export const serializeM365Secret = (secret: M365Secret): string => JSON.stringify(secret);
 
-interface M365Scopes {
+/** The Graph permissions every Microsoft source on the row needs: the mailbox and the Teams chats. */
+const GRAPH_SCOPES = "User.Read Mail.Read Chat.Read";
+
+/**
+ * One authorize request asks consent for everything the row reads: Graph (mail and chats), Azure RMS, and the MIP sync
+ * service.
+ */
+export const M365_SCOPES = {
   /** What the authorize request asks consent for. */
-  login: string;
+  login: `openid profile offline_access ${GRAPH_SCOPES} https://aadrm.com/user_impersonation https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read`,
   /**
    * What the code redemption asks for. Entra refuses a token request whose scopes span several resources, so it names
    * Graph alone; the consent the authorize step granted for other resources stays on the refresh token.
    */
-  redeem: string;
+  redeem: `openid profile offline_access ${GRAPH_SCOPES}`,
   /** What a refresh asks for to get a Graph access token. */
-  graph: string;
-}
+  graph: `${GRAPH_SCOPES} offline_access`,
+} as const;
 
-export const M365_SCOPES: Record<M365Provider, M365Scopes> = {
-  // One authorize request also asks consent for Azure RMS and the MIP sync service; the token it returns is for Graph.
-  m365: {
-    login: "openid profile offline_access User.Read Mail.Read https://aadrm.com/user_impersonation https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read",
-    redeem: "openid profile offline_access User.Read Mail.Read",
-    graph: "User.Read Mail.Read offline_access",
-  },
-  teams: {
-    login: "openid profile offline_access User.Read Chat.Read",
-    redeem: "openid profile offline_access User.Read Chat.Read",
-    graph: "User.Read Chat.Read offline_access",
-  },
-};
+const GRAPH_RESOURCE = "https://graph.microsoft.com/";
+/** The OpenID scopes Entra may leave out of a token's `scope`; they say nothing about what Graph lets the token read. */
+const OIDC_SCOPES = new Set(["openid", "profile", "email", "offline_access"]);
+const scopeSet = (scope: string) => new Set(scope.toLowerCase().split(/\s+/).filter(Boolean).map((s) => (s.startsWith(GRAPH_RESOURCE) ? s.slice(GRAPH_RESOURCE.length) : s)));
+
+/** Whether a token granted `granted` can do everything `wanted` asks, ignoring the OpenID scopes. */
+export function coversScopes(granted: string, wanted: string): boolean {
+  const have = scopeSet(granted);
+  return [...scopeSet(wanted)].every((s) => OIDC_SCOPES.has(s) || have.has(s));
+}
 /** Entra v2 refresh tokens are multi-resource: a refresh with one resource's scope returns that resource's token. */
 export const MIP_SCOPES = {
   "https://aadrm.com": "https://aadrm.com/user_impersonation",
@@ -80,7 +83,7 @@ export const MIP_SCOPES = {
 
 const EXPIRY_SKEW_MS = 60_000;
 /** Entra errors that only a fresh interactive login can fix. */
-const SIGNIN_ERRORS = new Set(["invalid_grant", "interaction_required"]);
+const SIGNIN_ERRORS = new Set(["invalid_grant", "interaction_required", "consent_required"]);
 
 export const authorityUrl = (tenantId: string, endpoint: "authorize" | "token") =>
   `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/${endpoint}`;
@@ -117,8 +120,6 @@ export interface M365TokenDeps {
   /** The decrypted secret this run read. */
   secret: M365Secret;
   patch: PatchSecret;
-  /** The Graph scope a refresh asks for: `M365_SCOPES[provider].graph`. */
-  graphScope: string;
   now: () => number;
   fetchImpl?: typeof fetch;
 }
@@ -134,17 +135,23 @@ export class M365Tokens {
     this.secret = deps.secret;
   }
 
-  /** A Graph access token, refreshed when it is within a minute of expiry or when `force` says Graph refused it. */
+  /**
+   * A Graph access token, refreshed when it is within a minute of expiry, when `force` says Graph refused it, or when it
+   * lacks a scope the row needs now (a login from before mail and chats shared one row). Consent is per user and app,
+   * not per token, so a refresh can widen the scopes without a new login as long as the account consented to them.
+   */
   async graph(force = false): Promise<string> {
     const tokens = this.secret.tokens;
     if (!tokens) throw new SigninRequiredError();
-    if (!force && tokens.expiresAt - EXPIRY_SKEW_MS > this.deps.now()) return tokens.accessToken;
-    const issued = await requestToken(this.deps.config, { grant_type: "refresh_token", refresh_token: tokens.refreshToken, scope: this.deps.graphScope }, this.deps.fetchImpl);
+    const covered = coversScopes(tokens.scope, M365_SCOPES.graph);
+    if (!force && covered && tokens.expiresAt - EXPIRY_SKEW_MS > this.deps.now()) return tokens.accessToken;
+    const issued = await requestToken(this.deps.config, { grant_type: "refresh_token", refresh_token: tokens.refreshToken, scope: M365_SCOPES.graph }, this.deps.fetchImpl);
     const next = {
       refreshToken: issued.refresh_token ?? tokens.refreshToken,
       accessToken: issued.access_token,
       expiresAt: this.deps.now() + issued.expires_in * 1000,
-      scope: issued.scope ?? tokens.scope,
+      // A reply without `scope` granted what was asked (RFC 6749 §5.1).
+      scope: issued.scope ?? M365_SCOPES.graph,
     };
     const stored = parseM365Secret(
       await this.deps.patch((current) => {
@@ -156,6 +163,9 @@ export class M365Tokens {
     );
     this.secret = stored;
     if (!stored.tokens) throw new SigninRequiredError();
+    // Entra issued this run a token without a scope the row needs: only a new login can ask the account to consent to it.
+    // A token another run stored is not judged here; if it lacks a scope, the next call refreshes again.
+    if (stored.tokens.accessToken === next.accessToken && !coversScopes(next.scope, M365_SCOPES.graph)) throw new SigninRequiredError("Microsoft 365 권한이 부족합니다. 메일과 Teams 채팅을 함께 읽도록 다시 로그인하세요.");
     return stored.tokens.accessToken;
   }
 

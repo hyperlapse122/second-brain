@@ -15,12 +15,13 @@ import { loadProvider, type ProviderName } from "./registry.ts";
 import { patchIntegrationSecret } from "./secret.ts";
 import { applyChatPolicyPatch, readChatPolicy, type ChatPolicy, type ChatPolicyPatch } from "./teams-triage.ts";
 import type { MailSource, SourceContext } from "./types.ts";
-import { isChatSource, isMailSource } from "../../shared/enums.ts";
+import { hasChatPolicy, isMailSource } from "../../shared/enums.ts";
 
 export type IntegrationView = Omit<Integration, "secretEnc" | "cursor" | "config" | "oauthState"> & {
   config: Record<string, string | number | boolean | null>;
   /** The triage and attachment policy of a mail integration (IMAP, Microsoft 365); null for other sources. */
   mail: MailPolicy | null;
+  /** The Teams chat policy of a Microsoft 365 integration; null for other sources. */
   chat: ChatPolicy | null;
 };
 
@@ -30,7 +31,7 @@ const view = ({ secretEnc: _secret, cursor: _cursor, oauthState: _state, config,
     ...rest,
     config: plain as IntegrationView["config"],
     mail: isMailSource(rest.provider) ? readMailPolicy(config) : null,
-    chat: isChatSource(rest.provider) ? readChatPolicy(config) : null,
+    chat: hasChatPolicy(rest.provider) ? readChatPolicy(config) : null,
   };
 };
 
@@ -93,7 +94,7 @@ export async function updateIntegration(access: Access, id: string, patch: Integ
   const name = patch.name?.trim();
   if (patch.name !== undefined && !name) throw invalid("The name cannot be empty");
   if (patch.mail && !isMailSource(row.provider)) throw invalid(`${row.provider} has no mail policy`);
-  if (patch.chat && !isChatSource(row.provider)) throw invalid(`${row.provider} has no chat policy`);
+  if (patch.chat && !hasChatPolicy(row.provider)) throw invalid(`${row.provider} has no chat policy`);
   const mail = patch.mail ? applyMailPolicyPatch(readMailPolicy(row.config), patch.mail) : null;
   const chat = patch.chat ? applyChatPolicyPatch(readChatPolicy(row.config), patch.chat) : null;
   const policies = [mail && (["$.mail", mail] as const), chat && (["$.chat", chat] as const)].filter((p) => p !== null);

@@ -11,9 +11,9 @@ vi.mock("./mail/context.ts", () => ({
   decisionModel: () => (decider.run ? { run: decider.run } : undefined),
 }));
 
-const { provider } = await import("./teams.ts");
+const { syncChats } = await import("./teams.ts");
 
-const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: Date.now() + 3_600_000, scope: "s" } });
+const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: Date.now() + 3_600_000, scope: "User.Read Mail.Read Chat.Read" } });
 const config = { tenantId: "7b5f3fb3-fa67-4870-aa34-d9dfa4e18bad", clientId: "6d9c8f47-81f2-4b7f-a4e9-548c3c837f79", upn: "me@x.com" };
 const NOW = Date.parse("2026-12-10T00:00:00Z");
 
@@ -75,7 +75,7 @@ async function run(store: { cursor: Record<string, unknown> }, mirror: ReturnTyp
     patchSecret: async () => secret,
     saveCursor: async (cursor) => void (store.cursor = cursor),
   };
-  const outcome = await provider.sync(ctx);
+  const outcome = await syncChats(ctx);
   store.cursor = outcome.cursor;
   return outcome;
 }

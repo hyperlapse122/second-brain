@@ -13,7 +13,7 @@ const { chat } = await import("@tanstack/ai");
 const { db } = await import("../db/client.ts");
 const { normalizeTags } = await import("./notes.ts");
 const { searchVectors, upsertNoteVectors } = await import("./vectors.ts");
-const { enrichNote, toSuggestion } = await import("./enrich.ts");
+const { enrichNote, toSuggestion, trustOf } = await import("./enrich.ts");
 
 const options = [
   { id: "pj_imap", kind: "project" as const, name: "imap-mcp" },
@@ -117,5 +117,16 @@ describe("enrichNote tag instructions", () => {
     };
     expect(request.messages[0]!.content).toContain(`Tags: ${ONE_SCRIPT_RULE}`);
     expect(request.outputSchema.shape.tags.meta()?.description).toBe(`Two to five lowercase topical tags without '#'. ${ONE_SCRIPT_RULE}`);
+  });
+});
+
+describe("trustOf", () => {
+  it("gives every mirrored note, Teams chats included, no tools, since other people wrote it", () => {
+    for (const source of ["m365", "teams", "imap", "notion", "ical", "email", "review"]) expect(trustOf({ source })).toBe("untrusted");
+  });
+
+  it("trusts the owner's dashboard capture and gives an agent's note web pages only", () => {
+    expect(trustOf({ source: "web" })).toBe("owner");
+    expect(trustOf({ source: "mcp" })).toBe("delegated");
   });
 });

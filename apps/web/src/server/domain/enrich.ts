@@ -3,8 +3,8 @@ import { and, desc, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { fastModel, hasLlm } from "../ai/llm.ts";
 import { db } from "../db/client.ts";
-import { INTEGRATION_PROVIDERS, NOTE_KINDS, containers, links, notes, type Container, type Note, type Suggestion } from "../db/schema.ts";
-import { isMailSource } from "../../shared/enums.ts";
+import { NOTE_KINDS, containers, links, notes, type Container, type Note, type Suggestion } from "../db/schema.ts";
+import { INTEGRATION_NOTE_SOURCES, isMailSource } from "../../shared/enums.ts";
 import { readMailOriginal } from "../integrations/mail/original.ts";
 import { replaceNoteSources, type CollectedSource } from "../tools/sources.ts";
 import { openToolkit } from "../tools/toolkit.ts";
@@ -37,9 +37,9 @@ const CRON_BUDGET_MS = 5 * 60_000;
  */
 type Trust = "owner" | "delegated" | "untrusted";
 
-const UNTRUSTED_SOURCES: ReadonlySet<string> = new Set([...INTEGRATION_PROVIDERS, "email", "review"]);
+const UNTRUSTED_SOURCES: ReadonlySet<string> = new Set([...INTEGRATION_NOTE_SOURCES, "email", "review"]);
 
-function trustOf(note: Pick<Note, "source">): Trust {
+export function trustOf(note: Pick<Note, "source">): Trust {
   if (note.source === "web") return "owner";
   return UNTRUSTED_SOURCES.has(note.source) ? "untrusted" : "delegated";
 }

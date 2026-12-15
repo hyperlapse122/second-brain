@@ -71,7 +71,7 @@ export function registerManageTools({ access, tool }: ToolContext): void {
     "list_integrations",
     {
       title: "List integrations",
-      description: "List connected external sources (Notion, iCal feeds, IMAP and Microsoft 365 mailboxes) that mirror into notes: provider, target workspace, status, last sync, and last error. Owner-only. Credentials are never returned.",
+      description: "List connected external sources (Notion, iCal feeds, IMAP mailboxes, and Microsoft 365 sign-ins that mirror Outlook mail and Teams chats) that mirror into notes: provider, target workspace, status, last sync, and last error. Owner-only. Credentials are never returned.",
       input: z.object({}),
       manage: true,
     },
@@ -88,7 +88,7 @@ export function registerManageTools({ access, tool }: ToolContext): void {
     {
       title: "Connect an integration",
       description:
-        "Connect an external source that mirrors into notes of one workspace: notion (secret = integration token), ical (secret = the feed URL), imap (secret = the mailbox password; config needs host, port, username), m365 (Microsoft 365 / Outlook mail; no secret, config needs tenantId and clientId; the row starts as signin and the owner presses 로그인 in the dashboard), or teams (Teams chats, one note per chat per day; same setup as m365 with its own login). Owner-only. The credential is passed in this tool call's arguments, so it appears in the conversation transcript; only call this when the user has chosen to hand it over. The credential is validated against the live service before saving. Run sync_integration afterward for a first import (m365: after the owner signs in).",
+        "Connect an external source that mirrors into notes of one workspace: notion (secret = integration token), ical (secret = the feed URL), imap (secret = the mailbox password; config needs host, port, username), or m365 (Microsoft 365: one sign-in mirrors Outlook mail and Teams chats, one note per chat per day; no secret, config needs tenantId and clientId; the row starts as signin and the owner presses 로그인 in the dashboard). Owner-only. The credential is passed in this tool call's arguments, so it appears in the conversation transcript; only call this when the user has chosen to hand it over. The credential is validated against the live service before saving. Run sync_integration afterward for a first import (m365: after the owner signs in).",
       input: z.object({
         provider: z.enum(INTEGRATION_PROVIDERS),
         name: z.string().trim().max(80).default("").describe("Display name; empty uses the account label."),
@@ -112,7 +112,7 @@ export function registerManageTools({ access, tool }: ToolContext): void {
     {
       title: "Rename an integration or change its mail or chat triage",
       description:
-        "Change an integration's display name and, for imap and m365 mailboxes, its mail policy, and for teams chats, its chat policy. Owner-only. Only the fields you pass change. triage.mode is heuristic (skip mail that looks automated) or model (a Cloudflare Clef decision model decides, with triage.model clef-flash, clef, or clef-2; triage.instructions says in the owner's words what is worth keeping; a mail is kept when the model's probability reaches triage.threshold, 0 to 1). attachments turns reading attachments into the note on or off. chat.triage takes the same fields for a teams integration, with mode model (the default: the decision model skips days that hold only small talk; a day is kept when its probability reaches triage.threshold), heuristic (skip days that only bots or apps wrote), or all (keep every day that has a message). A day is judged once, when its note would be created. list_integrations shows the current policies.",
+        "Change an integration's display name and, for imap and m365 rows, its mail policy, and for m365 rows, its Teams chat policy. Owner-only. Only the fields you pass change. triage.mode is heuristic (skip mail that looks automated) or model (a Cloudflare Clef decision model decides, with triage.model clef-flash, clef, or clef-2; triage.instructions says in the owner's words what is worth keeping; a mail is kept when the model's probability reaches triage.threshold, 0 to 1). attachments turns reading attachments into the note on or off. chat.triage takes the same fields for an m365 integration's Teams chats, with mode model (the default: the decision model skips days that hold only small talk; a day is kept when its probability reaches triage.threshold), heuristic (skip days that only bots or apps wrote), or all (keep every day that has a message). A day is judged once, when its note would be created. list_integrations shows the current policies.",
       input: z.object({ id: z.string(), name: z.string().trim().min(1).max(80).optional() }).extend({ mail: mailPolicyPatchSchema.optional(), chat: chatPolicyPatchSchema.optional() }),
       manage: true,
       write: true,
