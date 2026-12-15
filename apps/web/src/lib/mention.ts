@@ -1,7 +1,6 @@
 /**
  * The pure half of the `@` mention input: where the trigger sits, what a pick does to the text, which candidates
- * survive a query, how a mention reads as a link, and what a key does to the open menu. No React and no queries, so
- * every rule here is unit tested.
+ * survive a query, and what a key does to the open menu. No React and no queries, so every rule here is unit tested.
  */
 
 interface MentionItemBase {
@@ -189,20 +188,6 @@ export function mentionKeyAction(event: MentionKeyEvent, rowCount: number): Ment
     default:
       return null;
   }
-}
-
-const escapeLabel = (label: string): string => label.replace(/[\\[\]]/g, "\\$&");
-
-/** Where a mention points: a note, a PARA container, or a workspace's scope, each a route of the dashboard. */
-function hrefOf(item: MentionItem): string {
-  if (item.kind === "note") return `/notes/${item.id}`;
-  if (item.kind === "container") return `/para/${item.id}`;
-  return `/?ws=${item.slug}`;
-}
-
-/** The Markdown a pick writes into a body or a question: `[label](href)`, brackets in the label escaped. */
-export function mentionLink(item: MentionItem): string {
-  return `[${escapeLabel(item.label)}](${hrefOf(item)})`;
 }
 
 /**

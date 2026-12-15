@@ -5,7 +5,6 @@ import {
   groupMentionItems,
   MAX_MENTION_QUERY,
   mentionKeyAction,
-  mentionLink,
   namedContainerOnly,
   type MentionItem,
   type MentionKeyEvent,
@@ -147,21 +146,6 @@ describe("groupMentionItems", () => {
 
   it("drops groups nothing matched and every item no query matched", () => {
     expect(groupMentionItems([workspace("개인")], "없음")).toEqual([]);
-  });
-});
-
-const NOTE_ID = "n_0123456789abcdefghjkmn";
-const CONTAINER_ID = "pj_0123456789abcdefghjkmn";
-
-describe("mentionLink", () => {
-  it("writes one link shape per kind", () => {
-    expect(mentionLink({ kind: "note", id: NOTE_ID, label: "주간 회의", workspaceId: "ws_a" })).toBe(`[주간 회의](/notes/${NOTE_ID})`);
-    expect(mentionLink({ kind: "container", id: CONTAINER_ID, label: "새 웹", workspaceId: "ws_a" })).toBe(`[새 웹](/para/${CONTAINER_ID})`);
-    expect(mentionLink({ kind: "workspace", id: "ws_1", slug: "work", label: "회사", color: "violet" })).toBe("[회사](/?ws=work)");
-  });
-
-  it("escapes brackets in the label", () => {
-    expect(mentionLink({ kind: "note", id: NOTE_ID, label: "웹 [초안]", workspaceId: "ws_a" })).toBe(`[웹 \\[초안\\]](/notes/${NOTE_ID})`);
   });
 });
 

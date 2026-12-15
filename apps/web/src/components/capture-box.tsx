@@ -10,10 +10,11 @@ import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
 import { CONTAINER_KIND_LABEL } from "@/lib/labels";
-import { mentionLink, type MentionItem } from "@/lib/mention";
+import type { MentionItem } from "@/lib/mention";
 import { containersQuery } from "@/lib/queries";
 import { useCapture } from "@/lib/use-capture";
 import { useWorkspaceScope } from "@/lib/workspace";
+import { mentionLink } from "@/shared/mention-links";
 
 export function CaptureBox() {
   const { workspaces, current } = useWorkspaceScope();

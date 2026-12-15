@@ -21,7 +21,7 @@ import {
 } from "../domain/notes.ts";
 import { reconcileNote } from "../domain/rewrite.ts";
 import { MAX_RECONCILE_CHARS } from "../../shared/limits.ts";
-import { noteRefIds } from "../../shared/note-refs.ts";
+import { noteRefIds } from "../../shared/mention-links.ts";
 import { ownerOnly } from "./middleware.ts";
 import { toRow } from "./rows.ts";
 

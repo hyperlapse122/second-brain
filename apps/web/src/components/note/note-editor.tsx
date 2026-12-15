@@ -14,10 +14,10 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { mentionLink } from "@/lib/mention";
 import { invalidateNotes, noteQuery } from "@/lib/queries";
 import type { getNoteFn } from "@/server/fns/notes";
 import { updateNoteFn } from "@/server/fns/notes";
+import { mentionLink } from "@/shared/mention-links";
 
 type EditableNote = Pick<Awaited<ReturnType<typeof getNoteFn>>["note"], "id" | "version" | "title" | "content" | "summary" | "highlights">;
 

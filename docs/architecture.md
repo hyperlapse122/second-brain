@@ -102,7 +102,9 @@ Building a Second Brain method:
   name goes into the instruction, and an instruction that is only that name moves the note without a model call; a
   note pick links at once. The editor offers notes and writes `[title](/notes/<id>)`. Ask also writes
   `[name](/para/<id>)` and `[name](/?ws=<slug>)`, which its `recall` tool reads as `container` and `workspace` (the
-  page's workspace scope still wins). A note link in a body becomes a one-way `relates_to` from the note being
+  page's workspace scope still wins). `shared/mention-links.ts` holds the one grammar that writes and reads these
+  links; an image `![alt](…)` with the same href is a picture, so it is neither shown as a mention nor made a relation.
+  A note link in a body becomes a one-way `relates_to` from the note being
   written, on save, only in `captureNoteFn` and `updateNoteFn`; removing the link never unlinks. The menu never
   creates anything, so an unknown name stays text. Notes come from `listMentionNotesFn`, a `LIKE` on title and content
   that avoids recall's embedding on each keystroke. MCP is untouched, and the domain `captureNote` and `updateNote`

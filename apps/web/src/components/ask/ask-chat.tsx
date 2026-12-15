@@ -22,10 +22,9 @@ import {
 } from "@/components/ui/message-scroller";
 import { Spinner } from "@/components/ui/spinner";
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
-import { mentionLink } from "@/lib/mention";
 import { useCapture } from "@/lib/use-capture";
 import { useWorkspaceScope } from "@/lib/workspace";
-import { splitMentionLinks, withoutMentionLinks } from "@/shared/mention-links";
+import { mentionLink, splitMentionLinks, withoutMentionLinks } from "@/shared/mention-links";
 import { MemoryChange, isWriteTool, type Approval, type ToolCall } from "./memory-change";
 
 const SUGGESTIONS = ["이번 주에 내가 내린 결정은?", "진행 중인 프로젝트의 다음 할 일 정리해 줘", "최근에 기록한 아이디어 중 이어갈 만한 건?"];
