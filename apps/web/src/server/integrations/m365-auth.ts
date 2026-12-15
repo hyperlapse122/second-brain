@@ -47,7 +47,7 @@ export const parseM365Secret = (plain: string): M365Secret => (plain ? m365Secre
 export const serializeM365Secret = (secret: M365Secret): string => JSON.stringify(secret);
 
 /** The Graph permissions every Microsoft source on the row needs: the mailbox and the Teams chats. */
-const GRAPH_SCOPES = "User.Read Mail.Read Chat.Read";
+const GRAPH_SCOPES = "User.Read Mail.Read Chat.Read Calendars.Read";
 
 /**
  * One authorize request asks consent for everything the row reads: Graph (mail and chats), Azure RMS, and the MIP sync
@@ -165,7 +165,7 @@ export class M365Tokens {
     if (!stored.tokens) throw new SigninRequiredError();
     // Entra issued this run a token without a scope the row needs: only a new login can ask the account to consent to it.
     // A token another run stored is not judged here; if it lacks a scope, the next call refreshes again.
-    if (stored.tokens.accessToken === next.accessToken && !coversScopes(next.scope, M365_SCOPES.graph)) throw new SigninRequiredError("Microsoft 365 권한이 부족합니다. 메일과 Teams 채팅을 함께 읽도록 다시 로그인하세요.");
+    if (stored.tokens.accessToken === next.accessToken && !coversScopes(next.scope, M365_SCOPES.graph)) throw new SigninRequiredError("Microsoft 365 권한이 부족합니다. 메일, Teams 채팅, 일정을 함께 읽도록 다시 로그인하세요.");
     return stored.tokens.accessToken;
   }
 

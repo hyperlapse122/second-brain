@@ -4,6 +4,7 @@ import type { Mirror } from "./mirror.ts";
 import type { SyncContext } from "./types.ts";
 
 vi.mock("./mail/context.ts", () => ({ mailContext: () => ({}) }));
+vi.mock("./outlook-ical-feed.ts", () => ({ hasOutlookIcalFeed: async () => false }));
 vi.mock("./mail/pipeline.ts", () => ({
   parseMail: vi.fn(async () => ({})),
   captureMail: vi.fn(async () => ({ title: "t", content: "c", original: "o", tags: ["email"], sentAt: null })),
@@ -16,7 +17,7 @@ const messages = [
   { id: "A", internetMessageId: "<a@x>", receivedDateTime: STAMP },
   { id: "B", internetMessageId: "<b@x>", receivedDateTime: "2026-12-01T00:00:01Z" },
 ];
-const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: Date.now() + 3_600_000, scope: "User.Read Mail.Read Chat.Read" } });
+const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: Date.now() + 3_600_000, scope: "User.Read Mail.Read Chat.Read Calendars.Read" } });
 const config = { tenantId: "7b5f3fb3-fa67-4870-aa34-d9dfa4e18bad", clientId: "6d9c8f47-81f2-4b7f-a4e9-548c3c837f79" };
 
 /** Graph, where reading message A's MIME never returns: the isolate dies there (out of memory) and the run is lost. */
