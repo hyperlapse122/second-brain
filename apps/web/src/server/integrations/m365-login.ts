@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { eq, sql } from "drizzle-orm";
 import { db } from "../db/client.ts";
-import { integrations, type Integration } from "../db/schema.ts";
+import { integrations, workspaces, type Integration } from "../db/schema.ts";
 import { assertFullAccess, type Access } from "../domain/access.ts";
 import { invalid, notFound } from "../domain/errors.ts";
 import { isM365Provider, type M365Provider } from "../../shared/enums.ts";
@@ -39,6 +39,18 @@ export async function startM365Login(access: Access, id: string, origin: string)
   return {
     authorizationUrl: buildAuthorizeUrl({ tenantId: config.tenantId, clientId: config.clientId, redirectUri, state, challenge: await pkceChallenge(verifier), scope: M365_SCOPES[row.provider].login, ...(config.upn ? { loginHint: config.upn } : {}) }),
   };
+}
+
+/** The slug of the workspace owning the sign-in that `state` started. Read it before `finishM365Login` claims the state, so a failed sign-in can still land on its own workspace. */
+export async function workspaceSlugForOAuthState(access: Access, state: string): Promise<string | null> {
+  assertManage(access);
+  const row = await db()
+    .select({ slug: workspaces.slug })
+    .from(integrations)
+    .innerJoin(workspaces, eq(workspaces.id, integrations.workspaceId))
+    .where(eq(integrations.oauthState, state))
+    .get();
+  return row?.slug ?? null;
 }
 
 /**

@@ -27,13 +27,16 @@ import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings.ind
 import { Route as AppSettingsAccountRouteImport } from './routes/_app/settings.account'
 import { Route as AppSettingsConnectionsRouteImport } from './routes/_app/settings.connections'
 import { Route as AppSettingsExportRouteImport } from './routes/_app/settings.export'
-import { Route as AppSettingsIntegrationsRouteImport } from './routes/_app/settings.integrations'
 import { Route as AppSettingsNotificationsRouteImport } from './routes/_app/settings.notifications'
 import { Route as AppSettingsTokensRouteImport } from './routes/_app/settings.tokens'
 import { Route as AppSettingsToolsRouteImport } from './routes/_app/settings.tools'
+import { Route as AppSettingsWorkspacesRouteImport } from './routes/_app/settings.workspaces'
 import { Route as ApiIntegrationOauthCallbackRouteImport } from './routes/api/integration-oauth.callback'
 import { Route as ApiMcpOauthCallbackRouteImport } from './routes/api/mcp-oauth.callback'
 import { Route as ApiMcpOauthClientMetadataRouteImport } from './routes/api/mcp-oauth.client-metadata'
+import { Route as AppSettingsWorkspaceSlugRouteImport } from './routes/_app/settings.workspace.$slug'
+import { Route as AppSettingsWorkspaceSlugIndexRouteImport } from './routes/_app/settings.workspace.$slug.index'
+import { Route as AppSettingsWorkspaceSlugIntegrationsRouteImport } from './routes/_app/settings.workspace.$slug.integrations'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -124,11 +127,6 @@ const AppSettingsExportRoute = AppSettingsExportRouteImport.update({
   path: '/export',
   getParentRoute: () => AppSettingsRoute,
 } as any)
-const AppSettingsIntegrationsRoute = AppSettingsIntegrationsRouteImport.update({
-  id: '/integrations',
-  path: '/integrations',
-  getParentRoute: () => AppSettingsRoute,
-} as any)
 const AppSettingsNotificationsRoute =
   AppSettingsNotificationsRouteImport.update({
     id: '/notifications',
@@ -143,6 +141,11 @@ const AppSettingsTokensRoute = AppSettingsTokensRouteImport.update({
 const AppSettingsToolsRoute = AppSettingsToolsRouteImport.update({
   id: '/tools',
   path: '/tools',
+  getParentRoute: () => AppSettingsRoute,
+} as any)
+const AppSettingsWorkspacesRoute = AppSettingsWorkspacesRouteImport.update({
+  id: '/workspaces',
+  path: '/workspaces',
   getParentRoute: () => AppSettingsRoute,
 } as any)
 const ApiIntegrationOauthCallbackRoute =
@@ -162,6 +165,24 @@ const ApiMcpOauthClientMetadataRoute =
     path: '/api/mcp-oauth/client-metadata',
     getParentRoute: () => rootRouteImport,
   } as any)
+const AppSettingsWorkspaceSlugRoute =
+  AppSettingsWorkspaceSlugRouteImport.update({
+    id: '/workspace/$slug',
+    path: '/workspace/$slug',
+    getParentRoute: () => AppSettingsRoute,
+  } as any)
+const AppSettingsWorkspaceSlugIndexRoute =
+  AppSettingsWorkspaceSlugIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AppSettingsWorkspaceSlugRoute,
+  } as any)
+const AppSettingsWorkspaceSlugIntegrationsRoute =
+  AppSettingsWorkspaceSlugIntegrationsRouteImport.update({
+    id: '/integrations',
+    path: '/integrations',
+    getParentRoute: () => AppSettingsWorkspaceSlugRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -178,16 +199,19 @@ export interface FileRoutesByFullPath {
   '/settings/account': typeof AppSettingsAccountRoute
   '/settings/connections': typeof AppSettingsConnectionsRoute
   '/settings/export': typeof AppSettingsExportRoute
-  '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/notifications': typeof AppSettingsNotificationsRoute
   '/settings/tokens': typeof AppSettingsTokensRoute
   '/settings/tools': typeof AppSettingsToolsRoute
+  '/settings/workspaces': typeof AppSettingsWorkspacesRoute
   '/api/integration-oauth/callback': typeof ApiIntegrationOauthCallbackRoute
   '/api/mcp-oauth/callback': typeof ApiMcpOauthCallbackRoute
   '/api/mcp-oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
   '/notes/': typeof AppNotesIndexRoute
   '/para/': typeof AppParaIndexRoute
   '/settings/': typeof AppSettingsIndexRoute
+  '/settings/workspace/$slug': typeof AppSettingsWorkspaceSlugRouteWithChildren
+  '/settings/workspace/$slug/integrations': typeof AppSettingsWorkspaceSlugIntegrationsRoute
+  '/settings/workspace/$slug/': typeof AppSettingsWorkspaceSlugIndexRoute
 }
 export interface FileRoutesByTo {
   '/consent': typeof ConsentRoute
@@ -203,16 +227,18 @@ export interface FileRoutesByTo {
   '/settings/account': typeof AppSettingsAccountRoute
   '/settings/connections': typeof AppSettingsConnectionsRoute
   '/settings/export': typeof AppSettingsExportRoute
-  '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/notifications': typeof AppSettingsNotificationsRoute
   '/settings/tokens': typeof AppSettingsTokensRoute
   '/settings/tools': typeof AppSettingsToolsRoute
+  '/settings/workspaces': typeof AppSettingsWorkspacesRoute
   '/api/integration-oauth/callback': typeof ApiIntegrationOauthCallbackRoute
   '/api/mcp-oauth/callback': typeof ApiMcpOauthCallbackRoute
   '/api/mcp-oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
   '/notes': typeof AppNotesIndexRoute
   '/para': typeof AppParaIndexRoute
   '/settings': typeof AppSettingsIndexRoute
+  '/settings/workspace/$slug/integrations': typeof AppSettingsWorkspaceSlugIntegrationsRoute
+  '/settings/workspace/$slug': typeof AppSettingsWorkspaceSlugIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -231,16 +257,19 @@ export interface FileRoutesById {
   '/_app/settings/account': typeof AppSettingsAccountRoute
   '/_app/settings/connections': typeof AppSettingsConnectionsRoute
   '/_app/settings/export': typeof AppSettingsExportRoute
-  '/_app/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/_app/settings/notifications': typeof AppSettingsNotificationsRoute
   '/_app/settings/tokens': typeof AppSettingsTokensRoute
   '/_app/settings/tools': typeof AppSettingsToolsRoute
+  '/_app/settings/workspaces': typeof AppSettingsWorkspacesRoute
   '/api/integration-oauth/callback': typeof ApiIntegrationOauthCallbackRoute
   '/api/mcp-oauth/callback': typeof ApiMcpOauthCallbackRoute
   '/api/mcp-oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
   '/_app/notes/': typeof AppNotesIndexRoute
   '/_app/para/': typeof AppParaIndexRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
+  '/_app/settings/workspace/$slug': typeof AppSettingsWorkspaceSlugRouteWithChildren
+  '/_app/settings/workspace/$slug/integrations': typeof AppSettingsWorkspaceSlugIntegrationsRoute
+  '/_app/settings/workspace/$slug/': typeof AppSettingsWorkspaceSlugIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -259,16 +288,19 @@ export interface FileRouteTypes {
     | '/settings/account'
     | '/settings/connections'
     | '/settings/export'
-    | '/settings/integrations'
     | '/settings/notifications'
     | '/settings/tokens'
     | '/settings/tools'
+    | '/settings/workspaces'
     | '/api/integration-oauth/callback'
     | '/api/mcp-oauth/callback'
     | '/api/mcp-oauth/client-metadata'
     | '/notes/'
     | '/para/'
     | '/settings/'
+    | '/settings/workspace/$slug'
+    | '/settings/workspace/$slug/integrations'
+    | '/settings/workspace/$slug/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/consent'
@@ -284,16 +316,18 @@ export interface FileRouteTypes {
     | '/settings/account'
     | '/settings/connections'
     | '/settings/export'
-    | '/settings/integrations'
     | '/settings/notifications'
     | '/settings/tokens'
     | '/settings/tools'
+    | '/settings/workspaces'
     | '/api/integration-oauth/callback'
     | '/api/mcp-oauth/callback'
     | '/api/mcp-oauth/client-metadata'
     | '/notes'
     | '/para'
     | '/settings'
+    | '/settings/workspace/$slug/integrations'
+    | '/settings/workspace/$slug'
   id:
     | '__root__'
     | '/_app'
@@ -311,16 +345,19 @@ export interface FileRouteTypes {
     | '/_app/settings/account'
     | '/_app/settings/connections'
     | '/_app/settings/export'
-    | '/_app/settings/integrations'
     | '/_app/settings/notifications'
     | '/_app/settings/tokens'
     | '/_app/settings/tools'
+    | '/_app/settings/workspaces'
     | '/api/integration-oauth/callback'
     | '/api/mcp-oauth/callback'
     | '/api/mcp-oauth/client-metadata'
     | '/_app/notes/'
     | '/_app/para/'
     | '/_app/settings/'
+    | '/_app/settings/workspace/$slug'
+    | '/_app/settings/workspace/$slug/integrations'
+    | '/_app/settings/workspace/$slug/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -462,13 +499,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsExportRouteImport
       parentRoute: typeof AppSettingsRoute
     }
-    '/_app/settings/integrations': {
-      id: '/_app/settings/integrations'
-      path: '/integrations'
-      fullPath: '/settings/integrations'
-      preLoaderRoute: typeof AppSettingsIntegrationsRouteImport
-      parentRoute: typeof AppSettingsRoute
-    }
     '/_app/settings/notifications': {
       id: '/_app/settings/notifications'
       path: '/notifications'
@@ -488,6 +518,13 @@ declare module '@tanstack/react-router' {
       path: '/tools'
       fullPath: '/settings/tools'
       preLoaderRoute: typeof AppSettingsToolsRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/workspaces': {
+      id: '/_app/settings/workspaces'
+      path: '/workspaces'
+      fullPath: '/settings/workspaces'
+      preLoaderRoute: typeof AppSettingsWorkspacesRouteImport
       parentRoute: typeof AppSettingsRoute
     }
     '/api/integration-oauth/callback': {
@@ -511,29 +548,69 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiMcpOauthClientMetadataRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/_app/settings/workspace/$slug': {
+      id: '/_app/settings/workspace/$slug'
+      path: '/workspace/$slug'
+      fullPath: '/settings/workspace/$slug'
+      preLoaderRoute: typeof AppSettingsWorkspaceSlugRouteImport
+      parentRoute: typeof AppSettingsRoute
+    }
+    '/_app/settings/workspace/$slug/': {
+      id: '/_app/settings/workspace/$slug/'
+      path: '/'
+      fullPath: '/settings/workspace/$slug/'
+      preLoaderRoute: typeof AppSettingsWorkspaceSlugIndexRouteImport
+      parentRoute: typeof AppSettingsWorkspaceSlugRoute
+    }
+    '/_app/settings/workspace/$slug/integrations': {
+      id: '/_app/settings/workspace/$slug/integrations'
+      path: '/integrations'
+      fullPath: '/settings/workspace/$slug/integrations'
+      preLoaderRoute: typeof AppSettingsWorkspaceSlugIntegrationsRouteImport
+      parentRoute: typeof AppSettingsWorkspaceSlugRoute
+    }
   }
 }
+
+interface AppSettingsWorkspaceSlugRouteChildren {
+  AppSettingsWorkspaceSlugIntegrationsRoute: typeof AppSettingsWorkspaceSlugIntegrationsRoute
+  AppSettingsWorkspaceSlugIndexRoute: typeof AppSettingsWorkspaceSlugIndexRoute
+}
+
+const AppSettingsWorkspaceSlugRouteChildren: AppSettingsWorkspaceSlugRouteChildren =
+  {
+    AppSettingsWorkspaceSlugIntegrationsRoute:
+      AppSettingsWorkspaceSlugIntegrationsRoute,
+    AppSettingsWorkspaceSlugIndexRoute: AppSettingsWorkspaceSlugIndexRoute,
+  }
+
+const AppSettingsWorkspaceSlugRouteWithChildren =
+  AppSettingsWorkspaceSlugRoute._addFileChildren(
+    AppSettingsWorkspaceSlugRouteChildren,
+  )
 
 interface AppSettingsRouteChildren {
   AppSettingsAccountRoute: typeof AppSettingsAccountRoute
   AppSettingsConnectionsRoute: typeof AppSettingsConnectionsRoute
   AppSettingsExportRoute: typeof AppSettingsExportRoute
-  AppSettingsIntegrationsRoute: typeof AppSettingsIntegrationsRoute
   AppSettingsNotificationsRoute: typeof AppSettingsNotificationsRoute
   AppSettingsTokensRoute: typeof AppSettingsTokensRoute
   AppSettingsToolsRoute: typeof AppSettingsToolsRoute
+  AppSettingsWorkspacesRoute: typeof AppSettingsWorkspacesRoute
   AppSettingsIndexRoute: typeof AppSettingsIndexRoute
+  AppSettingsWorkspaceSlugRoute: typeof AppSettingsWorkspaceSlugRouteWithChildren
 }
 
 const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsAccountRoute: AppSettingsAccountRoute,
   AppSettingsConnectionsRoute: AppSettingsConnectionsRoute,
   AppSettingsExportRoute: AppSettingsExportRoute,
-  AppSettingsIntegrationsRoute: AppSettingsIntegrationsRoute,
   AppSettingsNotificationsRoute: AppSettingsNotificationsRoute,
   AppSettingsTokensRoute: AppSettingsTokensRoute,
   AppSettingsToolsRoute: AppSettingsToolsRoute,
+  AppSettingsWorkspacesRoute: AppSettingsWorkspacesRoute,
   AppSettingsIndexRoute: AppSettingsIndexRoute,
+  AppSettingsWorkspaceSlugRoute: AppSettingsWorkspaceSlugRouteWithChildren,
 }
 
 const AppSettingsRouteWithChildren = AppSettingsRoute._addFileChildren(

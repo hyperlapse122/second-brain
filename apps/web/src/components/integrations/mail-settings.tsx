@@ -18,8 +18,8 @@ export interface MailSettingsItem {
 const COPY: TriageCopy<Mode> = {
   question: "어떤 메일을 노트로 남길까요",
   modes: [
-    { value: "heuristic", label: "규칙 — 자동 발송·뉴스레터로 보이는 메일만 건너뜀" },
-    { value: "model", label: "분류 모델 — 모델이 남길 가치가 있는지 판단" },
+    { value: "heuristic", title: "규칙", description: "자동 발송·뉴스레터로 보이는 메일만 건너뛰어요." },
+    { value: "model", title: "분류 모델", description: "모델이 남길 가치가 있는지 판단해요." },
   ],
   placeholder: "예: 채용, 계약, 고객 문의는 남기고 마케팅 메일은 버려 주세요.",
   fallbackNote: "모델이 응답하지 못하면 규칙으로 대신 판단하므로 메일을 잃지 않습니다.",

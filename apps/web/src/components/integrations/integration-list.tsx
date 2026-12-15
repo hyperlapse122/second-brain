@@ -4,19 +4,18 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
-import { workspacesQuery } from "@/lib/queries";
 import { deleteIntegrationFn, listIntegrationsFn, pauseIntegrationFn, startM365LoginFn, syncIntegrationFn } from "@/server/fns/integrations";
 import { isM365Provider } from "@/shared/enums";
-import { PROVIDER_LABEL } from "./add-integration";
 import { ChatSettings } from "./chat-settings";
 import { MailSettings } from "./mail-settings";
+import { PROVIDERS } from "./providers";
 
 const STATUS = { active: "정상", error: "오류", paused: "일시중지", signin: "로그인 필요" } as const;
 
-export function IntegrationList() {
+/** The connections of one workspace. */
+export function IntegrationList({ workspaceId }: { workspaceId: string }) {
   const queryClient = useQueryClient();
   const integrations = useQuery({ queryKey: ["integrations"], queryFn: () => listIntegrationsFn(), refetchInterval: 60_000 });
-  const workspaces = useQuery(workspacesQuery());
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["integrations"] });
     void queryClient.invalidateQueries({ queryKey: ["notes"] });
@@ -29,7 +28,7 @@ export function IntegrationList() {
     onSuccess: ({ authorizationUrl }) => window.location.assign(authorizationUrl),
   });
   const remove = useMutation({ mutationFn: (id: string) => deleteIntegrationFn({ data: { id } }), onSettled: refresh });
-  const workspaceName = (id: string) => workspaces.data?.find((w) => w.id === id)?.name ?? id;
+  const items = integrations.data?.filter((item) => item.workspaceId === workspaceId);
 
   return (
     <Card>
@@ -39,19 +38,19 @@ export function IntegrationList() {
       </CardHeader>
       <CardContent className="grid gap-3">
         {integrations.isPending ? <Spinner /> : null}
-        {integrations.data?.length === 0 ? <p className="text-sm text-muted-foreground">아직 연결된 소스가 없습니다.</p> : null}
-        {integrations.data?.map((item) => {
+        {items?.length === 0 ? <p className="text-sm text-muted-foreground">이 워크스페이스에는 아직 연결된 소스가 없어요.</p> : null}
+        {items?.map((item) => {
           const syncing = sync.isPending && sync.variables === item.id;
           const result = sync.variables === item.id ? sync.data : undefined;
           return (
             <div key={item.id} className="grid gap-2 rounded-lg border p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{item.name}</span>
-                <Badge variant="secondary">{PROVIDER_LABEL[item.provider]}</Badge>
+                <Badge variant="secondary">{PROVIDERS[item.provider].label}</Badge>
                 <Badge variant={item.status === "error" ? "destructive" : "outline"}>{STATUS[item.status]}</Badge>
               </div>
               <p className="text-xs text-muted-foreground">
-                {String(item.config.label ?? "")} → {workspaceName(item.workspaceId)} ·{" "}
+                {item.config.label ? `${String(item.config.label)} · ` : ""}
                 {item.lastSyncedAt ? `마지막 동기화 ${new Date(item.lastSyncedAt).toLocaleString("ko-KR")}` : "아직 동기화 전"}
               </p>
               {item.lastError ? (

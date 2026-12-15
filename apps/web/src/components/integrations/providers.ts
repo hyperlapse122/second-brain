@@ -1,0 +1,74 @@
+import { BookOpenTextIcon, BriefcaseBusinessIcon, CalendarDaysIcon, MailIcon, MessagesSquareIcon, type LucideIcon } from "lucide-react";
+import type { IntegrationProvider } from "@/shared/enums";
+
+/** What a source needs to connect, which also decides the fields the add form shows. */
+export type CredentialSpec =
+  | { kind: "secret"; label: string; hint: string; placeholder?: string }
+  /** Server, account and app password. */
+  | { kind: "imap" }
+  /** Microsoft Entra sign-in: no secret, only the tenant and app ids. `reads` says what the sign-in grants. */
+  | { kind: "m365"; reads: string };
+
+export interface ProviderSpec {
+  label: string;
+  description: string;
+  icon: LucideIcon;
+  credential: CredentialSpec;
+}
+
+/** Everything the UI knows about each source, so a new provider is one entry here and a compile error wherever else it is missing. */
+export const PROVIDERS: Record<IntegrationProvider, ProviderSpec> = {
+  notion: {
+    label: "Notion",
+    description: "Notion 페이지를 노트로 가져와요.",
+    icon: BookOpenTextIcon,
+    credential: { kind: "secret", label: "내부 통합 토큰", hint: "Notion 설정에서 만든 내부 통합의 토큰이에요. 가져올 페이지를 통합에 공유하세요." },
+  },
+  ical: {
+    label: "캘린더 (iCal)",
+    description: "캘린더 일정을 노트로 가져와요.",
+    icon: CalendarDaysIcon,
+    credential: { kind: "secret", label: "비공개 iCal 주소", hint: "Google, Outlook, iCloud의 비공개 iCal 주소(https:// 또는 webcal://)예요.", placeholder: "https://…/basic.ics" },
+  },
+  imap: {
+    label: "이메일 (IMAP)",
+    description: "Gmail, iCloud 같은 메일함의 메일을 가져와요.",
+    icon: MailIcon,
+    credential: { kind: "imap" },
+  },
+  m365: {
+    label: "Microsoft 365 (Outlook)",
+    description: "Outlook 메일을 로그인해서 가져와요.",
+    icon: BriefcaseBusinessIcon,
+    credential: { kind: "m365", reads: "메일" },
+  },
+  teams: {
+    label: "Microsoft Teams (채팅)",
+    description: "Teams 채팅을 하루 단위로 가져와요.",
+    icon: MessagesSquareIcon,
+    credential: { kind: "m365", reads: "Teams 채팅 (Chat.Read)" },
+  },
+};
+
+/** Everything the add form can type, whichever provider is picked. */
+export interface CredentialValues {
+  secret: string;
+  host: string;
+  username: string;
+  tenantId: string;
+  clientId: string;
+}
+
+export const EMPTY_CREDENTIALS: CredentialValues = { secret: "", host: "imap.gmail.com", username: "", tenantId: "", clientId: "" };
+
+/** The `secret` and `config` that `createIntegrationFn` takes, picked from the typed values by the credential kind. */
+export function credentialPayload(spec: CredentialSpec, values: CredentialValues): { secret: string; config: Record<string, string> } {
+  switch (spec.kind) {
+    case "secret":
+      return { secret: values.secret, config: {} };
+    case "imap":
+      return { secret: values.secret, config: { host: values.host, username: values.username } };
+    case "m365":
+      return { secret: "", config: { tenantId: values.tenantId, clientId: values.clientId } };
+  }
+}
