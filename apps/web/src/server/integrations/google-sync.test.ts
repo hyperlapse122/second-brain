@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DriveSource } from "../../shared/drive.ts";
 import type { Integration } from "../db/schema.ts";
-import { SigninRequiredError } from "./google-auth.ts";
+import { SigninRequiredError } from "./oauth.ts";
 import type { MirrorItem } from "./mirror.ts";
 import type { SyncContext } from "./types.ts";
 

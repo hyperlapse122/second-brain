@@ -3,7 +3,8 @@ import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "../../db/client.ts";
 import { integrations } from "../../db/schema.ts";
 import { decryptString } from "../../lib/crypto.ts";
-import { M365Tokens, m365ConfigSchema, MIP_SCOPES, parseM365Secret } from "../m365-auth.ts";
+import { M365Tokens, m365ConfigSchema, MIP_SCOPES } from "../m365-auth.ts";
+import { parseOAuthSecret } from "../oauth.ts";
 import { patchIntegrationSecret } from "../secret.ts";
 import { createMipClient, type MipAuth, type MipService } from "./mip.ts";
 
@@ -34,7 +35,7 @@ export async function openMip(workspaceId: string): Promise<MipService | null> {
       .orderBy(asc(integrations.createdAt));
     for (const row of rows) {
       const config = m365ConfigSchema.parse(row.config);
-      const secret = parseM365Secret(row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "");
+      const secret = parseOAuthSecret(row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "");
       if (!secret.tokens || !config.upn) continue;
       const tokens = new M365Tokens({ config, secret, patch: (change) => patchIntegrationSecret(row.id, change), now: () => Date.now() });
       // The ProtectionOnly engine reads only the RMS token; the policy-service token (MIP_SCOPES) would be ignored.

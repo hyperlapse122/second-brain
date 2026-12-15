@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { SigninRequiredError, type GoogleTokens } from "./google-auth.ts";
+import type { GoogleTokens } from "./google-auth.ts";
+import { SigninRequiredError } from "./oauth.ts";
 import { timeoutSignal } from "./types.ts";
 
 export const DRIVE_API = "https://www.googleapis.com/drive/v3";

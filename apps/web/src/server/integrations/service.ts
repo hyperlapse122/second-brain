@@ -8,7 +8,7 @@ import { assertFullAccess, resolveWorkspace, type Access } from "../domain/acces
 import { decryptString, encryptString } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
 import { applyMailPolicyPatch, readMailPolicy, type MailPolicy, type MailPolicyPatch } from "./mail/policy.ts";
-import { SigninRequiredError } from "./m365-auth.ts";
+import { SigninRequiredError } from "./oauth.ts";
 import { googleConfigSchema, type DrivePatch } from "./google-auth.ts";
 import type { DriveSource } from "../../shared/drive.ts";
 import { dueIntegrations } from "./due.ts";

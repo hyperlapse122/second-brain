@@ -9,11 +9,9 @@ import {
   googleCodeRedemption,
   googleConfigSchema,
   grantsDriveRead,
-  parseGoogleSecret,
-  pkceChallenge,
   requestToken,
-  serializeGoogleSecret,
 } from "./google-auth.ts";
+import { parseOAuthSecret, pkceChallenge, serializeOAuthSecret } from "./oauth.ts";
 import { patchIntegrationSecret } from "./secret.ts";
 
 const USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
@@ -24,14 +22,14 @@ export async function startGoogleLogin(row: Integration, redirectUri: string): P
   const client = googleClient(env);
   const verifier = randomToken(32);
   const state = randomToken();
-  await patchIntegrationSecret(row.id, (current) => serializeGoogleSecret({ ...parseGoogleSecret(current), pending: { verifier, redirectUri } }), { oauthState: state });
+  await patchIntegrationSecret(row.id, (current) => serializeOAuthSecret({ ...parseOAuthSecret(current), pending: { verifier, redirectUri } }), { oauthState: state });
   return { authorizationUrl: buildGoogleAuthorizeUrl({ clientId: client.clientId, redirectUri, state, challenge: await pkceChallenge(verifier), ...(config.email ? { loginHint: config.email } : {}) }) };
 }
 
 /** Trades the code for tokens, reads the account's email, and activates the row. */
 export async function finishGoogleLogin(row: Integration, code: string): Promise<void> {
   const config = googleConfigSchema.parse(row.config);
-  const pending = parseGoogleSecret(row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "").pending;
+  const pending = parseOAuthSecret(row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "").pending;
   if (!pending) throw new Error("No sign-in is in progress for this integration");
   const issued = await requestToken(googleClient(env), googleCodeRedemption({ code, redirectUri: pending.redirectUri, verifier: pending.verifier }));
   if (!issued.refresh_token) throw new Error("Google returned no refresh token; sign in again and grant the offline access");
@@ -41,7 +39,7 @@ export async function finishGoogleLogin(row: Integration, code: string): Promise
   const email = ((await me.json()) as { email?: string }).email;
   if (!email) throw new Error("Google did not name the signed-in account");
   const tokens = { refreshToken: issued.refresh_token, accessToken: issued.access_token, expiresAt: Date.now() + issued.expires_in * 1000, scope: issued.scope ?? "" };
-  await patchIntegrationSecret(row.id, () => serializeGoogleSecret({ tokens }));
+  await patchIntegrationSecret(row.id, () => serializeOAuthSecret({ tokens }));
   await db()
     .update(integrations)
     .set({

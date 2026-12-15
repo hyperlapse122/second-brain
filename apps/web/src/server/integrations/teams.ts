@@ -1,6 +1,7 @@
 import { sha256Hex } from "../lib/crypto.ts";
 import { GraphClient, GraphError } from "./graph-client.ts";
-import { m365ConfigSchema, M365Tokens, parseM365Secret } from "./m365-auth.ts";
+import { m365ConfigSchema, M365Tokens } from "./m365-auth.ts";
+import { parseOAuthSecret } from "./oauth.ts";
 import { decisionModel, llmSummarizer } from "./mail/context.ts";
 import { summarizeMail } from "./mail/summary.ts";
 import type { MirrorResult } from "./mirror.ts";
@@ -24,7 +25,7 @@ const refusesChat = (error: unknown) => error instanceof GraphError && (error.st
  */
 export async function syncChats({ config: rawConfig, secret, cursor: rawCursor, mirror, now, patchSecret, saveCursor }: SyncContext): Promise<SyncOutcome> {
   const config = m365ConfigSchema.parse(rawConfig);
-  const client = new GraphClient(new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, now: () => Date.now() }));
+  const client = new GraphClient(new M365Tokens({ config, secret: parseOAuthSecret(secret), patch: patchSecret, now: () => Date.now() }));
   const getPage: GetPage = async (url) => (await client.json<never>(url)) ?? {};
   const summarize = llmSummarizer("chat");
   const progress = itemProgress(rawCursor, saveCursor);

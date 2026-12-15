@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { z } from "zod";
 import type { DriveSource } from "../../shared/drive.ts";
 import { MAX_CONTENT_CHARS } from "../domain/notes.ts";
-import { googleClient, googleConfigSchema, GoogleTokens, parseGoogleSecret, SigninRequiredError } from "./google-auth.ts";
+import { googleClient, googleConfigSchema, GoogleTokens } from "./google-auth.ts";
+import { parseOAuthSecret, SigninRequiredError } from "./oauth.ts";
 import { driveKind, readDriveContent, type DriveContent, type DriveKind } from "./google-content.ts";
 import { DriveClient, DriveError, FOLDER_MIME, type ChangePage, type DriveChange, type DriveFile } from "./google-drive.ts";
 import type { MirrorItem } from "./mirror.ts";
@@ -161,7 +162,7 @@ const RESTART_STATUSES = new Set([400, 404, 410]);
 
 async function syncDrive(ctx: SyncContext): Promise<SyncOutcome> {
   const config = googleConfigSchema.parse(ctx.config);
-  const tokens = new GoogleTokens({ client: googleClient(env), secret: parseGoogleSecret(ctx.secret), patch: ctx.patchSecret, now: () => Date.now() });
+  const tokens = new GoogleTokens({ client: googleClient(env), secret: parseOAuthSecret(ctx.secret), patch: ctx.patchSecret, now: () => Date.now() });
   const drive = new DriveClient(tokens);
   const run: Run = {
     ctx,

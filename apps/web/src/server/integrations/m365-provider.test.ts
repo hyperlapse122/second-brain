@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Integration } from "../db/schema.ts";
-import { SigninRequiredError } from "./m365-auth.ts";
+import { SigninRequiredError } from "./oauth.ts";
 import type { SyncContext, SyncOutcome } from "./types.ts";
 
 const chats = vi.hoisted(() => ({ run: async (_ctx: unknown): Promise<SyncOutcome> => ({ cursor: {}, created: 0, updated: 0, removed: 0 }) }));

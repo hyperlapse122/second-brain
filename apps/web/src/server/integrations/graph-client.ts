@@ -1,4 +1,5 @@
-import { SigninRequiredError, type M365Tokens } from "./m365-auth.ts";
+import type { M365Tokens } from "./m365-auth.ts";
+import { SigninRequiredError } from "./oauth.ts";
 import { timeoutSignal } from "./types.ts";
 
 export class GraphError extends Error {

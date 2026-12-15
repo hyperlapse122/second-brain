@@ -1,0 +1,92 @@
+import { z } from "zod";
+import { toBase64Url } from "../lib/crypto.ts";
+import type { PatchSecret } from "./secret.ts";
+
+/** Thrown when the owner has to sign in again: no login yet, or the provider refused to refresh it. */
+export class SigninRequiredError extends Error {
+  constructor(message = "로그인이 필요합니다. 설정 → 연결에서 로그인하세요.") {
+    super(message);
+  }
+}
+
+/** PKCE S256: the challenge is the base64url SHA-256 of the verifier (RFC 7636). */
+export async function pkceChallenge(verifier: string): Promise<string> {
+  return toBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
+}
+
+export interface TokenResponse {
+  access_token: string;
+  refresh_token?: string;
+  expires_in: number;
+  scope?: string;
+}
+
+export const tokensSchema = z.object({ refreshToken: z.string(), accessToken: z.string(), expiresAt: z.number(), scope: z.string() });
+export type StoredTokens = z.infer<typeof tokensSchema>;
+
+/** `secret_enc` of an OAuth row once decrypted: "" until the first login, else this as JSON. */
+export const oauthSecretSchema = z.object({
+  tokens: tokensSchema.optional(),
+  /** A login in progress. Its `state` lives in `integrations.oauth_state`. */
+  pending: z.object({ verifier: z.string(), redirectUri: z.string() }).optional(),
+});
+export type OAuthSecret = z.infer<typeof oauthSecretSchema>;
+
+export const parseOAuthSecret = (plain: string): OAuthSecret => (plain ? oauthSecretSchema.parse(JSON.parse(plain)) : {});
+export const serializeOAuthSecret = (secret: OAuthSecret): string => JSON.stringify(secret);
+
+export interface TokenEndpoint {
+  url: string;
+  /** Names the provider in errors: "Google". */
+  label: string;
+  /** The error codes that only a new login fixes. */
+  signinErrors: ReadonlySet<string>;
+}
+
+/** Posts a form to a token endpoint. A sign-in error becomes a `SigninRequiredError`; any other refusal a plain one. */
+export async function postTokenForm(endpoint: TokenEndpoint, form: Record<string, string>, fetchImpl: typeof fetch = fetch): Promise<TokenResponse> {
+  const response = await fetchImpl(endpoint.url, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(form),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const json = (await response.json().catch(() => ({}))) as Partial<TokenResponse> & { error?: string; error_description?: string };
+  if (!response.ok || typeof json.access_token !== "string") {
+    const detail = (json.error_description ?? "").split(/\r?\n/)[0]?.slice(0, 200);
+    if (json.error && endpoint.signinErrors.has(json.error)) throw new SigninRequiredError(`${endpoint.label} 로그인이 만료되었습니다 (${json.error}). 설정 → 연결에서 다시 로그인하세요.`);
+    throw new Error(`${endpoint.label} sign-in service refused the request (${json.error ?? response.status})${detail ? `: ${detail}` : ""}`);
+  }
+  return { access_token: json.access_token, expires_in: Number(json.expires_in) || 3600, ...(json.refresh_token ? { refresh_token: json.refresh_token } : {}), ...(json.scope ? { scope: json.scope } : {}) };
+}
+
+/**
+ * Stores the tokens a refresh issued through `patch`, a compare-and-swap. A run whose refresh lost the race adopts the
+ * tokens that won instead of overwriting them. `issuedHere` says whether the stored tokens are this run's.
+ */
+export async function storeRefreshedTokens(input: {
+  patch: PatchSecret;
+  /** The tokens this run refreshed from. */
+  previous: StoredTokens;
+  issued: TokenResponse;
+  now: number;
+  /** A reply without `scope` granted what was asked (RFC 6749 §5.1), so this is what the caller asked for. */
+  scopeIfUnstated: string;
+}): Promise<{ secret: OAuthSecret; tokens: StoredTokens; issuedHere: boolean }> {
+  const { previous, issued } = input;
+  const next: StoredTokens = {
+    refreshToken: issued.refresh_token ?? previous.refreshToken,
+    accessToken: issued.access_token,
+    expiresAt: input.now + issued.expires_in * 1000,
+    scope: issued.scope ?? input.scopeIfUnstated,
+  };
+  const secret = parseOAuthSecret(
+    await input.patch((current) => {
+      const latest = parseOAuthSecret(current);
+      if (latest.tokens && latest.tokens.accessToken !== previous.accessToken) return current;
+      return serializeOAuthSecret({ ...latest, tokens: next });
+    }),
+  );
+  if (!secret.tokens) throw new SigninRequiredError();
+  return { secret, tokens: secret.tokens, issuedHere: secret.tokens.accessToken === next.accessToken };
+}

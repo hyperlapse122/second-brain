@@ -5,7 +5,8 @@ import { mailContext } from "./mail/context.ts";
 import { parseMail } from "./mail/pipeline.ts";
 import { mirrorMail, reconcileMail } from "./mail/sync.ts";
 import { GraphClient } from "./graph-client.ts";
-import { m365ConfigSchema, M365Tokens, parseM365Secret, SigninRequiredError } from "./m365-auth.ts";
+import { m365ConfigSchema, M365Tokens } from "./m365-auth.ts";
+import { parseOAuthSecret, SigninRequiredError } from "./oauth.ts";
 import {
   advance,
   byInternetIdUrl,
@@ -96,7 +97,7 @@ export class GraphMailSource implements MailSource {
 
 function openSource({ secret, config: raw, patchSecret }: SourceContext): GraphMailSource {
   const config = m365ConfigSchema.parse(raw);
-  return new GraphMailSource(new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, now: () => Date.now() }));
+  return new GraphMailSource(new M365Tokens({ config, secret: parseOAuthSecret(secret), patch: patchSecret, now: () => Date.now() }));
 }
 
 /** The mail half of a Microsoft 365 row's sync: new inbox mail into notes, then a deletion check on mirrored ones. */

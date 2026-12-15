@@ -3,7 +3,8 @@ import { eq, sql } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { integrations, type Integration } from "../db/schema.ts";
 import { decryptString, randomToken } from "../lib/crypto.ts";
-import { buildAuthorizeUrl, codeRedemption, M365_SCOPES, m365ConfigSchema, parseM365Secret, pkceChallenge, requestToken, serializeM365Secret } from "./m365-auth.ts";
+import { buildAuthorizeUrl, codeRedemption, M365_SCOPES, m365ConfigSchema, requestToken } from "./m365-auth.ts";
+import { parseOAuthSecret, pkceChallenge, serializeOAuthSecret } from "./oauth.ts";
 import { GRAPH } from "./m365-graph.ts";
 import { patchIntegrationSecret } from "./secret.ts";
 
@@ -16,7 +17,7 @@ export async function startM365Login(row: Integration, redirectUri: string): Pro
   const verifier = randomToken(32);
   const state = randomToken();
   // One UPDATE writes the verifier and the state, so the callback never finds a state without its verifier.
-  await patchIntegrationSecret(row.id, (current) => serializeM365Secret({ ...parseM365Secret(current), pending: { verifier, redirectUri } }), { oauthState: state });
+  await patchIntegrationSecret(row.id, (current) => serializeOAuthSecret({ ...parseOAuthSecret(current), pending: { verifier, redirectUri } }), { oauthState: state });
   return {
     authorizationUrl: buildAuthorizeUrl({ tenantId: config.tenantId, clientId: config.clientId, redirectUri, state, challenge: await pkceChallenge(verifier), scope: M365_SCOPES.login, ...(config.upn ? { loginHint: config.upn } : {}) }),
   };
@@ -28,7 +29,7 @@ export async function startM365Login(row: Integration, redirectUri: string): Pro
  */
 export async function finishM365Login(row: Integration, code: string): Promise<void> {
   const config = m365ConfigSchema.parse(row.config);
-  const pending = parseM365Secret(row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "").pending;
+  const pending = parseOAuthSecret(row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "").pending;
   if (!pending) throw new Error("No sign-in is in progress for this integration");
   const issued = await requestToken(config, codeRedemption({ code, redirectUri: pending.redirectUri, verifier: pending.verifier, scope: M365_SCOPES.redeem }));
   if (!issued.refresh_token) throw new Error("Microsoft returned no refresh token; the offline_access consent is missing");
@@ -38,7 +39,7 @@ export async function finishM365Login(row: Integration, code: string): Promise<v
   const upn = profile.userPrincipalName ?? profile.mail;
   if (!upn) throw new Error("Microsoft did not name the signed-in account");
   const tokens = { refreshToken: issued.refresh_token, accessToken: issued.access_token, expiresAt: Date.now() + issued.expires_in * 1000, scope: issued.scope ?? M365_SCOPES.redeem };
-  await patchIntegrationSecret(row.id, () => serializeM365Secret({ tokens }));
+  await patchIntegrationSecret(row.id, () => serializeOAuthSecret({ tokens }));
   await db()
     .update(integrations)
     .set({

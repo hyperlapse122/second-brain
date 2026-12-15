@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { authorityUrl, buildAuthorizeUrl, codeRedemption, coversScopes, M365_SCOPES, M365Tokens, m365ConfigSchema, parseM365Secret, pkceChallenge, requestToken, serializeM365Secret, SigninRequiredError, type M365Secret } from "./m365-auth.ts";
+import { authorityUrl, buildAuthorizeUrl, codeRedemption, coversScopes, M365_SCOPES, M365Tokens, m365ConfigSchema, requestToken } from "./m365-auth.ts";
+import { parseOAuthSecret, pkceChallenge, serializeOAuthSecret, SigninRequiredError, type OAuthSecret } from "./oauth.ts";
 import { readCapped } from "../lib/read-capped.ts";
 import { advance, externalIdOf, inboxUrl, listFresh, previewMail, readCursor, selectFresh, toGraphTime, type GraphCursor, type GraphMessage } from "./m365-graph.ts";
 
@@ -58,11 +59,11 @@ describe("one Microsoft sign-in", () => {
 
 describe("m365 secret", () => {
   it("reads the empty string as no secret", () => {
-    expect(parseM365Secret("")).toEqual({});
+    expect(parseOAuthSecret("")).toEqual({});
   });
   it("round-trips tokens and a pending login", () => {
-    const secret: M365Secret = { tokens: { refreshToken: "r", accessToken: "a", expiresAt: 1, scope: "s" }, pending: { verifier: "v", redirectUri: "https://x/cb" } };
-    expect(parseM365Secret(serializeM365Secret(secret))).toEqual(secret);
+    const secret: OAuthSecret = { tokens: { refreshToken: "r", accessToken: "a", expiresAt: 1, scope: "s" }, pending: { verifier: "v", redirectUri: "https://x/cb" } };
+    expect(parseOAuthSecret(serializeOAuthSecret(secret))).toEqual(secret);
   });
 });
 
@@ -90,9 +91,9 @@ describe("requestToken", () => {
 });
 
 /** An in-memory secret with the compare-and-swap semantics of patchIntegrationSecret. */
-function store(initial: M365Secret) {
-  let plain = serializeM365Secret(initial);
-  return { read: () => parseM365Secret(plain), patch: async (change: (c: string) => string | Promise<string>) => (plain = await change(plain)) };
+function store(initial: OAuthSecret) {
+  let plain = serializeOAuthSecret(initial);
+  return { read: () => parseOAuthSecret(plain), patch: async (change: (c: string) => string | Promise<string>) => (plain = await change(plain)) };
 }
 const GRANTED = "User.Read Mail.Read Chat.Read openid profile email";
 const stale = { refreshToken: "r1", accessToken: "a1", expiresAt: 1000, scope: GRANTED };
@@ -118,7 +119,7 @@ describe("M365Tokens", () => {
     const s = store({ tokens: stale });
     const fetchImpl = vi.fn(async () => {
       // The other run's refresh lands while this one's request is in flight.
-      await s.patch(() => serializeM365Secret({ tokens: { refreshToken: "rW", accessToken: "aW", expiresAt: 9e12, scope: GRANTED } }));
+      await s.patch(() => serializeOAuthSecret({ tokens: { refreshToken: "rW", accessToken: "aW", expiresAt: 9e12, scope: GRANTED } }));
       return new Response(JSON.stringify({ access_token: "aL", refresh_token: "rL", expires_in: 3600 }));
     }) as unknown as typeof fetch;
     const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 5000, fetchImpl });
@@ -146,7 +147,7 @@ describe("M365Tokens", () => {
     const s = store({ tokens: { ...stale, expiresAt: 10_000_000, scope: "User.Read Mail.Read" } });
     const fetchImpl = vi.fn(async () => {
       // A run still asking for the narrower scope stores its token while this one's wider refresh is in flight.
-      await s.patch(() => serializeM365Secret({ tokens: { refreshToken: "rW", accessToken: "aW", expiresAt: 9e12, scope: "User.Read Mail.Read" } }));
+      await s.patch(() => serializeOAuthSecret({ tokens: { refreshToken: "rW", accessToken: "aW", expiresAt: 9e12, scope: "User.Read Mail.Read" } }));
       return new Response(JSON.stringify({ access_token: "aL", expires_in: 3600, scope: GRANTED }));
     }) as unknown as typeof fetch;
     const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 5000, fetchImpl });
@@ -169,7 +170,7 @@ describe("M365Tokens", () => {
     expect(s.read().tokens).toMatchObject({ refreshToken: "r9", accessToken: "a1" });
     const raced = store({ tokens: stale });
     const losing = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: raced.read(), patch: raced.patch, now: () => 5000, fetchImpl: vi.fn(async () => {
-      await raced.patch(() => serializeM365Secret({ tokens: { ...stale, refreshToken: "rW" } }));
+      await raced.patch(() => serializeOAuthSecret({ tokens: { ...stale, refreshToken: "rW" } }));
       return new Response(JSON.stringify({ access_token: "rms", refresh_token: "r9", expires_in: 3600 }));
     }) as unknown as typeof fetch });
     await losing.resource("https://aadrm.com/user_impersonation");

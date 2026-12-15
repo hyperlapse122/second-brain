@@ -1,9 +1,7 @@
 import { z } from "zod";
 import { driveSourcesSchema } from "../../shared/drive.ts";
-import { SigninRequiredError, pkceChallenge, type TokenResponse } from "./m365-auth.ts";
+import { postTokenForm, SigninRequiredError, storeRefreshedTokens, type OAuthSecret, type TokenResponse } from "./oauth.ts";
 import type { PatchSecret } from "./secret.ts";
-
-export { pkceChallenge, SigninRequiredError };
 
 /** Plain `integrations.config` of a Google row: the account, and which Drive files it mirrors. There is no secret in it. */
 export const googleConfigSchema = z.object({
@@ -18,19 +16,6 @@ export type GoogleConfig = z.infer<typeof googleConfigSchema>;
 export const drivePatchSchema = z.object({ sources: driveSourcesSchema });
 export type DrivePatch = z.infer<typeof drivePatchSchema>;
 
-export const googleTokensSchema = z.object({ refreshToken: z.string(), accessToken: z.string(), expiresAt: z.number(), scope: z.string() });
-
-/** `secret_enc` of a Google row once decrypted: "" until the first login, else this as JSON. */
-export const googleSecretSchema = z.object({
-  tokens: googleTokensSchema.optional(),
-  /** A login in progress. Its `state` lives in `integrations.oauth_state`. */
-  pending: z.object({ verifier: z.string(), redirectUri: z.string() }).optional(),
-});
-export type GoogleSecret = z.infer<typeof googleSecretSchema>;
-
-export const parseGoogleSecret = (plain: string): GoogleSecret => (plain ? googleSecretSchema.parse(JSON.parse(plain)) : {});
-export const serializeGoogleSecret = (secret: GoogleSecret): string => JSON.stringify(secret);
-
 export const DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 /** What the authorize request asks consent for: Drive read access, which also covers exporting Docs and Sheets, and the account's email. */
 export const GOOGLE_SCOPE = `openid email ${DRIVE_READONLY_SCOPE}`;
@@ -38,6 +23,7 @@ export const GOOGLE_SCOPE = `openid email ${DRIVE_READONLY_SCOPE}`;
 const AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const EXPIRY_SKEW_MS = 60_000;
+const SIGNIN_ERRORS = new Set(["invalid_grant"]);
 
 /** The OAuth client of the sync, a web client Terraform deploys as Worker secrets. It is never the MCP agent client. */
 export interface GoogleClient {
@@ -53,26 +39,12 @@ export function googleClient(env: { GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SEC
 }
 
 /** Posts to the token endpoint. `invalid_grant` means the refresh token is gone (revoked, expired, or unused too long), which only a new login fixes. */
-export async function requestToken(client: GoogleClient, params: Record<string, string>, fetchImpl: typeof fetch = fetch): Promise<TokenResponse> {
-  const response = await fetchImpl(TOKEN_URL, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: client.clientId, client_secret: client.clientSecret, ...params }),
-    signal: AbortSignal.timeout(20_000),
-  });
-  const json = (await response.json().catch(() => ({}))) as Partial<TokenResponse> & { error?: string; error_description?: string };
-  if (!response.ok || typeof json.access_token !== "string") {
-    if (json.error === "invalid_grant") throw new SigninRequiredError("Google 로그인이 만료되었거나 취소되었습니다 (invalid_grant). 설정 → 연결에서 다시 로그인하세요.");
-    const detail = (json.error_description ?? "").split(/\r?\n/)[0]?.slice(0, 200);
-    throw new Error(`Google sign-in service refused the request (${json.error ?? response.status})${detail ? `: ${detail}` : ""}`);
-  }
-  return { access_token: json.access_token, expires_in: Number(json.expires_in) || 3600, ...(json.refresh_token ? { refresh_token: json.refresh_token } : {}), ...(json.scope ? { scope: json.scope } : {}) };
-}
+export const requestToken = (client: GoogleClient, params: Record<string, string>, fetchImpl?: typeof fetch): Promise<TokenResponse> =>
+  postTokenForm({ url: TOKEN_URL, label: "Google", signinErrors: SIGNIN_ERRORS }, { client_id: client.clientId, client_secret: client.clientSecret, ...params }, fetchImpl);
 
 export interface GoogleTokenDeps {
   client: GoogleClient;
-  /** The decrypted secret this run read. */
-  secret: GoogleSecret;
+  secret: OAuthSecret;
   patch: PatchSecret;
   now: () => number;
   fetchImpl?: typeof fetch;
@@ -83,7 +55,7 @@ export interface GoogleTokenDeps {
  * compare-and-swap, and a run whose refresh lost the race adopts the tokens that won instead of overwriting them.
  */
 export class GoogleTokens {
-  private secret: GoogleSecret;
+  private secret: OAuthSecret;
 
   constructor(private readonly deps: GoogleTokenDeps) {
     this.secret = deps.secret;
@@ -92,25 +64,11 @@ export class GoogleTokens {
   /** A Drive access token, refreshed when it is within a minute of expiry or when `force` says Drive refused it. */
   async access(force = false): Promise<string> {
     const tokens = this.secret.tokens;
-    if (!tokens) throw new SigninRequiredError("Google 로그인이 필요합니다. 설정 → 연결에서 로그인하세요.");
+    if (!tokens) throw new SigninRequiredError();
     if (!force && tokens.expiresAt - EXPIRY_SKEW_MS > this.deps.now()) return tokens.accessToken;
     const issued = await requestToken(this.deps.client, { grant_type: "refresh_token", refresh_token: tokens.refreshToken }, this.deps.fetchImpl);
-    const next = {
-      refreshToken: issued.refresh_token ?? tokens.refreshToken,
-      accessToken: issued.access_token,
-      expiresAt: this.deps.now() + issued.expires_in * 1000,
-      scope: issued.scope ?? tokens.scope,
-    };
-    const stored = parseGoogleSecret(
-      await this.deps.patch((current) => {
-        const latest = parseGoogleSecret(current);
-        // Another run refreshed since this one read the secret: its tokens stay.
-        if (latest.tokens && latest.tokens.accessToken !== tokens.accessToken) return current;
-        return serializeGoogleSecret({ ...latest, tokens: next });
-      }),
-    );
-    this.secret = stored;
-    if (!stored.tokens) throw new SigninRequiredError("Google 로그인이 필요합니다. 설정 → 연결에서 로그인하세요.");
+    const stored = await storeRefreshedTokens({ patch: this.deps.patch, previous: tokens, issued, now: this.deps.now(), scopeIfUnstated: tokens.scope });
+    this.secret = stored.secret;
     return stored.tokens.accessToken;
   }
 }

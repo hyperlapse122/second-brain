@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildGoogleAuthorizeUrl, googleClient, GoogleTokens, parseGoogleSecret, serializeGoogleSecret, SigninRequiredError, type GoogleSecret } from "./google-auth.ts";
+import { buildGoogleAuthorizeUrl, googleClient, GoogleTokens } from "./google-auth.ts";
+import { parseOAuthSecret, serializeOAuthSecret, SigninRequiredError, type OAuthSecret } from "./oauth.ts";
 
 const client = { clientId: "cid.apps.googleusercontent.com", clientSecret: "csecret" };
 const NOW = Date.parse("2026-12-02T00:00:00Z");
@@ -28,23 +29,23 @@ describe("the client secrets", () => {
   });
 });
 
-function tokens(secret: GoogleSecret, patch = async (change: (c: string) => string | Promise<string>) => change(serializeGoogleSecret(secret))) {
+function tokens(secret: OAuthSecret, patch = async (change: (c: string) => string | Promise<string>) => change(serializeOAuthSecret(secret))) {
   return new GoogleTokens({ client, secret, patch, now: () => NOW });
 }
 
-const stale: GoogleSecret = { tokens: { refreshToken: "r1", accessToken: "old", expiresAt: NOW - 1000, scope: "x" } };
+const stale: OAuthSecret = { tokens: { refreshToken: "r1", accessToken: "old", expiresAt: NOW - 1000, scope: "x" } };
 
 describe("GoogleTokens", () => {
   it("refreshes a stale access token with the client secret and keeps the refresh token", async () => {
     const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => Response.json({ access_token: "new", expires_in: 3600, scope: "drive" }, { status: init ? 200 : 500 }));
     vi.stubGlobal("fetch", fetchMock);
-    let stored = serializeGoogleSecret(stale);
+    let stored = serializeOAuthSecret(stale);
     const t = tokens(stale, async (change) => (stored = await change(stored)));
 
     expect(await t.access()).toBe("new");
     const body = new URLSearchParams(String((fetchMock.mock.calls[0]![1] as RequestInit).body));
     expect(Object.fromEntries(body)).toEqual({ client_id: client.clientId, client_secret: client.clientSecret, grant_type: "refresh_token", refresh_token: "r1" });
-    expect(parseGoogleSecret(stored).tokens).toMatchObject({ refreshToken: "r1", accessToken: "new", expiresAt: NOW + 3_600_000 });
+    expect(parseOAuthSecret(stored).tokens).toMatchObject({ refreshToken: "r1", accessToken: "new", expiresAt: NOW + 3_600_000 });
   });
 
   it("turns invalid_grant into a request to sign in again", async () => {
