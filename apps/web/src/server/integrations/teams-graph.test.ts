@@ -84,6 +84,12 @@ describe("dayTranscript", () => {
     expect(t?.text).toBe(`09:00 Ann: 계획서 [첨부: plan.docx (${url})]\n09:01 Ann: 카드 [첨부: card]\n09:02 Ann: 링크 [첨부: odd]`);
   });
 
+  it("encodes a space in a shared file's link, so the link stays whole", () => {
+    const raw = "https://contoso-my.sharepoint.com/personal/ann/Documents/Microsoft Teams Chat Files/plan 2027.docx";
+    const t = dayTranscript([msg("1", "2026-12-02T00:00:00Z", "파일", { attachments: [{ name: "plan 2027.docx", contentType: "reference", contentUrl: raw }] })]);
+    expect(t?.text).toBe(`09:00 Ann: 파일 [첨부: plan 2027.docx (${raw.replaceAll(" ", "%20")})]`);
+  });
+
   it("counts the messages a person wrote, not those of a bot or app", () => {
     const bot = { from: { application: { displayName: "Bot" } } };
     expect(dayTranscript([msg("1", "2026-12-02T00:00:00Z", "a", bot), msg("2", "2026-12-02T00:01:00Z", "b", bot)])?.humanMessages).toBe(0);
