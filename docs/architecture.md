@@ -58,6 +58,27 @@ Building a Second Brain method:
     encrypted in `secret_enc`. Every token write is a compare-and-swap (`integrations/secret.ts`), so a cron sync and a
     dashboard sync refreshing together cannot erase each other. A refresh that fails with `invalid_grant` sets the row
     back to `signin`, and scheduled syncs skip it until the owner signs in again.
+  - **Google Drive.** One integration per workspace; a second workspace needs a second row with its own selectors. The
+    owner signs in once (`access_type=offline`, `prompt=consent`, PKCE; scope `drive.readonly`, which also covers
+    exporting Docs and Sheets) through the same `/api/integration-oauth/callback`, with the `GOOGLE_CLIENT_ID` and
+    `GOOGLE_CLIENT_SECRET` Worker secrets (never the `GOOGLE_AGENT_*` client). Tokens live in `secret_enc` like
+    Microsoft 365's, written by compare-and-swap. `config.sources` picks what is mirrored, any mix of `shared` (files
+    shared with the owner), `folder` (everything under a folder, found by walking `parents`), and `drive` (a shared
+    drive). A pasted Drive URL or a raw id is accepted in the dashboard, and saving new selectors resets the cursor.
+    The cursor is a state machine: `{}` takes `changes.getStartPageToken` and enters `import`, which lists the files
+    the account can see, applies the selectors, and then sweeps items not seen since the import began (a deselected
+    or unshared file); `changes` then follows `changes.list` (`includeRemoved`, `supportsAllDrives`,
+    `includeItemsFromAllDrives`) from the token taken before the import and keeps `newStartPageToken`. A page token
+    Drive no longer accepts restarts the import. Notes are `reference` notes with source `google`, tags `drive` and
+    `drive:<doc|sheet|slides|file>`, versioned `modifiedTime|name`, so an edit or a rename updates the note in place
+    and a removed, trashed, unshared, or moved-out file removes it. Docs export as Markdown, Slides as plain text,
+    Sheets as xlsx converted by `env.AI.toMarkdown` (CSV carries only the first sheet), and other files are
+    downloaded and converted within the attachment caps; folders, shortcuts, and forms make no note. A run reads at
+    most 10 files, so a large Drive finishes over several cron runs. Known limit: moving a whole folder in or out of a
+    selection is not seen in the change feed for the files below it until the next import.
+    A refresh token Google rejects (`invalid_grant`) puts the row in `signin` with a message asking the owner to sign
+    in again. While the Google Cloud OAuth app is in Testing status, Google expires refresh tokens after 7 days;
+    publish the app (In production) to stop that, see `infra/terraform/README.md`.
   - **Teams chats (part of Microsoft 365).** Read through the same sign-in as mail, with delegated `Chat.Read` (add it
     to the Entra app's API permissions). One note per chat per Seoul day (`teams:<chatId>:<YYYY-MM-DD>`), holding a
     summary and a capped transcript; a day is rebuilt when a message in it is added, edited, or deleted. The cursor is
@@ -161,7 +182,7 @@ One Worker serves everything. It is built with TanStack Start and `@cloudflare/v
 | Path | Handler |
 | --- | --- |
 | `/mcp` | MCP Streamable HTTP (`@modelcontextprotocol/server`). better-auth OAuth access tokens protect it; personal access tokens also work. |
-| `/api/integration-oauth/callback` | The owner's Microsoft 365 sign-in: the redirect target (owner session required, single-use `oauth_state`). Registered on the Entra app as a public-client redirect URI. |
+| `/api/integration-oauth/callback` | The owner's Microsoft 365 or Google sign-in: the redirect target (owner session required, single-use `oauth_state`). Registered on the Entra app as a public-client redirect URI and on the Google sync client. |
 | `/api/mcp-oauth/callback`, `/api/mcp-oauth/client-metadata` | The owner's OAuth login to a remote MCP server: the redirect target (owner session required) and the public CIMD JSON. |
 | `/api/auth/*`, `/.well-known/oauth-*` | better-auth: owner sign-in with a password or a passkey, and the OAuth 2.1 provider of `@better-auth/mcp` with Dynamic Client Registration, PKCE, refresh tokens, and Client ID Metadata Documents. The `/consent` page chooses which workspaces a client may access and whether it is read-only. |
 | `/api/v1/*` | REST for CLI tools, shortcuts, and bookmarklets. It takes a bearer personal access token. |
@@ -217,9 +238,9 @@ links(source_id, target_id, type: relates_to|supersedes|duplicate_of|part_of|fol
       weight, created_at) PK(source_id, target_id, type)
 access_tokens(id, name, token_hash UNIQUE, workspace_ids JSON | NULL = all, default_workspace_id,
               created_at, last_used_at, revoked_at)
-integrations(id, provider: notion|ical|imap|m365, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365
-             row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy; m365 also carries `chat`: the Teams chat triage policy),
-             cursor JSON (m365: `mail` and `chat`, one per source),
+integrations(id, provider: notion|ical|imap|m365|google, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365 or google
+             row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy; m365 also carries `chat`: the Teams chat triage policy; google carries `sources`, the Drive selectors),
+             cursor JSON (m365: `mail` and `chat`, one per source; google: the DriveCursor, `import` then `changes`),
              status: active|error|paused|signin, last_synced_at, last_attempt_at, last_error, oauth_state UNIQUE,
              created_at)
 integration_items(integration_id, external_id, note_id, version, locator JSON, checked_at, gone_at, source_deprecated)
@@ -288,6 +309,6 @@ If Vectorize fails, the keyword arm still answers.
 | `server/auth/` | better-auth setup, owner account, MCP grants and consent, the `/mcp` guard |
 | `server/mcp/`, `server/rest/` | MCP tools (with a parity test against server functions), REST API |
 | `server/tools/` | Ingest and Ask tools: Browser Run `fetch_page`, MCP server registry and clients, note sources |
-| `server/integrations/`, `server/push/`, `server/jobs/` | Notion, iCal, IMAP, Microsoft 365, inbound email; the shared mail pipeline in `integrations/mail/`; Web Push; cron |
+| `server/integrations/`, `server/push/`, `server/jobs/` | Notion, iCal, IMAP, Microsoft 365, Google Drive, inbound email; the shared mail pipeline in `integrations/mail/`; Web Push; cron |
 | `routes/` | Dashboard. `_app.tsx` is the signed-in layout; `login.tsx` is public |
 | `components/ui/` | shadcn/ui primitives |
