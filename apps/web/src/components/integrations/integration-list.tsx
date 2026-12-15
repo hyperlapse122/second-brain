@@ -6,9 +6,9 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Spinner } from "@/components/ui/spinner";
 import { deleteIntegrationFn, listIntegrationsFn, pauseIntegrationFn, startM365LoginFn, syncIntegrationFn } from "@/server/fns/integrations";
 import { isM365Provider } from "@/shared/enums";
-import { PROVIDER_LABEL } from "./add-integration";
 import { ChatSettings } from "./chat-settings";
 import { MailSettings } from "./mail-settings";
+import { PROVIDERS } from "./providers";
 
 const STATUS = { active: "정상", error: "오류", paused: "일시중지", signin: "로그인 필요" } as const;
 
@@ -46,7 +46,7 @@ export function IntegrationList({ workspaceId }: { workspaceId: string }) {
             <div key={item.id} className="grid gap-2 rounded-lg border p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-medium">{item.name}</span>
-                <Badge variant="secondary">{PROVIDER_LABEL[item.provider]}</Badge>
+                <Badge variant="secondary">{PROVIDERS[item.provider].label}</Badge>
                 <Badge variant={item.status === "error" ? "destructive" : "outline"}>{STATUS[item.status]}</Badge>
               </div>
               <p className="text-xs text-muted-foreground">

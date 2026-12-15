@@ -17,7 +17,7 @@ function IntegrationsPage() {
     <div className="grid gap-6">
       <IntegrationOauthAlert oauth={oauth} integration={integration} />
       <IntegrationList workspaceId={workspace.id} />
-      <AddIntegration workspaceId={workspace.id} />
+      <AddIntegration workspace={workspace} />
     </div>
   );
 }
