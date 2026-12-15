@@ -86,7 +86,7 @@ export function AddIntegration({ workspace }: { workspace: { id: string; name: s
                 <FieldLabel htmlFor="integration-name">이름 (선택)</FieldLabel>
                 <Input id="integration-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="예: 회사 메일" />
               </Field>
-              <CredentialFields spec={spec.credential} values={values} onChange={setValues} />
+              <CredentialFields values={values} onChange={setValues} />
               <Field>
                 <FieldTitle>저장 위치</FieldTitle>
                 <div className="flex flex-wrap items-center gap-2">

@@ -53,25 +53,32 @@ export const PROVIDERS: Record<IntegrationProvider, ProviderSpec> = {
   },
 };
 
-/** What the add form has typed so far: only the fields of the credential kind in play, so a secret typed for one source cannot travel to another. */
+/**
+ * What the add form has typed so far: only the fields of the credential kind in play, plus the copy that kind needs, so
+ * a secret typed for one source cannot travel to another and the fields never see a spec of another kind.
+ */
 export type CredentialValues =
-  | { kind: "secret"; secret: string }
+  | { kind: "secret"; spec: Extract<CredentialSpec, { kind: "secret" }>; secret: string }
   | { kind: "imap"; host: string; username: string; secret: string }
-  | { kind: "m365"; tenantId: string; clientId: string }
+  | { kind: "m365"; reads: string; tenantId: string; clientId: string }
   | { kind: "google"; sources: DriveSource[] };
 
-const EMPTY_CREDENTIALS: { [K in CredentialSpec["kind"]]: Extract<CredentialValues, { kind: K }> } = {
-  secret: { kind: "secret", secret: "" },
-  imap: { kind: "imap", host: "imap.gmail.com", username: "", secret: "" },
-  m365: { kind: "m365", tenantId: "", clientId: "" },
-  google: { kind: "google", sources: [{ kind: "shared" }] },
-};
+/** The blank form for a credential kind: what the form shows when the provider is picked, and what it is reset to. */
+export function emptyCredentials(spec: CredentialSpec): CredentialValues {
+  switch (spec.kind) {
+    case "secret":
+      return { kind: "secret", spec, secret: "" };
+    case "imap":
+      return { kind: "imap", host: "imap.gmail.com", username: "", secret: "" };
+    case "m365":
+      return { kind: "m365", reads: spec.reads, tenantId: "", clientId: "" };
+    case "google":
+      return { kind: "google", sources: [{ kind: "shared" }] };
+  }
+}
 
 /** The form before a provider is picked, and after one is saved or dropped: nothing typed. */
-export const NO_CREDENTIALS: CredentialValues = EMPTY_CREDENTIALS.secret;
-
-/** The blank form for a credential kind. */
-export const emptyCredentials = (spec: CredentialSpec): CredentialValues => EMPTY_CREDENTIALS[spec.kind];
+export const NO_CREDENTIALS = emptyCredentials({ kind: "secret", label: "", hint: "" });
 
 /** The `secret` and `config` that `createIntegrationFn` takes. */
 export function credentialPayload(values: CredentialValues): { secret: string; config: Record<string, unknown> } {

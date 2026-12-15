@@ -6,7 +6,7 @@ import { applyMailPolicyPatch, mailPolicyPatchSchema, readMailPolicy } from "./m
 import { applyChatPolicyPatch, chatPolicyPatchSchema, readChatPolicy } from "./teams-triage.ts";
 
 /** One provider-level settings block of an integration row: where it lives in `config`, who has it, and how it is read and changed. */
-interface SettingsBlock<Read, Patch> {
+interface SettingsBlock<Read, S extends z.ZodType> {
   /** The `config` key the block is stored under. The view shows it as `read(config)`, not as plain config. */
   configKey: string;
   /** What the "has no ..." error calls the block. */
@@ -14,15 +14,15 @@ interface SettingsBlock<Read, Patch> {
   applies(provider: string): boolean;
   /** Never throws: an absent or broken stored value reads as the default. */
   read(config: Record<string, unknown>): Read;
-  patchSchema: z.ZodType<Patch>;
+  patchSchema: S;
   /** What the MCP tool tells an agent about the patch field, when its name alone is not enough. */
   patchHint?: string;
   /** The value to store under `configKey` once `patch` is applied to the current config. */
-  apply(config: Record<string, unknown>, patch: Patch): unknown;
+  apply(config: Record<string, unknown>, patch: z.output<S>): unknown;
 }
 
-/** Types a block from its own `read` and `patchSchema`, so each `apply` sees its patch. */
-const block = <Read, Patch>(b: SettingsBlock<Read, Patch>) => b;
+/** Types a block from its own `read` and `patchSchema`, so each `apply` sees its patch and the schema keeps its input type. */
+const block = <Read, S extends z.ZodType>(b: SettingsBlock<Read, S>) => b;
 
 /** What a Google row shows when its stored config cannot be read: the selection a new row starts with. */
 const DEFAULT_DRIVE_SOURCES: DriveSource[] = [{ kind: "shared" }];
@@ -66,10 +66,10 @@ export const SETTINGS = {
 export type SettingsKey = keyof typeof SETTINGS;
 /** What a view shows for each block: the block's value, or null for a provider without it. */
 export type SettingsViews = { [K in SettingsKey]: ReturnType<(typeof SETTINGS)[K]["read"]> | null };
-export type SettingsPatches = { [K in SettingsKey]?: z.infer<(typeof SETTINGS)[K]["patchSchema"]> };
+export type SettingsPatches = { [K in SettingsKey]?: z.output<(typeof SETTINGS)[K]["patchSchema"]> };
 
 /** The blocks as a list, loosely typed so one loop can serve all of them. */
-export const SETTINGS_BLOCKS = Object.entries(SETTINGS) as [SettingsKey, SettingsBlock<unknown, unknown>][];
+export const SETTINGS_BLOCKS = Object.entries(SETTINGS) as [SettingsKey, SettingsBlock<unknown, z.ZodType>][];
 
 /** The optional patch field of each block, for a server function's or tool's input schema. */
 export const settingsPatchShape = Object.fromEntries(SETTINGS_BLOCKS.map(([key, block]) => [key, block.patchHint ? block.patchSchema.optional().describe(block.patchHint) : block.patchSchema.optional()])) as {

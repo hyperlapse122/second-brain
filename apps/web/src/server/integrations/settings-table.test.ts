@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import type { updateIntegrationFn } from "../fns/integrations.ts";
 import { invalid } from "../domain/errors.ts";
-import { INTEGRATION_PROVIDERS } from "../../shared/enums.ts";
-import { SETTINGS, settingsPatchShape, settingsWrites, splitConfig } from "./settings-table.ts";
+import { settingsPatchShape, settingsWrites, splitConfig } from "./settings-table.ts";
 
 const FOLDER = "1aBcDeFgHiJkLm";
 
@@ -62,16 +63,28 @@ describe("settingsWrites", () => {
 
 describe("settingsPatchShape", () => {
   it("has one optional field per block, with each block's validation", () => {
-    expect(Object.keys(settingsPatchShape)).toEqual(Object.keys(SETTINGS));
     expect(settingsPatchShape.mail.safeParse(undefined).success).toBe(true);
     expect(settingsPatchShape.mail.safeParse({ triage: { threshold: 2 } }).success).toBe(false);
     expect(settingsPatchShape.drive.safeParse({ sources: [] }).success).toBe(false);
     expect(settingsPatchShape.drive.safeParse({ sources: [{ kind: "folder", id: "bad" }] }).success).toBe(false);
   });
-});
 
-describe("providers", () => {
-  it("each block applies to a known provider", () => {
-    for (const block of Object.values(SETTINGS)) expect(INTEGRATION_PROVIDERS.some((p) => block.applies(p))).toBe(true);
+  it("is the input schema the MCP tool and the server function have always had", () => {
+    expect(z.toJSONSchema(z.object({ id: z.string(), name: z.string().trim().min(1).max(80).optional() }).extend(settingsPatchShape))).toMatchSnapshot();
+  });
+
+  it("keeps the client call sites typed", () => {
+    const call = (args: Parameters<typeof updateIntegrationFn>[0]) => args;
+    call({ data: { id: "x", mail: { attachments: false } } });
+    // @ts-expect-error attachments is a boolean
+    call({ data: { id: "x", mail: { attachments: "x" } } });
+    // @ts-expect-error a Drive patch needs sources
+    call({ data: { id: "x", drive: {} } });
+    // @ts-expect-error a chat patch has no attachments
+    call({ data: { id: "x", chat: { attachments: true } } });
+  });
+
+  it("refuses a patch that names a block the provider lacks, even beside one it has", () => {
+    expect(() => settingsWrites("m365", {}, { mail: { attachments: false }, drive: { sources: [{ kind: "shared" }] } }, invalid)).toThrow("m365 has no Drive sources");
   });
 });

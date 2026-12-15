@@ -2,19 +2,18 @@ import { useId } from "react";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { DriveSourcesEditor } from "./drive-sources-editor";
-import type { CredentialSpec, CredentialValues } from "./providers";
+import type { CredentialValues } from "./providers";
 
-/** The inputs for one credential kind. Adding a kind to `CredentialSpec` fails to compile here until it has its fields. */
-export function CredentialFields({ spec, values, onChange }: { spec: CredentialSpec; values: CredentialValues; onChange: (next: CredentialValues) => void }) {
+/** The inputs for one credential kind. Adding a kind to `CredentialValues` fails to compile here until it has its fields. */
+export function CredentialFields({ values, onChange }: { values: CredentialValues; onChange: (next: CredentialValues) => void }) {
   const id = useId();
   switch (values.kind) {
     case "secret":
-      if (spec.kind !== "secret") return null;
       return (
         <Field>
-          <FieldLabel htmlFor={`${id}-secret`}>{spec.label}</FieldLabel>
-          <Input id={`${id}-secret`} type="password" value={values.secret} onChange={(e) => onChange({ ...values, secret: e.target.value })} placeholder={spec.placeholder} autoComplete="off" required />
-          <FieldDescription>{spec.hint}</FieldDescription>
+          <FieldLabel htmlFor={`${id}-secret`}>{values.spec.label}</FieldLabel>
+          <Input id={`${id}-secret`} type="password" value={values.secret} onChange={(e) => onChange({ ...values, secret: e.target.value })} placeholder={values.spec.placeholder} autoComplete="off" required />
+          <FieldDescription>{values.spec.hint}</FieldDescription>
         </Field>
       );
     case "imap":
@@ -38,7 +37,6 @@ export function CredentialFields({ spec, values, onChange }: { spec: CredentialS
         </>
       );
     case "m365":
-      if (spec.kind !== "m365") return null;
       return (
         <>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -52,7 +50,7 @@ export function CredentialFields({ spec, values, onChange }: { spec: CredentialS
             </Field>
           </div>
           <p className="text-sm text-muted-foreground">
-            비밀 값은 필요 없어요. Entra 앱은 공용 클라이언트(PKCE)로 등록하세요. 연결한 뒤 목록에서 로그인하면 읽기 시작해요. 읽는 범위: {spec.reads}.
+            비밀 값은 필요 없어요. Entra 앱은 공용 클라이언트(PKCE)로 등록하세요. 연결한 뒤 목록에서 로그인하면 읽기 시작해요. 읽는 범위: {values.reads}.
           </p>
         </>
       );
