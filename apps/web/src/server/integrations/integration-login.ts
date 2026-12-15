@@ -67,15 +67,17 @@ export async function finishIntegrationLogin(access: Access, input: { state: str
   // One statement claims the state, so a duplicated callback cannot redeem the same code twice.
   const row = await db().update(integrations).set({ oauthState: null }).where(eq(integrations.oauthState, input.state)).returning().get();
   if (!row) return null;
-  const login = await loginFor(row.provider);
+  let name: string = row.provider;
   try {
+    const login = await loginFor(row.provider);
+    name = login.name;
     await completeLogin(row, login, input.code);
     return { name: row.name };
   } catch (error) {
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 300);
     // The callback page shows only a fixed code, so the reason has to be on the row.
     await db().update(integrations).set({ lastError: message }).where(eq(integrations.id, row.id));
-    throw invalid(`The ${login.name} sign-in failed: ${message}`);
+    throw invalid(`The ${name} sign-in failed: ${message}`);
   }
 }
 

@@ -6,10 +6,13 @@ import { timeoutSignal } from "./types.ts";
 
 /** Thrown when the owner has to sign in again: no login yet, or the provider refused to refresh it. */
 export class SigninRequiredError extends Error {
-  constructor(message = "로그인이 필요합니다. 설정 → 연결에서 로그인하세요.") {
+  constructor(message: string) {
     super(message);
   }
 }
+
+/** The error for a row that has no usable login, naming the provider the owner signs in to. */
+export const notSignedIn = (provider: string) => new SigninRequiredError(`${provider} 로그인이 필요합니다. 설정 → 연결에서 로그인하세요.`);
 
 /** PKCE S256: the challenge is the base64url SHA-256 of the verifier (RFC 7636). */
 export async function pkceChallenge(verifier: string): Promise<string> {
@@ -74,6 +77,8 @@ export async function storeRefreshedTokens(input: {
   now: number;
   /** A reply without `scope` granted what was asked (RFC 6749 §5.1), so this is what the caller asked for. */
   scopeIfUnstated: string;
+  /** Names the provider if the login turns out to be gone. */
+  provider: string;
 }): Promise<{ secret: OAuthSecret; tokens: StoredTokens; issuedHere: boolean }> {
   const { previous, issued } = input;
   const next: StoredTokens = {
@@ -89,13 +94,15 @@ export async function storeRefreshedTokens(input: {
       return serializeOAuthSecret({ ...latest, tokens: next });
     }),
   );
-  if (!secret.tokens) throw new SigninRequiredError();
+  if (!secret.tokens) throw notSignedIn(input.provider);
   return { secret, tokens: secret.tokens, issuedHere: secret.tokens.accessToken === next.accessToken };
 }
 
 interface BearerOptions {
   /** Builds the error for a refused call. */
   fail(response: Response): Promise<Error>;
+  /** Names the provider the owner signs in to again when the token is refused twice. */
+  provider: string;
 }
 
 /**
@@ -113,7 +120,7 @@ export async function bearerCall(getToken: (force: boolean) => Promise<string>, 
     response = await send(true);
     if (response.status === 401) {
       await response.body?.cancel();
-      throw new SigninRequiredError();
+      throw notSignedIn(options.provider);
     }
   }
   if (response.status === 404 && options.nullOn404) {

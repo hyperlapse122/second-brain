@@ -57,7 +57,8 @@ describe("GoogleTokens", () => {
     await expect(tokens(stale).access()).rejects.toBeInstanceOf(SigninRequiredError);
   });
 
-  it("needs a sign-in when there are no tokens at all", async () => {
+  it("needs a sign-in, naming Google, when there are no tokens at all", async () => {
     await expect(tokens({}).access()).rejects.toBeInstanceOf(SigninRequiredError);
+    await expect(tokens({}).access()).rejects.toThrow(/Google/);
   });
 });

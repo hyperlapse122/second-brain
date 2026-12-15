@@ -1,8 +1,11 @@
 import { z } from "zod";
 import { mailPolicySchema } from "./mail/policy.ts";
-import { postTokenForm, SigninRequiredError, parseOAuthSecret, serializeOAuthSecret, storeRefreshedTokens, type OAuthSecret, type TokenResponse } from "./oauth.ts";
+import { notSignedIn, postTokenForm, SigninRequiredError, parseOAuthSecret, serializeOAuthSecret, storeRefreshedTokens, type OAuthSecret, type TokenResponse } from "./oauth.ts";
 import { chatPolicySchema } from "./teams-triage.ts";
 import type { PatchSecret } from "./secret.ts";
+
+/** How a Microsoft sign-in is named in what the owner reads. */
+export const M365_NAME = "Microsoft";
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
@@ -102,11 +105,11 @@ export class M365Tokens {
    */
   async graph(force = false): Promise<string> {
     const tokens = this.secret.tokens;
-    if (!tokens) throw new SigninRequiredError();
+    if (!tokens) throw notSignedIn(M365_NAME);
     const covered = coversScopes(tokens.scope, M365_SCOPES.graph);
     if (!force && covered && tokens.expiresAt - EXPIRY_SKEW_MS > this.deps.now()) return tokens.accessToken;
     const issued = await requestToken(this.deps.config, { grant_type: "refresh_token", refresh_token: tokens.refreshToken, scope: M365_SCOPES.graph }, this.deps.fetchImpl);
-    const stored = await storeRefreshedTokens({ patch: this.deps.patch, previous: tokens, issued, now: this.deps.now(), scopeIfUnstated: M365_SCOPES.graph });
+    const stored = await storeRefreshedTokens({ patch: this.deps.patch, previous: tokens, issued, now: this.deps.now(), scopeIfUnstated: M365_SCOPES.graph, provider: M365_NAME });
     this.secret = stored.secret;
     // Entra issued this run a token without a scope the row needs: only a new login can ask the account to consent to it.
     // A token another run stored is not judged here; if it lacks a scope, the next call refreshes again.
@@ -117,7 +120,7 @@ export class M365Tokens {
   /** An access token for another resource (Azure RMS, the MIP sync service) from the same refresh token. */
   async resource(scope: string): Promise<string> {
     const tokens = this.secret.tokens;
-    if (!tokens) throw new SigninRequiredError();
+    if (!tokens) throw notSignedIn(M365_NAME);
     const issued = await requestToken(this.deps.config, { grant_type: "refresh_token", refresh_token: tokens.refreshToken, scope }, this.deps.fetchImpl);
     const rotated = issued.refresh_token;
     if (rotated && rotated !== tokens.refreshToken) {

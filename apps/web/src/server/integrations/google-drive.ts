@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { GoogleTokens } from "./google-auth.ts";
+import { GOOGLE_NAME, type GoogleTokens } from "./google-auth.ts";
 import { bearerCall } from "./oauth.ts";
 
 export const DRIVE_API = "https://www.googleapis.com/drive/v3";
@@ -76,12 +76,12 @@ export class DriveClient {
 
   /** One Drive call; a 404 is an error. */
   private call(path: string, params: Record<string, string | boolean | undefined> = {}): Promise<Response> {
-    return bearerCall((force) => this.tokens.access(force), this.url(path, params), {}, { fail: driveError });
+    return bearerCall((force) => this.tokens.access(force), this.url(path, params), {}, { fail: driveError, provider: GOOGLE_NAME });
   }
 
   /** One Drive call for a resource that may be gone: null on 404. */
   private callOrNull(path: string, params: Record<string, string | boolean | undefined> = {}): Promise<Response | null> {
-    return bearerCall((force) => this.tokens.access(force), this.url(path, params), {}, { fail: driveError, nullOn404: true });
+    return bearerCall((force) => this.tokens.access(force), this.url(path, params), {}, { fail: driveError, nullOn404: true, provider: GOOGLE_NAME });
   }
 
   private async json<T>(path: string, params: Record<string, string | boolean | undefined>, schema: z.ZodType<T>): Promise<T> {

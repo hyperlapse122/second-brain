@@ -20,7 +20,6 @@ export const driveSourcesSchema = z.array(driveSourceSchema).min(1).max(30);
 export const drivePatchSchema = z.object({ sources: driveSourcesSchema });
 export type DrivePatch = z.infer<typeof drivePatchSchema>;
 
-const FILE_PATH = /\/d\/[^/?#]+/;
 const FOLDER_PATH = /\/folders\/([^/?#]+)/;
 
 const asDriveId = (candidate: string): string | null => {
@@ -28,14 +27,26 @@ const asDriveId = (candidate: string): string | null => {
   return parsed.success ? parsed.data : null;
 };
 
+/** The pasted text as a URL, whether or not it carries `https://`; null when it is not one. */
+function asUrl(text: string): URL | null {
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+  } catch {
+    return null;
+  }
+}
+
 /**
- * The id of the folder or shared drive in what the owner pasted: a `/folders/<id>` URL (a shared drive's root has the
- * same shape), an `?id=<id>` link, or the id itself. A file URL (`/d/<id>`) is no folder, so it gives null.
+ * The id of the folder or shared drive in what the owner pasted: the id itself, a `/folders/<id>` URL (a shared drive's
+ * root has the same shape), or an old `folderview?id=<id>` link, with or without `https://`. A file URL (`/d/<id>`) and
+ * an `open?id=<id>` link, which Drive uses for files as much as for folders, name no folder, so they give null.
  */
 export function parseDriveRef(input: string): string | null {
   const text = input.trim();
-  const url = URL.parse(text);
-  if (!url) return asDriveId(text);
-  if (FILE_PATH.test(url.pathname)) return null;
-  return asDriveId(FOLDER_PATH.exec(url.pathname)?.[1] ?? url.searchParams.get("id") ?? "");
+  const raw = asDriveId(text);
+  if (raw) return raw;
+  const url = asUrl(text);
+  if (!url) return null;
+  if (url.pathname === "/folderview") return asDriveId(url.searchParams.get("id") ?? "");
+  return asDriveId(FOLDER_PATH.exec(url.pathname)?.[1] ?? "");
 }

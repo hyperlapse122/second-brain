@@ -12,10 +12,23 @@ import { parseOAuthSecret, SigninRequiredError } from "./oauth.ts";
 import { itemProgress } from "./progress.ts";
 import { IDS_PER_QUERY, MAX_ITEMS_PER_RUN, type Provider, type SyncContext, type SyncOutcome } from "./types.ts";
 
+/**
+ * What one run may spend. D1 allows 1,000 queries per invocation, shared by every integration the cron runs in it, so
+ * the caps below bound a Drive row's worst run (counts from reading the code, not measured):
+ * - saving the cursor: 1 per page, plus 2 around each file read (`itemProgress`), so at most 5 + 2 * 10 = 25;
+ * - looking up mirrored versions and marking files seen: 2 per page, so at most 10;
+ * - reading and writing a note: about 12 queries a file (the lookup, the note and its history, the item row, and the
+ *   enrichment that follows), so at most 10 * 12 = 120;
+ * - removing a note: about 6 queries, so at most 15 * 6 = 90;
+ * - the sync's own bookkeeping around the run: about 5.
+ * That is about 250 queries in the worst run; folder lookups and Drive calls are HTTP only and cost none.
+ */
 /** Pages of files or changes one run reads before it saves its place and stops; the next run goes on. */
 const MAX_PAGES_PER_RUN = 5;
-/** Notes one run removes. Each removal is several D1 queries, so a large deselection is spread over runs. */
+/** Notes one run removes. A large deselection is spread over runs. */
 const MAX_REMOVALS_PER_RUN = 15;
+/** Folders one run looks up while walking a file's ancestors. A file whose walk would pass this is not yet known and waits for the next run. */
+const MAX_FOLDER_LOOKUPS_PER_RUN = 100;
 /** Files or changes per page: what one lookup by id can carry under D1's bound-parameter limit. */
 const PAGE_SIZE = IDS_PER_QUERY;
 /** Folders above a file the selector walks before it gives up; Drive has no cycles, so this only bounds a deep tree. */
@@ -50,16 +63,24 @@ export async function fingerprintOf(config: Pick<GoogleConfig, "email" | "source
   return toBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([config.email ?? "", sources])))).slice(0, 16);
 }
 
-/** Whether a file belongs to the row: any one selector is enough. Folder selectors walk `parents`, once per folder per run. */
+/** Whether a file belongs to the row. `unknown` means the run's folder lookups ran out before the walk finished, which must never count as `no`. */
+export type Match = "yes" | "no" | "unknown";
+
+class LookupsSpent extends Error {}
+
+/** Whether a file belongs to the row: any one selector is enough. Folder selectors walk `parents`, once per folder per run, within the run's lookup budget. */
 export class Selector {
   private readonly folders: ReadonlySet<string>;
   private readonly watchesDrives: boolean;
   private readonly parents = new Map<string, Promise<string[]>>();
+  private lookupsLeft: number;
 
   constructor(
     private readonly sources: readonly DriveSource[],
     private readonly drive: Pick<DriveClient, "getFile">,
+    lookups = MAX_FOLDER_LOOKUPS_PER_RUN,
   ) {
+    this.lookupsLeft = lookups;
     this.folders = new Set(sources.flatMap((s) => (s.kind === "folder" ? [s.id] : [])));
     this.watchesDrives = sources.some((s) => s.kind === "drive" || s.kind === "shared");
   }
@@ -74,13 +95,19 @@ export class Selector {
     return this.folders.size > 0 && !change.removed && change.file?.mimeType === FOLDER_MIME;
   }
 
-  async matches(file: DriveFile): Promise<boolean> {
-    if (file.trashed) return false;
+  async matches(file: DriveFile): Promise<Match> {
+    if (file.trashed) return "no";
     for (const source of this.sources) {
-      if (source.kind === "shared" && file.sharedWithMeTime && !file.ownedByMe) return true;
-      if (source.kind === "drive" && file.driveId === source.id) return true;
+      if (source.kind === "shared" && file.sharedWithMeTime && !file.ownedByMe) return "yes";
+      if (source.kind === "drive" && file.driveId === source.id) return "yes";
     }
-    return this.folders.size > 0 && this.under(file.parents, 0);
+    if (this.folders.size === 0) return "no";
+    try {
+      return (await this.under(file.parents, 0)) ? "yes" : "no";
+    } catch (error) {
+      if (error instanceof LookupsSpent) return "unknown";
+      throw error;
+    }
   }
 
   private async under(parents: readonly string[], depth: number): Promise<boolean> {
@@ -93,6 +120,8 @@ export class Selector {
   private parentsOf(folderId: string): Promise<string[]> {
     let known = this.parents.get(folderId);
     if (!known) {
+      if (this.lookupsLeft === 0) throw new LookupsSpent();
+      this.lookupsLeft--;
       known = this.drive.getFile(folderId, "id,parents").then(
         (folder) => folder?.parents ?? [],
         (error: unknown) => {
@@ -203,7 +232,9 @@ async function dropNote(run: Run, id: string, known: Known): Promise<"done" | "d
 
 async function applyChange(run: Run, id: string, change: DriveChange, known: Known, position: Record<string, unknown>): Promise<"done" | "deferred"> {
   const { file } = change;
-  if (change.removed || !file || file.trashed || !(await run.selector.matches(file))) return dropNote(run, id, known);
+  const match = change.removed || !file ? "no" : await run.selector.matches(file);
+  if (match === "unknown") return "deferred";
+  if (match === "no" || !file) return dropNote(run, id, known);
   return mirrorFile(run, file, known, position);
 }
 
@@ -219,7 +250,12 @@ async function importStep(run: Run, config: GoogleConfig, cursor: CursorIn<"impo
   // Drive rejected the saved page token; a listing that spans several cron runs can outlive one.
   if (!page) return { stop: {} };
   const files: DriveFile[] = [];
-  for (const file of page.files) if (driveKind(file.mimeType) && (await run.selector.matches(file))) files.push(file);
+  for (const file of page.files) {
+    if (!driveKind(file.mimeType)) continue;
+    const match = await run.selector.matches(file);
+    if (match === "unknown") return { stop: cursor };
+    if (match === "yes") files.push(file);
+  }
   const known = await mirror.versions(files.map((f) => f.id));
   for (const file of files) if ((await mirrorFile(run, file, known, cursor)) === "deferred") return { stop: cursor };
   // Every selected file the listing showed counts as seen, including one whose read failed.

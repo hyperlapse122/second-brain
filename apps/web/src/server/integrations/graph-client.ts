@@ -1,4 +1,4 @@
-import type { M365Tokens } from "./m365-auth.ts";
+import { M365_NAME, type M365Tokens } from "./m365-auth.ts";
 import { bearerCall } from "./oauth.ts";
 
 export class GraphError extends Error {
@@ -25,7 +25,7 @@ export class GraphClient {
 
   /** One Graph call. Null on 404. */
   call(url: string): Promise<Response | null> {
-    return bearerCall((force) => this.tokens.graph(force), url, { headers: this.headers }, { fail: graphError, nullOn404: true });
+    return bearerCall((force) => this.tokens.graph(force), url, { headers: this.headers }, { fail: graphError, nullOn404: true, provider: M365_NAME });
   }
 
   async json<T>(url: string): Promise<T | null> {

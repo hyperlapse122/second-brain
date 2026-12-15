@@ -1,6 +1,9 @@
 import { env } from "cloudflare:workers";
-import { postTokenForm, readProfile, SigninRequiredError, storeRefreshedTokens, type LoginProvider, type OAuthSecret, type TokenResponse } from "./oauth.ts";
+import { notSignedIn, postTokenForm, readProfile, storeRefreshedTokens, type LoginProvider, type OAuthSecret, type TokenResponse } from "./oauth.ts";
 import type { PatchSecret } from "./secret.ts";
+
+/** How a Google sign-in is named in what the owner reads. */
+export const GOOGLE_NAME = "Google";
 
 export const DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 /** What the authorize request asks consent for: Drive read access, which also covers exporting Docs and Sheets, and the account's email. */
@@ -50,10 +53,10 @@ export class GoogleTokens {
   /** A Drive access token, refreshed when it is within a minute of expiry or when `force` says Drive refused it. */
   async access(force = false): Promise<string> {
     const tokens = this.secret.tokens;
-    if (!tokens) throw new SigninRequiredError();
+    if (!tokens) throw notSignedIn(GOOGLE_NAME);
     if (!force && tokens.expiresAt - EXPIRY_SKEW_MS > this.deps.now()) return tokens.accessToken;
     const issued = await requestToken(this.deps.client, { grant_type: "refresh_token", refresh_token: tokens.refreshToken }, this.deps.fetchImpl);
-    const stored = await storeRefreshedTokens({ patch: this.deps.patch, previous: tokens, issued, now: this.deps.now(), scopeIfUnstated: tokens.scope });
+    const stored = await storeRefreshedTokens({ patch: this.deps.patch, previous: tokens, issued, now: this.deps.now(), scopeIfUnstated: tokens.scope, provider: GOOGLE_NAME });
     this.secret = stored.secret;
     return stored.tokens.accessToken;
   }
@@ -96,7 +99,7 @@ const USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
 
 /** What a Google sign-in adds to the shared flow: the deployed OAuth client, a Drive grant the owner can untick, and the account's email. */
 export const googleLogin: LoginProvider = {
-  name: "Google",
+  name: GOOGLE_NAME,
   accountKey: "email",
   scopeIfUnstated: "",
   authorizeUrl: ({ redirectUri, state, challenge, loginHint }) => buildGoogleAuthorizeUrl({ clientId: googleClient(env).clientId, redirectUri, state, challenge, ...(loginHint ? { loginHint } : {}) }),

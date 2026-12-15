@@ -10,7 +10,7 @@ const ai = vi.hoisted(() => ({ toMarkdown: async (files: Array<{ name: string }>
 vi.mock("cloudflare:workers", () => ({ env: { AI: ai, GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "csecret", ENCRYPTION_KEY: "k" } }));
 vi.mock("../domain/notes.ts", () => ({ MAX_CONTENT_CHARS: 100_000 }));
 
-const { fingerprintOf, syncDrive } = await import("./google.ts");
+const { fingerprintOf, Selector, syncDrive } = await import("./google.ts");
 const { DriveError } = await import("./google-drive.ts");
 type DriveContext = import("./google.ts").DriveContext;
 type DriveMirror = import("./google.ts").DriveMirror;
@@ -441,5 +441,29 @@ describe("a lost sign-in", () => {
     const failed = await syncDrive(context({ cursor: {} }, fakeMirror(), SOURCES, { login: expired })).catch((e: unknown) => e);
 
     expect(failed).toBeInstanceOf(SigninRequiredError);
+  });
+});
+
+describe("the folder walk", () => {
+  const nested = (id: string) => ({ ...fixture<DriveFileLike>("files-page-2").files[0]!, id, parents: ["team-sub-folder-1"] });
+  type DriveFileLike = { files: Array<Record<string, unknown>> };
+
+  it("says unknown, not no, when the run's folder lookups run out before the walk finishes", async () => {
+    const lookups: string[] = [];
+    const getFile = async (id: string) => (lookups.push(id), { id, parents: id === "team-sub-folder-1" ? ["team-mid-folder-1"] : id === "team-mid-folder-1" ? [TEAM] : [] }) as never;
+    const file = nested("pdf-contract-0000") as never;
+
+    expect(await new Selector([{ kind: "folder", id: TEAM }], { getFile }, 1).matches(file)).toBe("unknown");
+    expect(await new Selector([{ kind: "folder", id: TEAM }], { getFile }, 2).matches(file)).toBe("yes");
+    expect(lookups).toEqual(["team-sub-folder-1", "team-sub-folder-1", "team-mid-folder-1"]);
+  });
+
+  it("looks a folder up once per run, however many files sit in it", async () => {
+    let lookups = 0;
+    const getFile = async (id: string) => (lookups++, { id, parents: ["team-folder-00001"] }) as never;
+    const selector = new Selector([{ kind: "folder", id: TEAM }], { getFile }, 1);
+
+    for (const id of ["a", "b", "c"]) expect(await selector.matches(nested(id) as never)).toBe("yes");
+    expect(lookups).toBe(1);
   });
 });

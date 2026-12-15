@@ -135,6 +135,11 @@ describe("M365Tokens", () => {
     expect(s.read().tokens).toMatchObject({ refreshToken: "r1", accessToken: "a2", scope: GRANTED });
   });
 
+  it("names Microsoft when there are no tokens at all", async () => {
+    const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: {}, patch: store({}).patch, now: () => 5000 });
+    await expect(tokens.graph()).rejects.toThrow(/Microsoft/);
+  });
+
   it("asks to sign in when a refresh cannot widen the login because the account never consented", async () => {
     const s = store({ tokens: { ...stale, expiresAt: 10_000_000, scope: "User.Read Mail.Read" } });
     const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 5000, fetchImpl: tokenReply({ access_token: "a2", expires_in: 3600, scope: "User.Read Mail.Read" }) });

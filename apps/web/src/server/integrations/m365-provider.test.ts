@@ -77,7 +77,7 @@ describe("one Microsoft 365 sign-in feeding mail and Teams chats", () => {
   it("reports a lost sign-in before any other failure, so the row asks the owner to sign in", async () => {
     graph("refused");
     chats.run = async () => {
-      throw new SigninRequiredError();
+      throw new SigninRequiredError("Microsoft 로그인이 필요합니다.");
     };
     await expect(run({ cursor: {} }).outcome).rejects.toBeInstanceOf(SigninRequiredError);
   });

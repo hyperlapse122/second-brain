@@ -1,10 +1,10 @@
-import { buildAuthorizeUrl, codeRedemption, M365_SCOPES, m365ConfigSchema, requestToken } from "./m365-auth.ts";
+import { buildAuthorizeUrl, codeRedemption, M365_NAME, M365_SCOPES, m365ConfigSchema, requestToken } from "./m365-auth.ts";
 import { GRAPH } from "./m365-graph.ts";
 import { readProfile, type LoginProvider } from "./oauth.ts";
 
 /** What a Microsoft sign-in adds to the shared flow: the Entra authorize URL, a code redeemed without a client secret (the PKCE verifier proves the request), and the UPN from `/me`. */
 export const m365Login: LoginProvider = {
-  name: "Microsoft",
+  name: M365_NAME,
   accountKey: "upn",
   scopeIfUnstated: M365_SCOPES.redeem,
   authorizeUrl: ({ row, redirectUri, state, challenge, loginHint }) => {
