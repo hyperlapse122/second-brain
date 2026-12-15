@@ -6,7 +6,7 @@ import { notes, type Note } from "../../db/schema.ts";
 import type { Access } from "../access.ts";
 import { DomainError } from "../errors.ts";
 import { linkNotes, unlinkNotes } from "../links.ts";
-import { undoNote } from "../history.ts";
+import { undoNote, wasUndone } from "../history.ts";
 import { loadNote, normalizeTags, restoreNote, trashNote, writeNote } from "../notes.ts";
 
 /** The reason a dream's writes carry in note versions and events. */
@@ -32,6 +32,11 @@ interface DreamKindHandler<C extends DreamChange> {
   apply(access: Access, workspaceId: string, change: C, basis: NoteVersions, record: Recorder): Promise<boolean>;
   /** Undoes `apply` note by note, calling `forget` after each. The caller has checked that no note in `applied` changed since; a retry gets only the notes still left. */
   revert(access: Access, change: C, applied: NoteVersions, forget: Forget): Promise<void>;
+}
+
+/** Undoes the note's write at `version`, unless an earlier revert that died before it was forgotten already did. */
+async function undoWrite(access: Access, id: string, version: number): Promise<void> {
+  if (!(await wasUndone(id, version))) await undoNote(access, id, version);
 }
 
 export const holdingTags = (workspaceId: string, tags: readonly string[]) =>
@@ -67,10 +72,11 @@ const merge: DreamKindHandler<ChangeOf<"merge">> = {
     return true;
   },
   async revert(access, c, applied, forget) {
-    if (!(c.keepId in applied)) return;
+    const version = applied[c.keepId];
+    if (version === undefined) return;
     for (const id of c.absorbIds) await restoreNote(access, id);
     for (const id of c.absorbIds) await unlinkNotes(access, c.keepId, id, "supersedes", DREAM);
-    await undoNote(access, c.keepId);
+    await undoWrite(access, c.keepId, version);
     await forget(c.keepId);
   },
 };
@@ -84,9 +90,10 @@ const supersede: DreamKindHandler<ChangeOf<"supersede">> = {
     return true;
   },
   async revert(access, c, applied, forget) {
-    if (!(c.olderId in applied)) return;
+    const version = applied[c.olderId];
+    if (version === undefined) return;
     await unlinkNotes(access, c.newerId, c.olderId, "supersedes", DREAM);
-    await undoNote(access, c.olderId);
+    await undoWrite(access, c.olderId, version);
     await forget(c.olderId);
   },
 };
@@ -112,8 +119,8 @@ const retag: DreamKindHandler<ChangeOf<"retag">> = {
     return wrote > 0;
   },
   async revert(access, _c, applied, forget) {
-    for (const id of Object.keys(applied)) {
-      await undoNote(access, id);
+    for (const [id, version] of Object.entries(applied)) {
+      await undoWrite(access, id, version);
       await forget(id);
     }
   },

@@ -40,6 +40,7 @@ const { chat } = await import("@tanstack/ai");
 const { runDreams } = await import("./run.ts");
 const { MAX_JUDGMENTS } = await import("./pairs.ts");
 const { listDreams, resolveDream } = await import("./proposals.ts");
+const { undoNote } = await import("../history.ts");
 const { brief } = await import("../brief.ts");
 const { MAX_RETAG_NOTES } = await import("./kinds.ts");
 
@@ -798,6 +799,125 @@ describe("claims", () => {
     expect(await status()).toBe("applying");
   });
 
+  /**
+   * Called inside a worker's first note load: dates the row's claim past the timeout and lets a second request settle it
+   * and take the claim, held before its own first load until the returned function runs. Resolves once the second claim is in place.
+   */
+  async function takeOverClaim(id: string, action: "apply" | "revert") {
+    await db().update(dreamProposals).set({ resolvedAt: ABANDONED }).where(eq(dreamProposals.id, id));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let held!: () => void;
+    const inPlace = new Promise<void>((resolve) => (held = resolve));
+    hooks.beforeLoad = async () => {
+      held();
+      await gate;
+    };
+    const taker = resolveDream(owner, id, action).catch(() => undefined);
+    await inPlace;
+    return async () => {
+      release();
+      await taker;
+    };
+  }
+
+  it("keeps a superseded apply from recording a write into the claim that replaced it", async () => {
+    const row = await proposeMerge();
+    let finish!: () => Promise<void>;
+    hooks.beforeLoad = async () => {
+      finish = await takeOverClaim(row.id, "apply");
+    };
+
+    await expect(resolveDream(owner, row.id, "apply")).rejects.toThrow("no longer being applied");
+    const [taken] = await proposals();
+    expect(taken).toMatchObject({ status: "applying", applied: {} });
+    expect(taken?.resolvedAt).toBeGreaterThan(ABANDONED + 1000);
+    await finish();
+  });
+
+  it("keeps a superseded apply from moving the claim that replaced it when its write fails", async () => {
+    const row = await proposeMerge();
+    let finish!: () => Promise<void>;
+    hooks.beforeLoad = async () => {
+      finish = await takeOverClaim(row.id, "apply");
+      hooks.failWrite = () => true;
+    };
+
+    await expect(resolveDream(owner, row.id, "apply")).rejects.toThrow("write failed");
+    const [taken] = await proposals();
+    expect(taken).toMatchObject({ status: "applying", applied: {} });
+    expect(taken?.resolvedAt).toBeGreaterThan(ABANDONED + 1000);
+    hooks.failWrite = undefined;
+    await finish();
+  });
+
+  it("keeps a superseded revert from forgetting a note in the claim that replaced it, and the replacing claim finishes without undoing it twice", async () => {
+    const row = await proposeMerge();
+    await resolveDream(owner, row.id, "apply");
+    let finish!: () => Promise<void>;
+    hooks.beforeLoad = async () => {
+      finish = await takeOverClaim(row.id, "revert");
+    };
+
+    await expect(resolveDream(owner, row.id, "revert")).rejects.toThrow("no longer being reverted");
+    const [taken] = await proposals();
+    expect(taken).toMatchObject({ status: "reverting", applied: { n1: 2 } });
+    await finish();
+    expect((await proposals())[0]).toMatchObject({ status: "reverted", applied: {} });
+    expect(await noteOf("n1")).toMatchObject({ content: "content n1", version: 3 });
+  });
+
+  it("finishes a revert that died between undoing a note and forgetting it", async () => {
+    const row = await proposeMerge();
+    await resolveDream(owner, row.id, "apply");
+    await undoNote(owner, "n1", 2);
+    await db().update(notes).set({ deletedAt: null }).where(eq(notes.id, "n2"));
+    await db().update(dreamProposals).set({ status: "reverting", resolvedAt: ABANDONED }).where(eq(dreamProposals.id, row.id));
+
+    expect((await resolveDream(owner, row.id, "revert")).status).toBe("reverted");
+    expect(await noteOf("n1")).toMatchObject({ content: "content n1", tags: ["a"], version: 3 });
+    expect((await db().select().from(noteVersions).where(eq(noteVersions.noteId, "n1"))).map((v) => v.reason)).toEqual(["dream", "revert:1"]);
+  });
+
+  it("still refuses a revert when the note was edited after the interrupted undo", async () => {
+    const row = await proposeMerge();
+    await resolveDream(owner, row.id, "apply");
+    await undoNote(owner, "n1", 2);
+    await db().update(notes).set({ content: "owner edit", version: 4 }).where(eq(notes.id, "n1"));
+    await db().update(dreamProposals).set({ status: "reverting", resolvedAt: ABANDONED }).where(eq(dreamProposals.id, row.id));
+
+    await expect(resolveDream(owner, row.id, "revert")).rejects.toThrow("changed after");
+    expect((await noteOf("n1")).content).toBe("owner edit");
+  });
+
+  it("does not reverse an owner edit made between the check and the undo", async () => {
+    const row = await proposeMerge();
+    await resolveDream(owner, row.id, "apply");
+    hooks.beforeLoad = async () => {
+      await db().update(notes).set({ content: "owner edit", version: 3 }).where(eq(notes.id, "n1"));
+    };
+
+    await expect(resolveDream(owner, row.id, "revert")).rejects.toMatchObject({ code: "conflict" });
+    expect((await noteOf("n1")).content).toBe("owner edit");
+    expect((await proposals())[0]).toMatchObject({ status: "applied", applied: { n1: 2 } });
+  });
+
+  it("settles an abandoned claim when the queue is listed, so no row stays in progress", async () => {
+    const row = await proposeRetag();
+    await db().update(dreamProposals).set({ status: "applying", applied: {}, resolvedAt: ABANDONED }).where(eq(dreamProposals.id, row.id));
+
+    expect((await listDreams(owner)).map((d) => d.status)).toEqual(["pending"]);
+    expect((await proposals())[0]).toMatchObject({ status: "pending", applied: null, resolvedAt: null });
+  });
+
+  it("lists a claim younger than ten minutes as in progress", async () => {
+    const row = await proposeRetag();
+    await db().update(dreamProposals).set({ status: "applying", applied: {}, resolvedAt: Date.now() }).where(eq(dreamProposals.id, row.id));
+
+    expect((await listDreams(owner)).map((d) => d.status)).toEqual(["applying"]);
+  });
+
   it("leaves a supersedes link the owner made, even in the same direction, through apply and revert", async () => {
     const row = await proposeMerge();
     await db().insert(links).values({ sourceId: "n1", targetId: "n2", type: "supersedes", provenance: "explicit", weight: 0.7, note: "mine" });
@@ -809,10 +929,19 @@ describe("claims", () => {
     expect(await supersedesLinks()).toMatchObject([{ sourceId: "n1", targetId: "n2", weight: 0.7, note: "mine" }]);
   });
 
+  it("logs no linked event for a link that already existed", async () => {
+    const row = await proposeMerge();
+    await db().insert(links).values({ sourceId: "n1", targetId: "n2", type: "supersedes", provenance: "explicit", weight: 0.7, note: "mine" });
+
+    await resolveDream(owner, row.id, "apply");
+    expect(await db().select().from(events).where(eq(events.action, "linked"))).toEqual([]);
+  });
+
   it("marks the link it creates as its own, and revert removes only that one", async () => {
     const row = await proposeMerge();
     await resolveDream(owner, row.id, "apply");
     expect(await supersedesLinks()).toMatchObject([{ sourceId: "n1", targetId: "n2", note: "dream" }]);
+    expect(await db().select().from(events).where(eq(events.action, "linked"))).toHaveLength(1);
 
     await resolveDream(owner, row.id, "revert");
     expect(await supersedesLinks()).toEqual([]);

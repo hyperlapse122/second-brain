@@ -59,14 +59,17 @@ Building a Second Brain method:
       second time: apply goes `pending → applying → applied` and revert goes `applied → reverting → reverted`. Only the
       request that wins the claim into `applying` or `reverting` touches notes; any other action on that row is refused
       (a repeat of the same action returns the row). Each note write is recorded into `applied` as it happens, and the
-      recorder updates only a row still `applying`, so a handler stops when the row was settled under it. An error
-      after a write leaves the row `applied`, so 되돌리기 undoes what was written; an error before any write puts it
-      back to `pending`. Revert claims after checking that no note in `applied` changed since, uses `undoNote` per note,
-      and drops each from `applied` (only while `reverting`); an error puts the row back to `applied` with the notes not
-      yet undone, so a retry finishes them. A claim is dated by `resolved_at`; one older than 10 minutes belongs to a
-      dead worker and is settled, by the owner's next action on that row and by the nightly run for every row:
-      `applying` becomes `applied` when it recorded a write and `pending` when not, and `reverting` becomes `applied`.
-      `/dreams` and MCP `list_proposals` show these rows as in progress with no action buttons. Apply inserts its
+      recorder updates only a row still `applying` under its own claim, so a handler stops when the row was settled, or
+      settled and claimed again, under it. An error after a write leaves the row `applied`, so 되돌리기 undoes what was
+      written; an error before any write puts it back to `pending`. Revert claims after checking that no note in
+      `applied` changed since (a note an interrupted revert already undid counts as unchanged), uses `undoNote` per note
+      at the version `applied` holds, so an edit made meanwhile is not undone, skips a note already undone, and drops
+      each from `applied` (only while `reverting` under its own claim); an error puts the row back to `applied` with the
+      notes not yet undone, so a retry finishes them. A claim is dated by `resolved_at`; one older than 10 minutes
+      belongs to a dead worker and is settled, by the owner's next action on that row, by `/dreams` and MCP
+      `list_proposals` for the rows they list, and by the nightly run for every row: `applying` becomes `applied` when
+      it recorded a write and `pending` when not, and `reverting` becomes `applied`. A younger claim shows as in
+      progress with no action buttons. Apply inserts its
       `supersedes` link with `note = 'dream'` and leaves a link that already exists alone, so revert deletes only links
       the dream created. One push, "정리 제안 N건", goes out only on nights that queued something.
 - **Weekly Review.** A cron job writes a review note for each active workspace. The review covers:
