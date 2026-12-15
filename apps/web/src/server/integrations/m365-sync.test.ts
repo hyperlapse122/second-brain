@@ -9,14 +9,14 @@ vi.mock("./mail/pipeline.ts", () => ({
   captureMail: vi.fn(async () => ({ title: "t", content: "c", original: "o", tags: ["email"], sentAt: null })),
 }));
 
-const { provider } = await import("./m365.ts");
+const { syncMail } = await import("./m365.ts");
 
 const STAMP = "2026-12-01T00:00:00Z";
 const messages = [
   { id: "A", internetMessageId: "<a@x>", receivedDateTime: STAMP },
   { id: "B", internetMessageId: "<b@x>", receivedDateTime: "2026-12-01T00:00:01Z" },
 ];
-const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: Date.now() + 3_600_000, scope: "s" } });
+const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: Date.now() + 3_600_000, scope: "User.Read Mail.Read Chat.Read" } });
 const config = { tenantId: "7b5f3fb3-fa67-4870-aa34-d9dfa4e18bad", clientId: "6d9c8f47-81f2-4b7f-a4e9-548c3c837f79" };
 
 /** Graph, where reading message A's MIME never returns: the isolate dies there (out of memory) and the run is lost. */
@@ -47,7 +47,7 @@ async function runOnce(store: { cursor: Record<string, unknown> }, upserted: str
     patchSecret: async () => secret,
     saveCursor: async (cursor) => void (store.cursor = cursor),
   };
-  const outcome = await Promise.race([provider.sync(ctx), death]);
+  const outcome = await Promise.race([syncMail(ctx), death]);
   if (outcome !== "died") store.cursor = outcome.cursor;
   return outcome;
 }

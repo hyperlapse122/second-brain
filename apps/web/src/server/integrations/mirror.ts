@@ -27,11 +27,24 @@ const GONE_RECHECK_MS = 7 * 86_400_000;
 
 export type MirrorResult = "created" | "updated" | "unchanged" | "tombstone";
 
+/**
+ * The notes one integration keeps in step with its source. A row can feed several sources (a Microsoft 365 sign-in
+ * reads mail and Teams chats), so each mirror writes the note `source` it was made for, and a mail deletion check sees
+ * only that source's notes. External ids never collide across the sources of one row.
+ */
 export class Mirror {
   private readonly access;
 
-  constructor(private readonly integration: Pick<Integration, "id" | "provider" | "workspaceId" | "containerId">) {
+  constructor(
+    private readonly integration: Pick<Integration, "id" | "provider" | "workspaceId" | "containerId">,
+    private readonly source: string = integration.provider,
+  ) {
     this.access = ownerAccess("system", integration.provider);
+  }
+
+  /** The same integration's mirror for another of its sources, such as `teams` on a Microsoft 365 row. */
+  forSource(source: string): Mirror {
+    return new Mirror(this.integration, source);
   }
 
   async all(): Promise<Map<string, { noteId: string; version: string }>> {
@@ -68,7 +81,7 @@ export class Mirror {
         kind: item.kind,
         tags: item.tags,
         dueAt: item.dueAt,
-        source: this.integration.provider,
+        source: this.source,
         externalUrl: item.externalUrl,
         createdAt: item.createdAt,
         original: item.original,
@@ -108,9 +121,11 @@ export class Mirror {
     return db()
       .select({ externalId: integrationItems.externalId, locator: integrationItems.locator })
       .from(integrationItems)
+      .innerJoin(notes, eq(notes.id, integrationItems.noteId))
       .where(
         and(
           eq(integrationItems.integrationId, this.integration.id),
+          eq(notes.source, this.source),
           or(isNull(integrationItems.goneAt), lt(integrationItems.checkedAt, now - GONE_RECHECK_MS)),
         ),
       )

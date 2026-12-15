@@ -5,7 +5,7 @@ import { mailContext } from "./mail/context.ts";
 import { parseMail } from "./mail/pipeline.ts";
 import { mirrorMail, reconcileMail } from "./mail/sync.ts";
 import { GraphClient } from "./graph-client.ts";
-import { M365_SCOPES, m365ConfigSchema, M365Tokens, parseM365Secret } from "./m365-auth.ts";
+import { m365ConfigSchema, M365Tokens, parseM365Secret, SigninRequiredError } from "./m365-auth.ts";
 import {
   advance,
   byInternetIdUrl,
@@ -22,7 +22,8 @@ import {
   type GraphPage,
 } from "./m365-graph.ts";
 import { itemProgress } from "./progress.ts";
-import { MAX_ITEMS_PER_RUN, type MailLocation, type MailPresence, type MailRef, type MailSource, type Provider, type SourceContext } from "./types.ts";
+import { syncChats } from "./teams.ts";
+import { MAX_ITEMS_PER_RUN, type MailLocation, type MailPresence, type MailRef, type MailSource, type Provider, type SourceContext, type SyncContext, type SyncOutcome } from "./types.ts";
 
 /** Where Graph keeps one message: its immutable id. */
 const locatorSchema = z.object({ id: z.string().min(1) });
@@ -95,8 +96,48 @@ export class GraphMailSource implements MailSource {
 
 function openSource({ secret, config: raw, patchSecret }: SourceContext): GraphMailSource {
   const config = m365ConfigSchema.parse(raw);
-  return new GraphMailSource(new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, graphScope: M365_SCOPES.m365.graph, now: () => Date.now() }));
+  return new GraphMailSource(new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, now: () => Date.now() }));
 }
+
+/** The mail half of a Microsoft 365 row's sync: new inbox mail into notes, then a deletion check on mirrored ones. */
+export async function syncMail(ctx: SyncContext): Promise<SyncOutcome> {
+  const { integration, config: raw, cursor: rawCursor, mirror, now, saveCursor } = ctx;
+  const config = m365ConfigSchema.parse(raw);
+  const source = openSource(ctx);
+  const mail = mailContext(integration.workspaceId, config.mail);
+
+  let cursor = readCursor(rawCursor, now);
+  const progress = itemProgress(rawCursor, saveCursor);
+  const fresh = await listFresh(cursor, MAX_ITEMS_PER_RUN, async (url) => (await source.json<GraphPage>(url)) ?? {});
+  let created = 0;
+  for (const message of fresh) {
+    const externalId = externalIdOf(message);
+    if (!(await mirror.has(externalId))) {
+      const kept = await progress.run({ ...cursor }, message.id, async () => {
+        const read = await source.mail(message);
+        return read ? mirrorMail(mirror, read, mail, { externalId, at: source.location(message), now }) : false;
+      });
+      if (kept === true) created++;
+    }
+    cursor = advance(cursor, message);
+  }
+  const removed = await reconcileMail(source, mirror, now);
+  return { cursor: { ...cursor }, created, updated: 0, removed };
+}
+
+/**
+ * What one Microsoft sign-in feeds. Each part keeps its own cursor under its key and writes notes under its own
+ * `source`, so mail notes stay `m365` and chat notes stay `teams`.
+ */
+const PARTS = [
+  { key: "mail", source: "m365", sync: syncMail },
+  { key: "chat", source: "teams", sync: syncChats },
+] as const;
+
+const cursorPart = (cursor: Record<string, unknown>, key: string): Record<string, unknown> => {
+  const part = cursor[key];
+  return part && typeof part === "object" && !Array.isArray(part) ? (part as Record<string, unknown>) : {};
+};
 
 export const provider: Provider = {
   needsSignin: true,
@@ -110,28 +151,39 @@ export const provider: Provider = {
 
   openMailSource: async (ctx) => openSource(ctx),
 
+  /**
+   * Runs every part against the one sign-in. A part that fails does not hold back the others: their positions are
+   * saved, and the run then fails with the first error, a lost sign-in first, so the row shows what the owner must do.
+   */
   async sync(ctx) {
-    const { integration, config: raw, cursor: rawCursor, mirror, now, saveCursor } = ctx;
-    const config = m365ConfigSchema.parse(raw);
-    const source = openSource(ctx);
-    const mail = mailContext(integration.workspaceId, config.mail);
-
-    let cursor = readCursor(rawCursor, now);
-    const progress = itemProgress(rawCursor, saveCursor);
-    const fresh = await listFresh(cursor, MAX_ITEMS_PER_RUN, async (url) => (await source.json<GraphPage>(url)) ?? {});
-    let created = 0;
-    for (const message of fresh) {
-      const externalId = externalIdOf(message);
-      if (!(await mirror.has(externalId))) {
-        const kept = await progress.run({ ...cursor }, message.id, async () => {
-          const read = await source.mail(message);
-          return read ? mirrorMail(mirror, read, mail, { externalId, at: source.location(message), now }) : false;
+    const cursor: Record<string, unknown> = {};
+    for (const { key } of PARTS) cursor[key] = cursorPart(ctx.cursor, key);
+    const tally = { created: 0, updated: 0, removed: 0 };
+    const errors: unknown[] = [];
+    for (const part of PARTS) {
+      try {
+        const outcome = await part.sync({
+          ...ctx,
+          cursor: cursorPart(ctx.cursor, part.key),
+          mirror: ctx.mirror.forSource(part.source),
+          // A part that fails keeps the position it saved last, as a failed single-source run would.
+          saveCursor: (next) => {
+            cursor[part.key] = next;
+            return ctx.saveCursor({ ...cursor });
+          },
         });
-        if (kept === true) created++;
+        cursor[part.key] = outcome.cursor;
+        tally.created += outcome.created;
+        tally.updated += outcome.updated;
+        tally.removed += outcome.removed;
+      } catch (error) {
+        errors.push(error);
       }
-      cursor = advance(cursor, message);
     }
-    const removed = await reconcileMail(source, mirror, now);
-    return { cursor: { ...cursor }, created, updated: 0, removed };
+    if (errors.length > 0) {
+      await ctx.saveCursor(cursor);
+      throw errors.find((e) => e instanceof SigninRequiredError) ?? errors[0];
+    }
+    return { cursor, ...tally };
   },
 };

@@ -4,7 +4,7 @@ import { db } from "../db/client.ts";
 import { integrations, workspaces, type Integration } from "../db/schema.ts";
 import { assertFullAccess, type Access } from "../domain/access.ts";
 import { invalid, notFound } from "../domain/errors.ts";
-import { isM365Provider, type M365Provider } from "../../shared/enums.ts";
+import { isM365Provider } from "../../shared/enums.ts";
 import { decryptString, randomToken } from "../lib/crypto.ts";
 import { buildAuthorizeUrl, codeRedemption, M365_SCOPES, m365ConfigSchema, parseM365Secret, pkceChallenge, requestToken, serializeM365Secret } from "./m365-auth.ts";
 import { GRAPH } from "./m365-graph.ts";
@@ -15,11 +15,11 @@ export const INTEGRATION_OAUTH_CALLBACK_PATH = "/api/integration-oauth/callback"
 
 const assertManage = (access: Access) => assertFullAccess(access, "manage integrations");
 
-async function loadM365(id: string): Promise<Integration & { provider: M365Provider }> {
+async function loadM365(id: string): Promise<Integration> {
   const row = await db().select().from(integrations).where(eq(integrations.id, id)).get();
   if (!row) throw notFound(`Integration ${id}`);
   if (!isM365Provider(row.provider)) throw invalid("This integration does not sign in with Microsoft");
-  return { ...row, provider: row.provider };
+  return row;
 }
 
 /**
@@ -37,7 +37,7 @@ export async function startM365Login(access: Access, id: string, origin: string)
   // One UPDATE writes the verifier and the state, so the callback never finds a state without its verifier.
   await patchIntegrationSecret(id, (current) => serializeM365Secret({ ...parseM365Secret(current), pending: { verifier, redirectUri } }), { oauthState: state });
   return {
-    authorizationUrl: buildAuthorizeUrl({ tenantId: config.tenantId, clientId: config.clientId, redirectUri, state, challenge: await pkceChallenge(verifier), scope: M365_SCOPES[row.provider].login, ...(config.upn ? { loginHint: config.upn } : {}) }),
+    authorizationUrl: buildAuthorizeUrl({ tenantId: config.tenantId, clientId: config.clientId, redirectUri, state, challenge: await pkceChallenge(verifier), scope: M365_SCOPES.login, ...(config.upn ? { loginHint: config.upn } : {}) }),
   };
 }
 
@@ -64,18 +64,17 @@ export async function finishM365Login(access: Access, input: { state: string; co
   if (!row) return null;
   try {
     if (!isM365Provider(row.provider)) throw new Error("This integration does not sign in with Microsoft");
-    const scopes = M365_SCOPES[row.provider];
     const config = m365ConfigSchema.parse(row.config);
     const pending = parseM365Secret(row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "").pending;
     if (!pending) throw new Error("No sign-in is in progress for this integration");
-    const issued = await requestToken(config, codeRedemption({ code: input.code, redirectUri: pending.redirectUri, verifier: pending.verifier, scope: scopes.redeem }));
+    const issued = await requestToken(config, codeRedemption({ code: input.code, redirectUri: pending.redirectUri, verifier: pending.verifier, scope: M365_SCOPES.redeem }));
     if (!issued.refresh_token) throw new Error("Microsoft returned no refresh token; the offline_access consent is missing");
     const me = await fetch(`${GRAPH}/me?$select=userPrincipalName,mail`, { headers: { authorization: `Bearer ${issued.access_token}` }, signal: AbortSignal.timeout(20_000) });
     if (!me.ok) throw new Error(`Reading the signed-in account failed (${me.status})`);
     const profile = (await me.json()) as { userPrincipalName?: string; mail?: string };
     const upn = profile.userPrincipalName ?? profile.mail;
     if (!upn) throw new Error("Microsoft did not name the signed-in account");
-    const tokens = { refreshToken: issued.refresh_token, accessToken: issued.access_token, expiresAt: Date.now() + issued.expires_in * 1000, scope: issued.scope ?? scopes.redeem };
+    const tokens = { refreshToken: issued.refresh_token, accessToken: issued.access_token, expiresAt: Date.now() + issued.expires_in * 1000, scope: issued.scope ?? M365_SCOPES.redeem };
     await patchIntegrationSecret(row.id, () => serializeM365Secret({ tokens }));
     await db()
       .update(integrations)
@@ -84,7 +83,7 @@ export async function finishM365Login(access: Access, input: { state: string; co
         status: row.status === "paused" ? "paused" : "active",
         lastError: null,
         config: sql`json_set(${integrations.config}, '$.upn', ${upn}, '$.label', ${upn})`,
-        // Another account has another inbox, so the old position means nothing.
+        // Another account has another inbox and other chats, so the old positions mean nothing.
         ...(config.upn && config.upn !== upn ? { cursor: {} } : {}),
       })
       .where(eq(integrations.id, row.id));

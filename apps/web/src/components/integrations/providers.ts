@@ -1,4 +1,4 @@
-import { BookOpenTextIcon, BriefcaseBusinessIcon, CalendarDaysIcon, MailIcon, MessagesSquareIcon, type LucideIcon } from "lucide-react";
+import { BookOpenTextIcon, BriefcaseBusinessIcon, CalendarDaysIcon, MailIcon, type LucideIcon } from "lucide-react";
 import type { IntegrationProvider } from "@/shared/enums";
 
 /** What a source needs to connect, which also decides the fields the add form shows. */
@@ -37,16 +37,10 @@ export const PROVIDERS: Record<IntegrationProvider, ProviderSpec> = {
     credential: { kind: "imap" },
   },
   m365: {
-    label: "Microsoft 365 (Outlook)",
-    description: "Outlook 메일을 로그인해서 가져와요.",
+    label: "Microsoft 365",
+    description: "한 번 로그인하면 Outlook 메일과 Teams 채팅을 함께 가져와요.",
     icon: BriefcaseBusinessIcon,
-    credential: { kind: "m365", reads: "메일" },
-  },
-  teams: {
-    label: "Microsoft Teams (채팅)",
-    description: "Teams 채팅을 하루 단위로 가져와요.",
-    icon: MessagesSquareIcon,
-    credential: { kind: "m365", reads: "Teams 채팅 (Chat.Read)" },
+    credential: { kind: "m365", reads: "메일 (Mail.Read), Teams 채팅 (Chat.Read)" },
   },
 };
 
