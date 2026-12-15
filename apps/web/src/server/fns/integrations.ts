@@ -35,12 +35,12 @@ export const updateIntegrationFn = createServerFn({ method: "POST" })
   .middleware([ownerOnly])
   .handler(async ({ context, data: { id, ...patch } }) => (await import("../integrations/service.ts")).updateIntegration(context.access, id, patch));
 
-export const startM365LoginFn = createServerFn({ method: "POST" })
+export const startIntegrationLoginFn = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1) }))
   .middleware([ownerOnly])
   .handler(async ({ context, data }) => {
-    const { startM365Login } = await import("../integrations/m365-login.ts");
-    return startM365Login(context.access, data.id, new URL(getRequest().url).origin);
+    const { startIntegrationLogin } = await import("../integrations/integration-login.ts");
+    return startIntegrationLogin(context.access, data.id, new URL(getRequest().url).origin);
   });
 
 export const pauseIntegrationFn = createServerFn({ method: "POST" })

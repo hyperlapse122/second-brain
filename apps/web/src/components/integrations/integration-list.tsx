@@ -4,8 +4,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
-import { deleteIntegrationFn, listIntegrationsFn, pauseIntegrationFn, startM365LoginFn, syncIntegrationFn } from "@/server/fns/integrations";
-import { isM365Provider } from "@/shared/enums";
+import { deleteIntegrationFn, listIntegrationsFn, pauseIntegrationFn, startIntegrationLoginFn, syncIntegrationFn } from "@/server/fns/integrations";
+import { needsSignin } from "@/shared/enums";
 import { ChatSettings } from "./chat-settings";
 import { MailSettings } from "./mail-settings";
 import { PROVIDERS } from "./providers";
@@ -23,8 +23,8 @@ export function IntegrationList({ workspaceId }: { workspaceId: string }) {
   const sync = useMutation({ mutationFn: (id: string) => syncIntegrationFn({ data: { id } }), onSettled: refresh });
   const pause = useMutation({ mutationFn: (v: { id: string; paused: boolean }) => pauseIntegrationFn({ data: v }), onSettled: refresh });
   const login = useMutation({
-    mutationFn: (id: string) => startM365LoginFn({ data: { id } }),
-    // The browser leaves for Microsoft's page and returns to the callback route.
+    mutationFn: (id: string) => startIntegrationLoginFn({ data: { id } }),
+    // The browser leaves for the provider's page and returns to the callback route.
     onSuccess: ({ authorizationUrl }) => window.location.assign(authorizationUrl),
   });
   const remove = useMutation({ mutationFn: (id: string) => deleteIntegrationFn({ data: { id } }), onSettled: refresh });
@@ -69,7 +69,7 @@ export function IntegrationList({ workspaceId }: { workspaceId: string }) {
               {item.mail ? <MailSettings key={item.id} item={{ id: item.id, name: item.name, mail: item.mail }} /> : null}
               {item.chat ? <ChatSettings key={item.id} item={{ id: item.id, name: item.name, chat: item.chat }} /> : null}
               <div className="flex flex-wrap gap-2">
-                {isM365Provider(item.provider) ? (
+                {needsSignin(item.provider) ? (
                   <Button size="sm" variant={item.status === "signin" ? "default" : "outline"} disabled={login.isPending && login.variables === item.id} onClick={() => login.mutate(item.id)}>
                     {login.isPending && login.variables === item.id ? <Spinner /> : null}
                     {item.status === "signin" ? "로그인" : "다시 로그인"}

@@ -79,4 +79,4 @@ A `container` argument takes a container id, an exact container name, or `inbox`
 
 ## Excluded on purpose
 
-These dashboard functions have no MCP tool because they only make sense in a browser: `getSession`, `logout` (the dashboard cookie session; MCP clients use OAuth or tokens), `startM365LoginFn` (the Microsoft sign-in runs in the owner's browser), and `getPushConfigFn`, `subscribePushFn`, `unsubscribePushFn` (a browser's VAPID key and its push subscription).
+These dashboard functions have no MCP tool because they only make sense in a browser: `getSession`, `logout` (the dashboard cookie session; MCP clients use OAuth or tokens), `startIntegrationLoginFn` (the Microsoft 365 and Google sign-ins run in the owner's browser), and `getPushConfigFn`, `subscribePushFn`, `unsubscribePushFn` (a browser's VAPID key and its push subscription).

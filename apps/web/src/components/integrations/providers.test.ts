@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { INTEGRATION_PROVIDERS, isM365Provider } from "../../shared/enums.ts";
+import { INTEGRATION_PROVIDERS, needsSignin } from "../../shared/enums.ts";
 import { credentialPayload, EMPTY_CREDENTIALS, PROVIDERS } from "./providers.ts";
 
 const values = { secret: "s3cret", host: "imap.example.com", username: "me@example.com", tenantId: "contoso", clientId: "app-id" };
@@ -9,9 +9,9 @@ describe("provider registry", () => {
     expect(Object.keys(PROVIDERS).sort()).toEqual([...INTEGRATION_PROVIDERS].sort());
   });
 
-  it("signs in through Microsoft exactly for the providers the server treats as M365", () => {
+  it("signs in through OAuth exactly for the providers the server treats as needing a sign-in", () => {
     for (const provider of INTEGRATION_PROVIDERS) {
-      expect(PROVIDERS[provider].credential.kind === "m365").toBe(isM365Provider(provider));
+      expect(["m365"].includes(PROVIDERS[provider].credential.kind)).toBe(needsSignin(provider));
     }
   });
 });
