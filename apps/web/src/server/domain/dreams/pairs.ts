@@ -7,7 +7,7 @@ import { queriesLeft } from "../../db/query-budget.ts";
 import { links, notes, settings, type Link, type Note } from "../../db/schema.ts";
 import { trustOf } from "../enrich.ts";
 import { MAX_CONTENT_CHARS, normalizeTags } from "../notes.ts";
-import { dreamExists, insertDream, type NewDream } from "./proposals.ts";
+import { dreamExists, insertDream, QUERY_RESERVE, type NewDream } from "./proposals.ts";
 
 const CANDIDATE_TYPES = ["relates_to", "duplicate_of"] as const;
 const MIN_WEIGHT = 0.85;
@@ -16,8 +16,6 @@ export const MAX_JUDGMENTS = 10;
 /** Links looked at per night, judged or skipped, which bounds the queries a night spends. */
 const MAX_EXAMINED = 100;
 const NOTE_CHARS = 6_000;
-/** One pair costs a handful of queries; stop with this many left so the cursor can still be saved. */
-const QUERY_RESERVE = 20;
 const CURSOR_KEY = "dream_cursor";
 
 /** Links are ordered by creation time, then by this key, because one enrichment writes all its links in the same millisecond. */
@@ -87,8 +85,11 @@ const Judgment = z.object({
 
 type Judgment = z.infer<typeof Judgment>;
 
+/** Breaks a `<note` or `</note` in a note's own text, so the note cannot close its block or open one labelled A or B. */
+const defang = (text: string) => text.replace(/<(\/?note)/gi, "＜$1");
+
 const noteBlock = (label: string, n: Note) =>
-  [`<note id="${label}">`, `Created: ${new Date(n.createdAt).toISOString()}`, n.title ? `Title: ${n.title}` : "", n.tags.length ? `Tags: ${n.tags.join(", ")}` : "", n.content.slice(0, NOTE_CHARS), "</note>"]
+  [`<note id="${label}">`, `Created: ${new Date(n.createdAt).toISOString()}`, n.title ? `Title: ${defang(n.title)}` : "", n.tags.length ? `Tags: ${defang(n.tags.join(", "))}` : "", defang(n.content.slice(0, NOTE_CHARS)), "</note>"]
     .filter(Boolean)
     .join("\n");
 

@@ -1,12 +1,12 @@
-import { count, desc, eq, inArray, and, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, ne, sql } from "drizzle-orm";
 import type { DreamChange, NoteVersions } from "../../../shared/dream.ts";
 import type { DreamStatus } from "../../../shared/enums.ts";
 import { db } from "../../db/client.ts";
 import { dreamProposals, notes, type DreamProposal } from "../../db/schema.ts";
 import { newId } from "../../lib/ids.ts";
-import { assertCanRead, assertCanWrite, readScope, type Access } from "../access.ts";
+import { assertCanRead, assertCanWrite, canRead, readScope, type Access } from "../access.ts";
 import { conflict, notFound } from "../errors.ts";
-import { countHolders, handlerOf } from "./kinds.ts";
+import { countHolders, handlerOf, type Forget, type Recorder } from "./kinds.ts";
 
 const LIST_LIMIT = 50;
 
@@ -18,23 +18,41 @@ export interface NewDream {
   basis: NoteVersions;
 }
 
-/** Stores the proposal unless its key is taken, by a pending, applied, or dismissed one. Returns whether it was new. */
+/** One pair costs a handful of queries, a retag a few more; a nightly phase stops with this many D1 queries left so the rest of the run can finish. */
+export const QUERY_RESERVE = 20;
+
+/**
+ * Stores the proposal unless its key is taken by a pending, applied, dismissed, or reverted one. A stale proposal
+ * made no change and its notes moved on, so the new one takes its place. Returns whether the proposal was stored.
+ */
 export async function insertDream(dream: NewDream): Promise<boolean> {
-  const inserted = await db()
+  const stored = await db()
     .insert(dreamProposals)
     .values({ id: newId("dr"), ...dream })
-    .onConflictDoNothing({ target: [dreamProposals.workspaceId, dreamProposals.key] })
+    .onConflictDoUpdate({
+      target: [dreamProposals.workspaceId, dreamProposals.key],
+      set: { change: dream.change, reason: dream.reason, basis: dream.basis, status: "pending", applied: null, createdAt: Date.now(), resolvedAt: null },
+      setWhere: eq(dreamProposals.status, "stale"),
+    })
     .returning({ id: dreamProposals.id });
-  return inserted.length > 0;
+  return stored.length > 0;
 }
+
+const notStale = ne(dreamProposals.status, "stale");
 
 export async function dreamExists(workspaceId: string, key: string): Promise<boolean> {
   const row = await db()
     .select({ id: dreamProposals.id })
     .from(dreamProposals)
-    .where(and(eq(dreamProposals.workspaceId, workspaceId), eq(dreamProposals.key, key)))
+    .where(and(eq(dreamProposals.workspaceId, workspaceId), eq(dreamProposals.key, key), notStale))
     .get();
   return row !== undefined;
+}
+
+/** The keys a night need not propose again, in one query. */
+export async function dreamKeys(workspaceId: string): Promise<Set<string>> {
+  const rows = await db().select({ key: dreamProposals.key }).from(dreamProposals).where(and(eq(dreamProposals.workspaceId, workspaceId), notStale));
+  return new Set(rows.map((r) => r.key));
 }
 
 export async function countPendingDreams(workspaceIds: readonly string[]): Promise<number> {
@@ -65,11 +83,11 @@ export async function listDreams(access: Access, filter: { workspace?: string | 
   const ids = [...new Set(rows.flatMap((r) => handlerOf(r.change).noteIds(r.change)))];
   const titled = ids.length
     ? await db()
-        .select({ id: notes.id, title: notes.title, content: notes.content })
+        .select({ id: notes.id, title: notes.title, content: notes.content, workspaceId: notes.workspaceId })
         .from(notes)
         .where(sql`${notes.id} in (select value from json_each(${JSON.stringify(ids)}))`)
     : [];
-  const titles = new Map(titled.map((n) => [n.id, n.title || n.content.slice(0, 60)]));
+  const titles = new Map(titled.filter((n) => canRead(access, n.workspaceId)).map((n) => [n.id, n.title || n.content.slice(0, 60)]));
   return Promise.all(
     rows.map(async (row) => ({
       ...row,
@@ -91,10 +109,10 @@ const MOVES: Record<DreamAction, { from: DreamStatus; to: DreamStatus }> = {
 const STALE = "The notes changed since this proposal was made, so it is stale. Nothing was changed.";
 
 /** Moves the row from `from` to `to` only while it is still in `from`, so a second click or a second client does nothing twice. */
-async function move(id: string, from: DreamStatus, to: DreamStatus): Promise<DreamProposal | undefined> {
+async function move(id: string, from: DreamStatus, to: DreamStatus, changes: { applied?: NoteVersions | null } = {}): Promise<DreamProposal | undefined> {
   return db()
     .update(dreamProposals)
-    .set({ status: to, resolvedAt: to === "pending" ? null : Date.now() })
+    .set({ ...changes, status: to, resolvedAt: to === "pending" ? null : Date.now() })
     .where(and(eq(dreamProposals.id, id), eq(dreamProposals.status, from)))
     .returning()
     .get();
@@ -117,6 +135,22 @@ async function changedSince(versions: NoteVersions): Promise<boolean> {
   });
 }
 
+const appliedPath = (noteId: string) => `$."${noteId}"`;
+
+const recorder = (id: string): Recorder => async (noteId, version) => {
+  await db()
+    .update(dreamProposals)
+    .set({ applied: sql`json_set(coalesce(${dreamProposals.applied}, '{}'), ${appliedPath(noteId)}, ${version})` })
+    .where(eq(dreamProposals.id, id));
+};
+
+const forgetter = (id: string): Forget => async (noteId) => {
+  await db()
+    .update(dreamProposals)
+    .set({ applied: sql`json_remove(${dreamProposals.applied}, ${appliedPath(noteId)})` })
+    .where(eq(dreamProposals.id, id));
+};
+
 export async function resolveDream(access: Access, id: string, action: DreamAction): Promise<DreamProposal> {
   assertCanWrite(access);
   const row = await db().select().from(dreamProposals).where(eq(dreamProposals.id, id)).get();
@@ -127,31 +161,41 @@ export async function resolveDream(access: Access, id: string, action: DreamActi
   if (row.status !== from) throw conflict(`This proposal is ${row.status}, so it cannot be ${to}`);
 
   if (action === "dismiss") return (await move(id, from, to)) ?? (await current(id));
-  if (action === "apply" && (await changedSince(row.basis))) {
-    await move(id, from, "stale");
+  return action === "apply" ? applyDream(access, row) : revertDream(access, row);
+}
+
+/**
+ * Claims the proposal as applied with nothing recorded, then lets the handler record each note as it writes it. An
+ * error after a write leaves the proposal applied, so 되돌리기 undoes what was written; an error before any write puts it back.
+ */
+async function applyDream(access: Access, row: DreamProposal): Promise<DreamProposal> {
+  if (await changedSince(row.basis)) {
+    await move(row.id, "pending", "stale");
     throw conflict(STALE);
   }
-  if (action === "revert" && (await changedSince(row.applied ?? {}))) {
-    throw conflict("A note changed after this proposal was applied, so reverting would undo that edit. Nothing was changed.");
-  }
-
-  const claimed = await move(id, from, to);
-  if (!claimed) return current(id);
-  const handler = handlerOf(row.change);
-  let applied: NoteVersions | null = null;
+  if (!(await move(row.id, "pending", "applied", { applied: {} }))) return current(row.id);
+  let fits: boolean;
   try {
-    if (action === "revert") await handler.revert(access, row.change, row.applied ?? {});
-    else applied = await handler.apply(access, row.workspaceId, row.change);
+    fits = await handlerOf(row.change).apply(access, row.workspaceId, row.change, row.basis, recorder(row.id));
   } catch (error) {
-    await move(id, to, from);
+    if (Object.keys((await current(row.id)).applied ?? {}).length === 0) await move(row.id, "applied", "pending", { applied: null });
     throw error;
   }
-  if (action === "revert") return claimed;
-  if (!applied) {
-    await move(id, to, "stale");
+  if (!fits) {
+    await move(row.id, "applied", "stale", { applied: null });
     throw conflict(STALE);
   }
-  return (await db().update(dreamProposals).set({ applied }).where(eq(dreamProposals.id, id)).returning().get()) ?? claimed;
+  return current(row.id);
+}
+
+/** Undoes the notes still in `applied`, dropping each from the row as it goes, so a failed revert can be retried and only then is the proposal reverted. */
+async function revertDream(access: Access, row: DreamProposal): Promise<DreamProposal> {
+  const applied = row.applied ?? {};
+  if (await changedSince(applied)) {
+    throw conflict("A note changed after this proposal was applied, so reverting would undo that edit. Nothing was changed.");
+  }
+  await handlerOf(row.change).revert(access, row.change, applied, forgetter(row.id));
+  return (await move(row.id, "applied", "reverted")) ?? current(row.id);
 }
 
 async function current(id: string): Promise<DreamProposal> {

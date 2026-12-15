@@ -42,6 +42,8 @@ export const INTEGRATION_PROVIDERS = ["notion", "ical", "imap", "m365", "google"
 export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
 /** Every note `source` an integration writes. A Microsoft 365 row writes `m365` for mail, `teams` for chats, and `outlook-calendar` for events. */
 export const INTEGRATION_NOTE_SOURCES = [...INTEGRATION_PROVIDERS, "teams", "outlook-calendar"] as const;
+/** Note sources whose text is someone else's, or whose sync owns the note: mirrors, mail, and reviews. No agent or model rewrites them. */
+export const UNTRUSTED_NOTE_SOURCES: readonly string[] = [...INTEGRATION_NOTE_SOURCES, "email", "review"];
 /** The providers whose rows have no secret to hand over: the owner signs in through OAuth, and the row starts as `signin`. */
 export const SIGNIN_PROVIDERS = ["m365", "google"] as const satisfies readonly IntegrationProvider[];
 export type SigninProvider = (typeof SIGNIN_PROVIDERS)[number];

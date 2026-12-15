@@ -4,7 +4,7 @@ import { z } from "zod";
 import { fastModel, hasLlm } from "../ai/llm.ts";
 import { db } from "../db/client.ts";
 import { NOTE_KINDS, containers, links, notes, type Container, type Note, type Suggestion } from "../db/schema.ts";
-import { INTEGRATION_NOTE_SOURCES, isMailSource } from "../../shared/enums.ts";
+import { UNTRUSTED_NOTE_SOURCES, isMailSource } from "../../shared/enums.ts";
 import { readMailOriginal } from "../integrations/mail/original.ts";
 import { replaceNoteSources, type CollectedSource } from "../tools/sources.ts";
 import { openToolkit } from "../tools/toolkit.ts";
@@ -37,11 +37,9 @@ const CRON_BUDGET_MS = 5 * 60_000;
  */
 type Trust = "owner" | "delegated" | "untrusted";
 
-const UNTRUSTED_SOURCES: ReadonlySet<string> = new Set([...INTEGRATION_NOTE_SOURCES, "email", "review"]);
-
 export function trustOf(note: Pick<Note, "source">): Trust {
   if (note.source === "web") return "owner";
-  return UNTRUSTED_SOURCES.has(note.source) ? "untrusted" : "delegated";
+  return UNTRUSTED_NOTE_SOURCES.includes(note.source) ? "untrusted" : "delegated";
 }
 
 const TOOL_GUIDE = [

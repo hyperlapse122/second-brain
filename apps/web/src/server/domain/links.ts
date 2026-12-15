@@ -18,13 +18,14 @@ export async function linkNotes(access: Access, sourceId: string, targetId: stri
   ]);
 }
 
-export async function unlinkNotes(access: Access, sourceId: string, targetId: string, type?: LinkType): Promise<number> {
+/** Removes the links between two notes in either direction. With `note`, only those links that carry it, so a dream can leave the owner's own link alone. */
+export async function unlinkNotes(access: Access, sourceId: string, targetId: string, type?: LinkType, note?: string): Promise<number> {
   assertCanWrite(access);
   await Promise.all([loadNote(access, sourceId), loadNote(access, targetId)]);
   const pair = sql`((${links.sourceId} = ${sourceId} AND ${links.targetId} = ${targetId}) OR (${links.sourceId} = ${targetId} AND ${links.targetId} = ${sourceId}))`;
   const removed = await db()
     .delete(links)
-    .where(type ? and(pair, eq(links.type, type)) : pair)
+    .where(and(pair, type ? eq(links.type, type) : undefined, note === undefined ? undefined : eq(links.note, note)))
     .returning();
   return removed.length;
 }

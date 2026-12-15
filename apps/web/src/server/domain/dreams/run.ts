@@ -3,8 +3,7 @@ import { hasLlm } from "../../ai/llm.ts";
 import { db } from "../../db/client.ts";
 import { workspaces } from "../../db/schema.ts";
 import { runPairs } from "./pairs.ts";
-import { detectRetags } from "./retag.ts";
-import { insertDream } from "./proposals.ts";
+import { runRetags } from "./retag.ts";
 
 /** What one night's pass found. Nothing it found has been applied. */
 export interface DreamRun {
@@ -16,9 +15,7 @@ export interface DreamRun {
 export async function runDreams(): Promise<DreamRun> {
   const active = await db().select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.status, "active"));
   let created = 0;
-  for (const { id } of active) {
-    for (const dream of await detectRetags(id)) if (await insertDream(dream)) created++;
-  }
+  for (const { id } of active) created += await runRetags(id);
   if (!hasLlm()) return { created, judged: 0 };
   const pairs = await runPairs(new Set(active.map((w) => w.id)));
   return { created: created + pairs.created, judged: pairs.judged };
