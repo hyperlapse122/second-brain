@@ -2,6 +2,7 @@ import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
+import { IntegrationOauthAlert, integrationOauthSearch } from "@/components/integrations/oauth-alert";
 import { ColorPicker } from "@/components/settings/color-picker";
 import { SimpleSelect } from "@/components/simple-select";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { createWorkspaceFn } from "@/server/fns/organize";
 
 export const Route = createFileRoute("/_app/settings/workspaces")({
+  validateSearch: integrationOauthSearch,
   loader: ({ context }) => context.queryClient.ensureQueryData(workspacesQuery()),
   component: WorkspacesSettings,
 });
@@ -26,9 +28,11 @@ function slugify(name: string) {
 
 function WorkspacesSettings() {
   const { data: workspaces } = useSuspenseQuery(workspacesQuery());
+  const { oauth, integration } = Route.useSearch();
 
   return (
     <div className="grid gap-10">
+      <IntegrationOauthAlert oauth={oauth} integration={integration} />
       <section className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
           <h2 className="font-semibold">워크스페이스 관리</h2>

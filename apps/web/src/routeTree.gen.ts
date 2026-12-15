@@ -27,7 +27,6 @@ import { Route as AppSettingsIndexRouteImport } from './routes/_app/settings.ind
 import { Route as AppSettingsAccountRouteImport } from './routes/_app/settings.account'
 import { Route as AppSettingsConnectionsRouteImport } from './routes/_app/settings.connections'
 import { Route as AppSettingsExportRouteImport } from './routes/_app/settings.export'
-import { Route as AppSettingsIntegrationsRouteImport } from './routes/_app/settings.integrations'
 import { Route as AppSettingsNotificationsRouteImport } from './routes/_app/settings.notifications'
 import { Route as AppSettingsTokensRouteImport } from './routes/_app/settings.tokens'
 import { Route as AppSettingsToolsRouteImport } from './routes/_app/settings.tools'
@@ -37,6 +36,7 @@ import { Route as ApiMcpOauthCallbackRouteImport } from './routes/api/mcp-oauth.
 import { Route as ApiMcpOauthClientMetadataRouteImport } from './routes/api/mcp-oauth.client-metadata'
 import { Route as AppSettingsWorkspaceSlugRouteImport } from './routes/_app/settings.workspace.$slug'
 import { Route as AppSettingsWorkspaceSlugIndexRouteImport } from './routes/_app/settings.workspace.$slug.index'
+import { Route as AppSettingsWorkspaceSlugIntegrationsRouteImport } from './routes/_app/settings.workspace.$slug.integrations'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -127,11 +127,6 @@ const AppSettingsExportRoute = AppSettingsExportRouteImport.update({
   path: '/export',
   getParentRoute: () => AppSettingsRoute,
 } as any)
-const AppSettingsIntegrationsRoute = AppSettingsIntegrationsRouteImport.update({
-  id: '/integrations',
-  path: '/integrations',
-  getParentRoute: () => AppSettingsRoute,
-} as any)
 const AppSettingsNotificationsRoute =
   AppSettingsNotificationsRouteImport.update({
     id: '/notifications',
@@ -182,6 +177,12 @@ const AppSettingsWorkspaceSlugIndexRoute =
     path: '/',
     getParentRoute: () => AppSettingsWorkspaceSlugRoute,
   } as any)
+const AppSettingsWorkspaceSlugIntegrationsRoute =
+  AppSettingsWorkspaceSlugIntegrationsRouteImport.update({
+    id: '/integrations',
+    path: '/integrations',
+    getParentRoute: () => AppSettingsWorkspaceSlugRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -198,7 +199,6 @@ export interface FileRoutesByFullPath {
   '/settings/account': typeof AppSettingsAccountRoute
   '/settings/connections': typeof AppSettingsConnectionsRoute
   '/settings/export': typeof AppSettingsExportRoute
-  '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/notifications': typeof AppSettingsNotificationsRoute
   '/settings/tokens': typeof AppSettingsTokensRoute
   '/settings/tools': typeof AppSettingsToolsRoute
@@ -210,6 +210,7 @@ export interface FileRoutesByFullPath {
   '/para/': typeof AppParaIndexRoute
   '/settings/': typeof AppSettingsIndexRoute
   '/settings/workspace/$slug': typeof AppSettingsWorkspaceSlugRouteWithChildren
+  '/settings/workspace/$slug/integrations': typeof AppSettingsWorkspaceSlugIntegrationsRoute
   '/settings/workspace/$slug/': typeof AppSettingsWorkspaceSlugIndexRoute
 }
 export interface FileRoutesByTo {
@@ -226,7 +227,6 @@ export interface FileRoutesByTo {
   '/settings/account': typeof AppSettingsAccountRoute
   '/settings/connections': typeof AppSettingsConnectionsRoute
   '/settings/export': typeof AppSettingsExportRoute
-  '/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/settings/notifications': typeof AppSettingsNotificationsRoute
   '/settings/tokens': typeof AppSettingsTokensRoute
   '/settings/tools': typeof AppSettingsToolsRoute
@@ -237,6 +237,7 @@ export interface FileRoutesByTo {
   '/notes': typeof AppNotesIndexRoute
   '/para': typeof AppParaIndexRoute
   '/settings': typeof AppSettingsIndexRoute
+  '/settings/workspace/$slug/integrations': typeof AppSettingsWorkspaceSlugIntegrationsRoute
   '/settings/workspace/$slug': typeof AppSettingsWorkspaceSlugIndexRoute
 }
 export interface FileRoutesById {
@@ -256,7 +257,6 @@ export interface FileRoutesById {
   '/_app/settings/account': typeof AppSettingsAccountRoute
   '/_app/settings/connections': typeof AppSettingsConnectionsRoute
   '/_app/settings/export': typeof AppSettingsExportRoute
-  '/_app/settings/integrations': typeof AppSettingsIntegrationsRoute
   '/_app/settings/notifications': typeof AppSettingsNotificationsRoute
   '/_app/settings/tokens': typeof AppSettingsTokensRoute
   '/_app/settings/tools': typeof AppSettingsToolsRoute
@@ -268,6 +268,7 @@ export interface FileRoutesById {
   '/_app/para/': typeof AppParaIndexRoute
   '/_app/settings/': typeof AppSettingsIndexRoute
   '/_app/settings/workspace/$slug': typeof AppSettingsWorkspaceSlugRouteWithChildren
+  '/_app/settings/workspace/$slug/integrations': typeof AppSettingsWorkspaceSlugIntegrationsRoute
   '/_app/settings/workspace/$slug/': typeof AppSettingsWorkspaceSlugIndexRoute
 }
 export interface FileRouteTypes {
@@ -287,7 +288,6 @@ export interface FileRouteTypes {
     | '/settings/account'
     | '/settings/connections'
     | '/settings/export'
-    | '/settings/integrations'
     | '/settings/notifications'
     | '/settings/tokens'
     | '/settings/tools'
@@ -299,6 +299,7 @@ export interface FileRouteTypes {
     | '/para/'
     | '/settings/'
     | '/settings/workspace/$slug'
+    | '/settings/workspace/$slug/integrations'
     | '/settings/workspace/$slug/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -315,7 +316,6 @@ export interface FileRouteTypes {
     | '/settings/account'
     | '/settings/connections'
     | '/settings/export'
-    | '/settings/integrations'
     | '/settings/notifications'
     | '/settings/tokens'
     | '/settings/tools'
@@ -326,6 +326,7 @@ export interface FileRouteTypes {
     | '/notes'
     | '/para'
     | '/settings'
+    | '/settings/workspace/$slug/integrations'
     | '/settings/workspace/$slug'
   id:
     | '__root__'
@@ -344,7 +345,6 @@ export interface FileRouteTypes {
     | '/_app/settings/account'
     | '/_app/settings/connections'
     | '/_app/settings/export'
-    | '/_app/settings/integrations'
     | '/_app/settings/notifications'
     | '/_app/settings/tokens'
     | '/_app/settings/tools'
@@ -356,6 +356,7 @@ export interface FileRouteTypes {
     | '/_app/para/'
     | '/_app/settings/'
     | '/_app/settings/workspace/$slug'
+    | '/_app/settings/workspace/$slug/integrations'
     | '/_app/settings/workspace/$slug/'
   fileRoutesById: FileRoutesById
 }
@@ -498,13 +499,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsExportRouteImport
       parentRoute: typeof AppSettingsRoute
     }
-    '/_app/settings/integrations': {
-      id: '/_app/settings/integrations'
-      path: '/integrations'
-      fullPath: '/settings/integrations'
-      preLoaderRoute: typeof AppSettingsIntegrationsRouteImport
-      parentRoute: typeof AppSettingsRoute
-    }
     '/_app/settings/notifications': {
       id: '/_app/settings/notifications'
       path: '/notifications'
@@ -568,15 +562,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppSettingsWorkspaceSlugIndexRouteImport
       parentRoute: typeof AppSettingsWorkspaceSlugRoute
     }
+    '/_app/settings/workspace/$slug/integrations': {
+      id: '/_app/settings/workspace/$slug/integrations'
+      path: '/integrations'
+      fullPath: '/settings/workspace/$slug/integrations'
+      preLoaderRoute: typeof AppSettingsWorkspaceSlugIntegrationsRouteImport
+      parentRoute: typeof AppSettingsWorkspaceSlugRoute
+    }
   }
 }
 
 interface AppSettingsWorkspaceSlugRouteChildren {
+  AppSettingsWorkspaceSlugIntegrationsRoute: typeof AppSettingsWorkspaceSlugIntegrationsRoute
   AppSettingsWorkspaceSlugIndexRoute: typeof AppSettingsWorkspaceSlugIndexRoute
 }
 
 const AppSettingsWorkspaceSlugRouteChildren: AppSettingsWorkspaceSlugRouteChildren =
   {
+    AppSettingsWorkspaceSlugIntegrationsRoute:
+      AppSettingsWorkspaceSlugIntegrationsRoute,
     AppSettingsWorkspaceSlugIndexRoute: AppSettingsWorkspaceSlugIndexRoute,
   }
 
@@ -589,7 +593,6 @@ interface AppSettingsRouteChildren {
   AppSettingsAccountRoute: typeof AppSettingsAccountRoute
   AppSettingsConnectionsRoute: typeof AppSettingsConnectionsRoute
   AppSettingsExportRoute: typeof AppSettingsExportRoute
-  AppSettingsIntegrationsRoute: typeof AppSettingsIntegrationsRoute
   AppSettingsNotificationsRoute: typeof AppSettingsNotificationsRoute
   AppSettingsTokensRoute: typeof AppSettingsTokensRoute
   AppSettingsToolsRoute: typeof AppSettingsToolsRoute
@@ -602,7 +605,6 @@ const AppSettingsRouteChildren: AppSettingsRouteChildren = {
   AppSettingsAccountRoute: AppSettingsAccountRoute,
   AppSettingsConnectionsRoute: AppSettingsConnectionsRoute,
   AppSettingsExportRoute: AppSettingsExportRoute,
-  AppSettingsIntegrationsRoute: AppSettingsIntegrationsRoute,
   AppSettingsNotificationsRoute: AppSettingsNotificationsRoute,
   AppSettingsTokensRoute: AppSettingsTokensRoute,
   AppSettingsToolsRoute: AppSettingsToolsRoute,

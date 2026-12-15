@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { eq, sql } from "drizzle-orm";
 import { db } from "../db/client.ts";
-import { integrations, type Integration } from "../db/schema.ts";
+import { integrations, workspaces, type Integration } from "../db/schema.ts";
 import { assertFullAccess, type Access } from "../domain/access.ts";
 import { invalid, notFound } from "../domain/errors.ts";
 import { isM365Provider, type M365Provider } from "../../shared/enums.ts";
@@ -41,11 +41,23 @@ export async function startM365Login(access: Access, id: string, origin: string)
   };
 }
 
+/** The slug of the workspace owning the sign-in that `state` started. Read it before `finishM365Login` claims the state, so a failed sign-in can still land on its own workspace. */
+export async function workspaceSlugForOAuthState(access: Access, state: string): Promise<string | null> {
+  assertManage(access);
+  const row = await db()
+    .select({ slug: workspaces.slug })
+    .from(integrations)
+    .innerJoin(workspaces, eq(workspaces.id, integrations.workspaceId))
+    .where(eq(integrations.oauthState, state))
+    .get();
+  return row?.slug ?? null;
+}
+
 /**
  * The OAuth callback: trades the code for tokens (no client secret; the PKCE verifier proves the request), reads the
- * account's UPN from `/me`, and activates the row. Returns null when the state matches no login in progress.
+ * account's UPN from `/me`, and activates the row. Returns the row's name and its workspace slug, or null when the state matches no login in progress.
  */
-export async function finishM365Login(access: Access, input: { state: string; code: string }): Promise<{ name: string } | null> {
+export async function finishM365Login(access: Access, input: { state: string; code: string }): Promise<{ name: string; workspaceSlug: string } | null> {
   assertManage(access);
   // One statement claims the state, so a duplicated callback cannot redeem the same code twice.
   const row = await db().update(integrations).set({ oauthState: null }).where(eq(integrations.oauthState, input.state)).returning().get();
@@ -76,7 +88,9 @@ export async function finishM365Login(access: Access, input: { state: string; co
         ...(config.upn && config.upn !== upn ? { cursor: {} } : {}),
       })
       .where(eq(integrations.id, row.id));
-    return { name: row.name };
+    const workspace = await db().select({ slug: workspaces.slug }).from(workspaces).where(eq(workspaces.id, row.workspaceId)).get();
+    if (!workspace) throw notFound(`Workspace ${row.workspaceId}`);
+    return { name: row.name, workspaceSlug: workspace.slug };
   } catch (error) {
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 300);
     // The callback page shows only a fixed code, so the reason has to be on the row.

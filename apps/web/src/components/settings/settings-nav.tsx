@@ -72,6 +72,11 @@ export function SettingsNav() {
                           일반
                         </Link>
                       </li>
+                      <li>
+                        <Link to="/settings/workspace/$slug/integrations" params={{ slug: w.slug }} className={itemClass}>
+                          연동
+                        </Link>
+                      </li>
                     </ul>
                   ) : null}
                 </li>

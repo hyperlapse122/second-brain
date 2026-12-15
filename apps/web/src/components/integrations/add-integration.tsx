@@ -21,7 +21,7 @@ const SECRET: Record<Provider, { label: string; hint: string; type: string }> = 
   teams: { label: "", hint: "", type: "password" },
 };
 
-export function AddIntegration() {
+export function AddIntegration({ workspaceId }: { workspaceId: string }) {
   const queryClient = useQueryClient();
   const [provider, setProvider] = useState<Provider>("notion");
   const [name, setName] = useState("");
@@ -30,7 +30,7 @@ export function AddIntegration() {
   const [username, setUsername] = useState("");
   const [tenantId, setTenantId] = useState("");
   const [clientId, setClientId] = useState("");
-  const [target, setTarget] = useState<Target>({ workspaceId: null, containerId: null });
+  const [target, setTarget] = useState<Target>({ workspaceId, containerId: null });
 
   const create = useMutation({
     mutationFn: () =>
