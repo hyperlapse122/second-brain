@@ -9,7 +9,7 @@ import { integrations } from "../db/schema.ts";
  */
 export function dueIntegrations(d: BaseSQLiteDatabase<"async", unknown, Record<string, unknown>>, limit: number) {
   return d
-    .select({ id: integrations.id })
+    .select({ id: integrations.id, provider: integrations.provider })
     .from(integrations)
     .where(inArray(integrations.status, ["active", "error"]))
     .orderBy(sql`${integrations.lastAttemptAt} IS NOT NULL`, asc(integrations.lastAttemptAt))

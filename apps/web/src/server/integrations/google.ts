@@ -475,6 +475,8 @@ export async function syncDrive(ctx: DriveContext): Promise<SyncOutcome> {
 }
 
 export const provider: Provider = {
+  // The count in the comment above `MAX_PAGES_PER_RUN`, bookkeeping and enrichment included.
+  maxQueries: 271,
   parseConfig: (raw) => googleConfigSchema.parse(raw),
 
   async validate(_secret, raw) {

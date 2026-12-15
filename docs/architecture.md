@@ -192,9 +192,16 @@ Building a Second Brain method:
     - **Progress.** Before the heavy work on a message, the sync stores its position plus the message id and attempt
       count in `cursor`. A run that dies inside a message (out of memory) is retried once and then skips it, and
       every run stamps `last_attempt_at` first, so the cron's due list puts an integration whose run died last.
-    - **Query budget.** D1 allows 1,000 queries per invocation. `db()` counts each statement from the start of the cron
-      invocation, and `syncDueIntegrations` starts no row once fewer than 400 remain (a row's worst run is about 270
-      for Drive and 360 for mail), so a row's error-status write always has room. Rows left over stay due for the next cron.
+    - **Query budget.** D1 allows 1,000 queries per invocation. `runScheduled` opens a budget per invocation
+      (`AsyncLocalStorage`, so overlapping crons never share one) and `db()` counts every statement executed in it,
+      `waitUntil` enrichment included. Each provider declares `maxQueries`, its worst run counted from the code
+      (`integrations/query-cost.ts`), and `syncDueIntegrations` starts a row only when that plus the 3 queries of
+      `runSync` still fit in what is left. A row that does not fit is skipped, a cheaper one after it may still run,
+      and the skipped row stays first in the due list. Worst cases: Drive 271, iCal and Notion 201, IMAP 291,
+      Microsoft 365 674 (mail 291, chats 170, calendar 202, token refresh and cursor save 11); each note a run
+      writes counts 6 more for its enrichment. The items a run writes are capped, a note that is gone included, and
+      the Teams day cap holds inside one chat. `query-cost.test.ts` runs each provider at its worst and fails when a
+      count is too low.
     - **MIP.** Protected files (`.pfile` wrappers, encrypted Office, IRM PDFs) and protected mail (`.rpmsg`) are found by
       a pure detector. The `MipDecryptor` Durable Object fronts a Cloudflare Container (`apps/mip`, .NET and the MIP
       File SDK) with no secrets and no public route; each request sends the file as raw bytes with an RMS access token

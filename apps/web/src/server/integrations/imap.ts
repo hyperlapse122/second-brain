@@ -8,6 +8,7 @@ import { mailPolicySchema } from "./mail/policy.ts";
 import { mirrorMail, reconcileMail } from "./mail/sync.ts";
 import { mailMeta } from "./mail-note.ts";
 import { itemProgress } from "./progress.ts";
+import { MAIL_QUERIES } from "./query-cost.ts";
 import { MAX_ITEMS_PER_RUN, type MailLocation, type MailPresence, type MailRef, type MailSource, type Provider } from "./types.ts";
 
 const configSchema = z.object({
@@ -199,6 +200,8 @@ async function openSource(config: ImapConfig, password: string): Promise<ImapMai
 }
 
 export const provider: Provider = {
+  maxQueries: MAIL_QUERIES,
+
   parseConfig: (raw) => configSchema.parse(raw),
 
   async validate(password, raw) {

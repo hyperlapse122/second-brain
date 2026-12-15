@@ -25,6 +25,7 @@ import {
 import { syncCalendar } from "./outlook-calendar.ts";
 import { itemProgress } from "./progress.ts";
 import { syncChats } from "./teams.ts";
+import { CALENDAR_QUERIES, CHAT_QUERIES, MAIL_QUERIES, QUERIES } from "./query-cost.ts";
 import { MAX_ITEMS_PER_RUN, type MailLocation, type MailPresence, type MailRef, type MailSource, type Provider, type SourceContext, type SyncContext, type SyncOutcome } from "./types.ts";
 
 /** Where Graph keeps one message: its immutable id. */
@@ -150,6 +151,8 @@ function splitCursor(cursor: Record<string, unknown>): Record<string, Record<str
 }
 
 export const provider: Provider = {
+  // The token refresh, the three parts (each at its own worst), and the cursor save a failing run makes.
+  maxQueries: QUERIES.secretRotation + MAIL_QUERIES + CHAT_QUERIES + CALENDAR_QUERIES + QUERIES.cursorSave,
   parseConfig: (raw) => m365ConfigSchema.parse(raw),
 
   // There is nothing to check against Microsoft before the owner signs in; the sign-in itself proves the tenant and client.

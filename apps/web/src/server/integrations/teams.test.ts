@@ -272,3 +272,22 @@ describe("teams sync", () => {
     });
   });
 });
+
+describe("teams sync of one chat with more changed days than a run may read", () => {
+  it("reads the oldest days first, leaves the rest ahead of the chat's mark, and finishes them next run", async () => {
+    const dayAt = (i: number) => new Date(Date.UTC(2026, 11, 8 + i, 3)).toISOString();
+    const data = Array.from({ length: 15 }, (_, i) => m(`m${i}`, dayAt(i), `day ${i}`));
+    graph([{ ...chatA, lastMessagePreview: { createdDateTime: dayAt(14) } }], { A: data });
+    const store = { cursor: {} as Record<string, unknown> };
+    const mirror = memoryMirror();
+
+    expect((await run(store, mirror)).created).toBe(10);
+    expect([...mirror.items.keys()].sort()).toEqual(data.slice(0, 10).map((x) => `teams:A:${x.createdDateTime.slice(0, 10)}`));
+    // The run's `since` did not jump past the five days left.
+    expect(store.cursor.since).toBe("2026-12-07T00:00:00.000Z");
+
+    expect((await run(store, mirror)).created).toBe(5);
+    expect(mirror.items.size).toBe(15);
+    expect(store.cursor).toEqual({ since: dayAt(14), chats: {} });
+  });
+});

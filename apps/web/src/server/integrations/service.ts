@@ -12,6 +12,7 @@ import { SigninRequiredError } from "./oauth.ts";
 import { googleConfigSchema } from "./google-config.ts";
 import type { DrivePatch, DriveSource } from "../../shared/drive.ts";
 import { queriesLeft } from "../db/query-budget.ts";
+import { QUERIES } from "./query-cost.ts";
 import { dueIntegrations } from "./due.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
@@ -205,13 +206,6 @@ async function runSync(id: string): Promise<SyncSummary & { error?: string }> {
 }
 
 /**
- * D1 queries one row's run may spend, error-status write included. Read from the code: a Drive run is about 270 (see
- * `MAX_PAGES_PER_RUN` in google.ts). A mail run is about 360: the cursor save and mirror of 10 new mails at about 17
- * each (170), 20 deletion checks of up to 9 each (180), and about 10 of bookkeeping. Rounded up with room to spare.
- */
-const ROW_WORST_CASE = 400;
-
-/**
  * Runs the due integrations one after another in this invocation. A separate invocation each (a Queue, a self-call,
  * `waitUntil`) would not reliably contain a crash: invocations of one Worker can share an isolate, and running out of
  * memory ends every request in it. The due list's order does contain it: the integration whose run died goes last.
@@ -219,10 +213,11 @@ const ROW_WORST_CASE = 400;
 export async function syncDueIntegrations(limit = 5): Promise<number> {
   const rows = await dueIntegrations(db(), limit);
   let ran = 0;
-  for (const { id } of rows) {
-    // D1 fails every query past its per-invocation limit, the write of a row's error status included. The rows left
-    // stay due and go first in the next invocation, as `runSync` stamped the ones that ran.
-    if (queriesLeft() < ROW_WORST_CASE) break;
+  for (const { id, provider } of rows) {
+    // D1 fails every query past its per-invocation limit, the write of a row's error status included. A row whose
+    // worst case does not fit is skipped, and a cheaper one after it may still run. A skipped row is not stamped, so
+    // it stays first in the due list for the next invocation.
+    if (queriesLeft() < QUERIES.run + (await loadProvider(provider)).maxQueries) continue;
     await runSync(id);
     ran++;
   }

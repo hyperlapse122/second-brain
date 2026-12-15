@@ -134,6 +134,24 @@ export async function listChanged(chatId: string, mark: string, getPage: GetPage
 export const changedDays = (messages: readonly GraphChatMessage[]): string[] =>
   [...new Set(messages.map((m) => Date.parse(m.createdDateTime)).filter(Number.isFinite).map(seoulDate))].sort();
 
+/**
+ * The Seoul days of the given changed messages, each with its latest change, ordered by that change (oldest first). A
+ * run that reads only the first few days can then move the chat's mark to the last of them: a later day has a later
+ * change, so it stays after the mark.
+ */
+export function changedDaysByChange(messages: readonly GraphChatMessage[]): Array<{ day: string; changedAt: string }> {
+  const latest = new Map<string, string>();
+  for (const m of messages) {
+    const created = Date.parse(m.createdDateTime);
+    if (!Number.isFinite(created)) continue;
+    const day = seoulDate(created);
+    const at = m.lastModifiedDateTime ?? m.createdDateTime;
+    const prior = latest.get(day);
+    if (prior === undefined || Date.parse(at) > Date.parse(prior)) latest.set(day, at);
+  }
+  return [...latest].map(([day, changedAt]) => ({ day, changedAt })).sort((a, b) => Date.parse(a.changedAt) - Date.parse(b.changedAt));
+}
+
 /** Every message a chat holds for one Seoul day, newest page first. */
 export async function listDay(chatId: string, day: string, getPage: GetPage): Promise<GraphChatMessage[]> {
   const { start, end } = dayRange(day);

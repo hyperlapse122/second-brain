@@ -6,7 +6,7 @@ import { decisionModel, llmSummarizer } from "./mail/context.ts";
 import { summarizeMail } from "./mail/summary.ts";
 import type { MirrorResult } from "./mirror.ts";
 import { itemProgress } from "./progress.ts";
-import { buildTeamsNote, changedDays, dayTranscript, listCandidates, listChanged, listDay, noteTags, noteTitle, readTeamsCursor, triageContext, type GetPage, type GraphChatMessage, type TeamsCursor } from "./teams-graph.ts";
+import { buildTeamsNote, changedDaysByChange, dayTranscript, listCandidates, listChanged, listDay, noteTags, noteTitle, readTeamsCursor, triageContext, type GetPage, type GraphChatMessage, type TeamsCursor } from "./teams-graph.ts";
 import { triageChat } from "./teams-triage.ts";
 import { MAX_ITEMS_PER_RUN, type SyncContext, type SyncOutcome } from "./types.ts";
 
@@ -45,10 +45,14 @@ export async function syncChats({ config: rawConfig, secret, cursor: rawCursor, 
     }
     const mark = cursor.chats[chat.id] ?? cursor.since;
     let changedMessages: GraphChatMessage[] = [];
+    let cutMark: string | null = null;
     try {
       const changed = await listChanged(chat.id, mark, getPage);
       if (changed.truncated) console.error("teams sync: a chat changed more than one run reads; its oldest changes are not mirrored", chat.id);
-      for (const day of changedDays(changed.messages)) {
+      const changedDays = changedDaysByChange(changed.messages);
+      // The cap holds inside a chat too: a chat with more changed days than the run has left is read as far as it goes.
+      const todo = changedDays.slice(0, MAX_ITEMS_PER_RUN - days);
+      for (const { day } of todo) {
         days++;
         const externalId = `teams:${chat.id}:${day}`;
         const result = await progress.run({ ...cursor }, externalId, async (): Promise<MirrorResult | "removed" | null> => {
@@ -85,13 +89,18 @@ export async function syncChats({ config: rawConfig, secret, cursor: rawCursor, 
         if (result === "created" || result === "updated" || result === "removed") tally[result]++;
       }
       // Only a chat read to the end moves past its changes; a refusal halfway leaves the rest for the preview mark.
+      if (todo.length < changedDays.length) {
+        // The mark stops at the last day read, so the days left are listed again next run, and the run's `since` stays put.
+        cutMark = todo[todo.length - 1]!.changedAt;
+        handledAll = false;
+      }
       changedMessages = changed.messages;
     } catch (error) {
       if (!refusesChat(error)) throw error;
       console.error("teams sync: Graph refuses to read a chat; skipping it", chat.id, error instanceof Error ? error.message : error);
     }
     // The preview time is in the mark too, so a chat whose changes read back empty still leaves the candidates.
-    const next = changedMessages.reduce((m, msg) => latestTime(m, msg.lastModifiedDateTime), latestTime(mark, new Date(previewAt).toISOString()));
+    const next = cutMark ? latestTime(mark, cutMark) : changedMessages.reduce((m, msg) => latestTime(m, msg.lastModifiedDateTime), latestTime(mark, new Date(previewAt).toISOString()));
     cursor = { ...cursor, chats: { ...cursor.chats, [chat.id]: next } };
   }
 
