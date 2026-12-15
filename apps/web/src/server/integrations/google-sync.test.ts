@@ -1072,6 +1072,39 @@ describe("a file that cannot be read", () => {
     });
   });
 
+  describe("whose read stopped the run twice", () => {
+    const interrupted = { id: ROADMAP, attempts: 2 };
+
+    it("gets a placeholder saying so, and is not read again until it changes", async () => {
+      const state = drive({ changes: noChanges, exports });
+      const mirror = fakeMirror();
+      const store: Store = { cursor: await savedCursor(SOURCES, { phase: "import", queue: [{ kind: "shared" }], startPageToken: "100", startedAt: NOW, inflight: interrupted }) };
+
+      await run(store, mirror, SOURCES);
+
+      expect(state.reads).not.toContain(ROADMAP);
+      expect(mirror.notes.get(ROADMAP)).toMatchObject({ version: REAL });
+      expect(mirror.notes.get(ROADMAP)!.content).toContain("건너뜀 (처리 중 중단됨)");
+
+      state.reads.length = 0;
+      store.cursor = {};
+      await run(store, mirror, SOURCES, { now: NOW + 60_000 });
+      expect(state.reads).not.toContain(ROADMAP);
+    });
+
+    it("keeps the text of a note that has it, and stores the new version so the next pass does not read it", async () => {
+      const { mirror, store, reads, served } = await imported({ "100": fixture<Json>("changes-edited") });
+      served[ROADMAP] = "# Roadmap 2027\n\nNever read.";
+      store.cursor = { ...store.cursor, inflight: interrupted };
+
+      await run(store, mirror, SOURCES, { now: NOW + 1000 });
+
+      expect(reads).toEqual([]);
+      expect(mirror.notes.get(ROADMAP)).toMatchObject({ version: "2026-12-02T09:00:00.000Z|Roadmap 2027" });
+      expect(mirror.notes.get(ROADMAP)!.content).toContain("Ship it.");
+    });
+  });
+
   it("goes on with the other files when one file's body breaks off with a plain TypeError", async () => {
     drive({ changes: noChanges, exports: { ...exports, "sheet-budget-0000": BODY_BREAKS } });
     const mirror = fakeMirror();

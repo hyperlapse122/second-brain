@@ -105,7 +105,9 @@ Building a Second Brain method:
     any other reason (a timeout, a dropped connection, a refusal of that file) is stored under a version marked
     `failed:<n>:<version>`, so the next pass over the file reads it again; the third failed attempt stores the real
     version, and the file is read again only when it changes. A file with no note yet gets one that says why; a note
-    that already has the file's text keeps it. A selected folder or shared drive whose first listing page answers 404
+    that already has the file's text keeps it. A file whose read stopped the run twice (out of memory or CPU) is
+    skipped by the progress record on the third pass and gets the same treatment with the reason `건너뜀 (처리 중
+    중단됨)` and the real version stored, so it is read again only when it changes. A selected folder or shared drive whose first listing page answers 404
     (deleted, or no longer shared) lists nothing, and the sweep asks Drive about each of its notes.
     Staleness: an edit, a new file, a deletion, or an unshare of a selected file reaches the notes within the cron
     cadence once the change feed shows it. A folder moved into a selection is listed again from its change, so it

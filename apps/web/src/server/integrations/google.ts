@@ -10,7 +10,7 @@ import { DriveClient, DriveError, FILE_FIELDS, FOLDER_MIME, type DriveChange, ty
 import { Selector } from "./google-selector.ts";
 import type { Mirror, MirrorItem } from "./mirror.ts";
 import { NetworkError, parseOAuthSecret, SigninRequiredError } from "./oauth.ts";
-import { itemProgress } from "./progress.ts";
+import { itemProgress, SKIPPED } from "./progress.ts";
 import { IDS_PER_QUERY, MAX_ITEMS_PER_RUN, type Provider, type SyncContext, type SyncOutcome } from "./types.ts";
 
 /**
@@ -144,6 +144,8 @@ const endsRun = (error: unknown) =>
 
 const TIMED_OUT = "건너뜀 (시간 초과)";
 const UNREADABLE = "건너뜀 (읽기 실패)";
+/** The reason for a file whose read stopped the run twice (out of memory or CPU): the progress record skips it instead of crashing a third time. */
+const INTERRUPTED = "건너뜀 (처리 중 중단됨)";
 
 /** Why one file could not be read, as the note says it. */
 const failureNote = (error: unknown): string => {
@@ -189,29 +191,32 @@ async function mirrorFile(run: Run, file: DriveFile, known: Known, position: Rec
   if (run.readsLeft === 0) return "deferred";
   run.readsLeft--;
   const attempts = failedAttempts(known.get(file.id), real);
+  // A note that already holds the file's text keeps it; only its version records the failed attempt.
+  const keepOrPlace = async (reason: string, version: string) => {
+    if (known.has(file.id)) {
+      await ctx.mirror.setVersion(file.id, version, ctx.now);
+      return "unchanged" as const;
+    }
+    return ctx.mirror.upsert(noteFor(file, kind, { skipped: reason }, version), ctx.now);
+  };
   const result = await run.progress.run(position, file.id, async () => {
     let content: DriveContent | null;
-    let version = real;
     try {
       content = await readDriveContent(file, run.drive, env.AI);
     } catch (error) {
       if (endsRun(error)) throw error;
       console.error("drive file unreadable", file.id, error instanceof Error ? error.message : error);
       run.failedNow.add(file.id);
-      version = failedVersion(real, attempts + 1);
-      // A note that already holds the file's text keeps it; only its version records the failed attempt.
-      if (known.has(file.id)) {
-        await ctx.mirror.setVersion(file.id, version, ctx.now);
-        return "unchanged" as const;
-      }
-      content = { skipped: failureNote(error) };
+      return keepOrPlace(failureNote(error), failedVersion(real, attempts + 1));
     }
     if (!content) return "gone" as const;
-    return ctx.mirror.upsert(noteFor(file, kind, content, version), ctx.now);
+    return ctx.mirror.upsert(noteFor(file, kind, content, real), ctx.now);
   });
-  if (result === "gone") tally.removed += (await ctx.mirror.remove(file.id)) ? 1 : 0;
-  else if (result === "created") tally.created++;
-  else if (result === "updated") tally.updated++;
+  // The attempts are at their end: the real version is stored, so the file is read again only when it changes.
+  const outcome = result === SKIPPED ? await keepOrPlace(INTERRUPTED, failedVersion(real, MAX_READ_ATTEMPTS)) : result;
+  if (outcome === "gone") tally.removed += (await ctx.mirror.remove(file.id)) ? 1 : 0;
+  else if (outcome === "created") tally.created++;
+  else if (outcome === "updated") tally.updated++;
   return "done";
 }
 
