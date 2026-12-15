@@ -1,0 +1,189 @@
+import { useSuspenseQuery } from "@tanstack/react-query";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { MoonStarIcon } from "lucide-react";
+import { PageHeader } from "@/components/page-header";
+import { WsDot } from "@/components/ws-dot";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Spinner } from "@/components/ui/spinner";
+import { formatRelative } from "@/lib/format";
+import { dreamsQuery, noteKeys } from "@/lib/queries";
+import { useBrainMutation } from "@/lib/use-brain-mutation";
+import { useWorkspaceScope } from "@/lib/workspace";
+import { resolveDreamProposalFn, type listDreamProposalsFn } from "@/server/fns/dreams";
+
+export const Route = createFileRoute("/_app/dreams")({
+  loaderDeps: ({ search }) => ({ ws: search.ws }),
+  loader: ({ context, deps }) =>
+    Promise.all([context.queryClient.ensureQueryData(dreamsQuery(deps.ws, "pending")), context.queryClient.ensureQueryData(dreamsQuery(deps.ws, "applied"))]),
+  head: () => ({ meta: [{ title: "정리 제안 · 세컨드 브레인" }] }),
+  component: DreamsPage,
+});
+
+type Proposal = Awaited<ReturnType<typeof listDreamProposalsFn>>[number];
+
+const KIND_LABEL = { merge: "중복 합치기", supersede: "최신 노트로 대체", retag: "태그 표기 통일" } as const;
+
+const DONE = {
+  apply: "적용했어요",
+  dismiss: "무시했어요",
+  revert: "되돌렸어요",
+} as const;
+
+function DreamsPage() {
+  const { slug, current, wsById } = useWorkspaceScope();
+  const { data: pending } = useSuspenseQuery(dreamsQuery(slug, "pending"));
+  const { data: applied } = useSuspenseQuery(dreamsQuery(slug, "applied"));
+  const resolve = useBrainMutation(resolveDreamProposalFn, {
+    success: (_, { action }) => ({ title: DONE[action], type: "success", timeout: 2500 }),
+    errorTitle: "처리하지 못했어요",
+    invalidate: noteKeys(),
+  });
+  const card = (p: Proposal) => (
+    <li key={p.id}>
+      <ProposalCard proposal={p} ws={current ? undefined : wsById.get(p.workspaceId)} busy={resolve.isPending && resolve.variables?.id === p.id} onResolve={(action) => resolve.mutate({ id: p.id, action })} />
+    </li>
+  );
+
+  return (
+    <>
+      <PageHeader title="정리 제안" description="밤사이 찾은 중복, 모순, 태그 표기예요. 적용하기 전에는 아무것도 바뀌지 않아요" />
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-12 px-4 py-6 md:px-6 lg:py-10">
+        {pending.length === 0 ? (
+          <Empty className="py-16">
+            <EmptyHeader>
+              <span className="grid size-10 place-items-center rounded-full bg-ws-soft text-ws-ink">
+                <MoonStarIcon className="size-5" />
+              </span>
+              <EmptyTitle>기다리는 제안이 없어요</EmptyTitle>
+              <EmptyDescription>매일 새벽 3시 30분에 겹치거나 어긋난 기록을 찾아봐요. 찾으면 알림으로 알려 드려요.</EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <ul className="flex flex-col gap-4">{pending.map(card)}</ul>
+        )}
+        {applied.length > 0 ? (
+          <section aria-labelledby="applied-dreams" className="flex flex-col gap-3">
+            <h2 id="applied-dreams" className="px-3 text-[0.8125rem] font-semibold text-muted-foreground">
+              최근 적용한 제안
+            </h2>
+            <ul className="flex flex-col gap-4">{applied.map(card)}</ul>
+          </section>
+        ) : null}
+      </div>
+    </>
+  );
+}
+
+function NoteLink({ id, titles }: { id: string; titles: Proposal["titles"] }) {
+  return (
+    <Link to="/notes/$noteId" params={{ noteId: id }} className="font-medium underline-offset-2 hover:underline">
+      {titles[id] ?? id}
+    </Link>
+  );
+}
+
+function Preview({ proposal }: { proposal: Proposal }) {
+  const { change, titles } = proposal;
+  if (change.kind === "merge") {
+    return (
+      <div className="flex flex-col gap-3 text-sm">
+        <p>
+          <NoteLink id={change.keepId} titles={titles} />
+          <span className="text-muted-foreground"> 노트에 합치고, </span>
+          {change.absorbIds.map((id, i) => (
+            <span key={id}>
+              {i > 0 ? ", " : null}
+              <NoteLink id={id} titles={titles} />
+            </span>
+          ))}
+          <span className="text-muted-foreground"> 노트는 휴지통으로 옮겨요.</span>
+        </p>
+        <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/40 p-3">
+          <span className="font-medium">{change.title || "제목 없음"}</span>
+          <p className="line-clamp-6 whitespace-pre-wrap text-[0.8125rem] text-muted-foreground">{change.content}</p>
+          {change.tags.length > 0 ? (
+            <div className="flex flex-wrap gap-1 pt-1">
+              {change.tags.map((t) => (
+                <Badge key={t} variant="secondary">
+                  #{t}
+                </Badge>
+              ))}
+            </div>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+  if (change.kind === "supersede") {
+    return (
+      <p className="text-sm">
+        <NoteLink id={change.newerId} titles={titles} />
+        <span className="text-muted-foreground"> 노트가 </span>
+        <NoteLink id={change.olderId} titles={titles} />
+        <span className="text-muted-foreground"> 노트를 대체해요. 오래된 노트는 폐기됨으로 표시돼요.</span>
+      </p>
+    );
+  }
+  return (
+    <p className="flex flex-wrap items-center gap-1.5 text-sm">
+      {change.from.map((t) => (
+        <Badge key={t} variant="outline">
+          #{t}
+        </Badge>
+      ))}
+      <span className="text-muted-foreground">→</span>
+      <Badge variant="secondary">#{change.to}</Badge>
+      <span className="text-muted-foreground">노트 {proposal.affected ?? 0}개의 태그가 바뀌어요.</span>
+    </p>
+  );
+}
+
+function ProposalCard({
+  proposal,
+  ws,
+  busy,
+  onResolve,
+}: {
+  proposal: Proposal;
+  ws: { name: string; color: string } | undefined;
+  busy: boolean;
+  onResolve: (action: "apply" | "dismiss" | "revert") => void;
+}) {
+  const isPending = proposal.status === "pending";
+  return (
+    <article className="flex flex-col gap-3 rounded-xl border bg-card p-4">
+      <header className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+        <Badge variant="outline">{KIND_LABEL[proposal.change.kind]}</Badge>
+        {ws ? (
+          <span className="inline-flex items-center gap-1.5">
+            <WsDot color={ws.color} className="size-1.5" />
+            {ws.name}
+          </span>
+        ) : null}
+        <span className="tabular">{formatRelative(proposal.resolvedAt ?? proposal.createdAt)}</span>
+      </header>
+      <p className="text-sm">{proposal.reason}</p>
+      <Preview proposal={proposal} />
+      <footer className="flex justify-end gap-2">
+        {isPending ? (
+          <>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => onResolve("dismiss")}>
+              무시
+            </Button>
+            <Button size="sm" disabled={busy} onClick={() => onResolve("apply")}>
+              {busy ? <Spinner data-icon="inline-start" /> : null}
+              적용
+            </Button>
+          </>
+        ) : (
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => onResolve("revert")}>
+            {busy ? <Spinner data-icon="inline-start" /> : null}
+            되돌리기
+          </Button>
+        )}
+      </footer>
+    </article>
+  );
+}

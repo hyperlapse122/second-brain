@@ -108,6 +108,22 @@ function HomePage() {
             </span>
           </Link>
 
+          {brief.dreams.pending > 0 ? (
+            <Link
+              to="/dreams"
+              className="group flex items-center justify-between gap-4 rounded-xl border px-4 py-3.5 transition-colors hover:bg-accent/70"
+            >
+              <div className="flex flex-col">
+                <span className="text-sm font-medium">정리 제안</span>
+                <span className="text-xs text-muted-foreground">승인을 기다리는 중복·모순·태그 정리</span>
+              </div>
+              <span className="flex items-center gap-2">
+                <span className="text-2xl font-semibold tabular">{brief.dreams.pending}</span>
+                <ArrowRightIcon className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+              </span>
+            </Link>
+          ) : null}
+
           <Section title="조용한 프로젝트">
             {brief.staleProjects.length === 0 ? (
               <p className="px-3 text-sm text-muted-foreground">모든 프로젝트가 2주 안에 움직였어요.</p>

@@ -14,6 +14,7 @@ import { Route as ConsentRouteImport } from './routes/consent'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AppIndexRouteImport } from './routes/_app/index'
 import { Route as AppAskRouteImport } from './routes/_app/ask'
+import { Route as AppDreamsRouteImport } from './routes/_app/dreams'
 import { Route as AppInboxRouteImport } from './routes/_app/inbox'
 import { Route as AppReviewsRouteImport } from './routes/_app/reviews'
 import { Route as AppSettingsRouteImport } from './routes/_app/settings'
@@ -60,6 +61,11 @@ const AppIndexRoute = AppIndexRouteImport.update({
 const AppAskRoute = AppAskRouteImport.update({
   id: '/ask',
   path: '/ask',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppDreamsRoute = AppDreamsRouteImport.update({
+  id: '/dreams',
+  path: '/dreams',
   getParentRoute: () => AppRoute,
 } as any)
 const AppInboxRoute = AppInboxRouteImport.update({
@@ -189,6 +195,7 @@ export interface FileRoutesByFullPath {
   '/consent': typeof ConsentRoute
   '/login': typeof LoginRoute
   '/ask': typeof AppAskRoute
+  '/dreams': typeof AppDreamsRoute
   '/inbox': typeof AppInboxRoute
   '/reviews': typeof AppReviewsRoute
   '/settings': typeof AppSettingsRouteWithChildren
@@ -217,6 +224,7 @@ export interface FileRoutesByTo {
   '/consent': typeof ConsentRoute
   '/login': typeof LoginRoute
   '/ask': typeof AppAskRoute
+  '/dreams': typeof AppDreamsRoute
   '/inbox': typeof AppInboxRoute
   '/reviews': typeof AppReviewsRoute
   '/api/chat': typeof ApiChatRoute
@@ -246,6 +254,7 @@ export interface FileRoutesById {
   '/consent': typeof ConsentRoute
   '/login': typeof LoginRoute
   '/_app/ask': typeof AppAskRoute
+  '/_app/dreams': typeof AppDreamsRoute
   '/_app/inbox': typeof AppInboxRoute
   '/_app/reviews': typeof AppReviewsRoute
   '/_app/settings': typeof AppSettingsRouteWithChildren
@@ -278,6 +287,7 @@ export interface FileRouteTypes {
     | '/consent'
     | '/login'
     | '/ask'
+    | '/dreams'
     | '/inbox'
     | '/reviews'
     | '/settings'
@@ -306,6 +316,7 @@ export interface FileRouteTypes {
     | '/consent'
     | '/login'
     | '/ask'
+    | '/dreams'
     | '/inbox'
     | '/reviews'
     | '/api/chat'
@@ -334,6 +345,7 @@ export interface FileRouteTypes {
     | '/consent'
     | '/login'
     | '/_app/ask'
+    | '/_app/dreams'
     | '/_app/inbox'
     | '/_app/reviews'
     | '/_app/settings'
@@ -406,6 +418,13 @@ declare module '@tanstack/react-router' {
       path: '/ask'
       fullPath: '/ask'
       preLoaderRoute: typeof AppAskRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/dreams': {
+      id: '/_app/dreams'
+      path: '/dreams'
+      fullPath: '/dreams'
+      preLoaderRoute: typeof AppDreamsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/inbox': {
@@ -619,6 +638,7 @@ const AppSettingsRouteWithChildren = AppSettingsRoute._addFileChildren(
 
 interface AppRouteChildren {
   AppAskRoute: typeof AppAskRoute
+  AppDreamsRoute: typeof AppDreamsRoute
   AppInboxRoute: typeof AppInboxRoute
   AppReviewsRoute: typeof AppReviewsRoute
   AppSettingsRoute: typeof AppSettingsRouteWithChildren
@@ -631,6 +651,7 @@ interface AppRouteChildren {
 
 const AppRouteChildren: AppRouteChildren = {
   AppAskRoute: AppAskRoute,
+  AppDreamsRoute: AppDreamsRoute,
   AppInboxRoute: AppInboxRoute,
   AppReviewsRoute: AppReviewsRoute,
   AppSettingsRoute: AppSettingsRouteWithChildren,
