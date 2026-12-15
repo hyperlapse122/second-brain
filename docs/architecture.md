@@ -75,8 +75,9 @@ Building a Second Brain method:
     `driveId` when there is one, `corpora=user` otherwise, because `corpora=user` may miss files in a shared drive.
     Folders met inside a listing inherit the file's `driveId`, and a selected folder is asked once with
     `files.get(fields=id,driveId)` as its listing starts, with the answer kept in the queue entry. No listing uses `corpora=allDrives`, so Drive never
-    reports `incompleteSearch`. Listings are ordered by `modifiedTime`, which Drive documents as the cheap sort on
-    large collections (`createdTime` is the one it says to avoid). A listing page the sync stops in is saved with its
+    reports `incompleteSearch`. Listings are ordered by `modifiedTime` ascending: Drive documents `modifiedTime` (or `modifiedTime desc`) as the cheap
+    sort on large collections (`createdTime` is the one it says to avoid), and ascending keeps an edit made during a
+    listing from hiding behind a page boundary. A listing page the sync stops in is saved with its
     page token; a token Drive rejects makes that one listing start again from its first page. When the queue is empty,
     `sweep` takes each note no listing marked seen, asks Drive for its file (`files.get`), and removes the note only if
     Drive says the file is gone, trashed, or outside the selectors; a note whose file still matches is marked seen and

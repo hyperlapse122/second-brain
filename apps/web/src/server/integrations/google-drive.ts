@@ -113,8 +113,9 @@ export class DriveClient {
 
   /**
    * One page of one listing, oldest edit first: a file edited while the listing runs moves to the end, so no page
-   * boundary can hide it, and the change feed applies the edit anyway. Drive documents `modifiedTime` as the sort that
-   * is cheap on large collections and `createdTime` as the one to avoid there. None of the listings searches several
+   * boundary can hide it, and the change feed applies the edit anyway. Drive documents `modifiedTime`, ascending or
+   * `modifiedTime desc`, as the sort that is cheap on large collections and `createdTime` as the one to avoid there;
+   * ascending is the one that keeps a page boundary from hiding an edit. None of the listings searches several
    * corpora, so Drive has no `incompleteSearch` to report.
    */
   async listFiles(listing: DriveListing, pageToken: string | undefined, pageSize = 100) {

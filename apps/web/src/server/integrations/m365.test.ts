@@ -135,9 +135,12 @@ describe("M365Tokens", () => {
     expect(s.read().tokens).toMatchObject({ refreshToken: "r1", accessToken: "a2", scope: GRANTED });
   });
 
-  it("names Microsoft when there are no tokens at all", async () => {
-    const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: {}, patch: store({}).patch, now: () => 5000 });
-    await expect(tokens.graph()).rejects.toThrow(/Microsoft/);
+  it("names Microsoft 365 the same way whether there are no tokens or the token endpoint refuses the refresh", async () => {
+    const none = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: {}, patch: store({}).patch, now: () => 5000 });
+    await expect(none.graph()).rejects.toThrow(/^Microsoft 365 /);
+    const s = store({ tokens: stale });
+    const refused = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 5000, fetchImpl: tokenReply({ error: "invalid_grant", error_description: "expired" }, 400) });
+    await expect(refused.graph()).rejects.toThrow(/^Microsoft 365 /);
   });
 
   it("asks to sign in when a refresh cannot widen the login because the account never consented", async () => {

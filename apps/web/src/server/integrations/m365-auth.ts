@@ -5,7 +5,7 @@ import { chatPolicySchema } from "./teams-triage.ts";
 import type { PatchSecret } from "./secret.ts";
 
 /** How a Microsoft sign-in is named in what the owner reads. */
-export const M365_NAME = "Microsoft";
+export const M365_NAME = "Microsoft 365";
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
@@ -76,7 +76,7 @@ export const authorityUrl = (tenantId: string, endpoint: "authorize" | "token") 
  * authorization-code grant proves itself with the PKCE verifier instead.
  */
 export const requestToken = (config: Pick<M365Config, "tenantId" | "clientId">, params: Record<string, string>, fetchImpl?: typeof fetch): Promise<TokenResponse> =>
-  postTokenForm({ url: authorityUrl(config.tenantId, "token"), label: "Microsoft 365", signinErrors: SIGNIN_ERRORS }, { client_id: config.clientId, ...params }, fetchImpl);
+  postTokenForm({ url: authorityUrl(config.tenantId, "token"), label: M365_NAME, signinErrors: SIGNIN_ERRORS }, { client_id: config.clientId, ...params }, fetchImpl);
 
 export interface M365TokenDeps {
   config: Pick<M365Config, "tenantId" | "clientId">;

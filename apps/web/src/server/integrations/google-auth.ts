@@ -29,7 +29,7 @@ export function googleClient(env: { GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SEC
 
 /** Posts to the token endpoint. `invalid_grant` means the refresh token is gone (revoked, expired, or unused too long), which only a new login fixes. */
 export const requestToken = (client: GoogleClient, params: Record<string, string>, fetchImpl?: typeof fetch): Promise<TokenResponse> =>
-  postTokenForm({ url: TOKEN_URL, label: "Google", signinErrors: SIGNIN_ERRORS }, { client_id: client.clientId, client_secret: client.clientSecret, ...params }, fetchImpl);
+  postTokenForm({ url: TOKEN_URL, label: GOOGLE_NAME, signinErrors: SIGNIN_ERRORS }, { client_id: client.clientId, client_secret: client.clientSecret, ...params }, fetchImpl);
 
 export interface GoogleTokenDeps {
   client: GoogleClient;
