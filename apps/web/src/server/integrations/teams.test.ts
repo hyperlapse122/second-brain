@@ -163,6 +163,11 @@ describe("teams sync", () => {
     expect(store.cursor.since).toBe("2026-12-09T03:00:00.000Z");
   });
 
+  it("fails the run when the chat list answers 404, instead of reporting no chats", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { code: "NotFound" } }, { status: 404 })));
+    await expect(run({ cursor: {} }, memoryMirror())).rejects.toThrow("Microsoft Graph answered 404 NotFound");
+  });
+
   it("writes no summary when a change leaves the day's text alone, such as a reaction", async () => {
     const data = { A: [...dataA] };
     graph([chatA], data);

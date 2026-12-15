@@ -35,7 +35,7 @@ const locatorSchema = z.object({ id: z.string().min(1) });
 const graphIdOf = (externalId: string) => (externalId.startsWith("m365:") ? externalId.slice("m365:".length) : null);
 
 /**
- * One signed-in Graph session. The sync lists and reads new mail through `json` and `mail`; the `MailSource` side
+ * One signed-in Graph session. The sync lists and reads new mail through `list` and `mail`; the `MailSource` side
  * finds a mirrored mail again by its immutable id. Graph keeps no session open, so `close` has nothing to do.
  */
 export class GraphMailSource implements MailSource {
@@ -51,6 +51,10 @@ export class GraphMailSource implements MailSource {
 
   json<T>(url: string): Promise<T | null> {
     return this.graph.json<T>(url);
+  }
+
+  list<T>(url: string): Promise<T> {
+    return this.graph.list<T>(url);
   }
 
   /** The whole message, or a stand-in made from its list entry when it is too large to download. Null on 404. */
@@ -79,7 +83,7 @@ export class GraphMailSource implements MailSource {
     const id = stored ?? legacy;
     const candidates = id
       ? [await this.json<GraphMessage>(messageUrl(id))].filter((m): m is GraphMessage => m !== null)
-      : ((await this.json<GraphPage>(byInternetIdUrl(ref.externalId)))?.value ?? []);
+      : ((await this.list<GraphPage>(byInternetIdUrl(ref.externalId))).value ?? []);
     if (candidates.length === 0) return legacy ? { state: "unknown" } : { state: "gone" };
     // A copy may sit in Deleted Items while another is still filed: the filed one wins.
     const discard = await this.discardIds();
@@ -111,7 +115,7 @@ export async function syncMail(ctx: SyncContext): Promise<SyncOutcome> {
 
   let cursor = readCursor(rawCursor, now);
   const progress = itemProgress(rawCursor, saveCursor);
-  const fresh = await listFresh(cursor, MAX_ITEMS_PER_RUN, async (url) => (await source.json<GraphPage>(url)) ?? {});
+  const fresh = await listFresh(cursor, MAX_ITEMS_PER_RUN, (url) => source.list<GraphPage>(url));
   let created = 0;
   for (const message of fresh) {
     const externalId = externalIdOf(message);

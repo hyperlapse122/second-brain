@@ -64,6 +64,11 @@ describe("GraphMailSource", () => {
     expect(await new GraphMailSource(tokens).locate({ externalId: "m365:old-regular-id", locator: null })).toEqual({ state: "unknown" });
   });
 
+  it("throws when a search by Message-ID answers 404, so an unreachable mailbox does not make the mail gone", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { code: "ErrorItemNotFound" } }, { status: 404 })));
+    await expect(new GraphMailSource(tokens).locate({ externalId: "<A@x>", locator: null })).rejects.toThrow("Microsoft Graph answered 404");
+  });
+
   it("throws on any other Graph failure, so the check stops instead of guessing", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({}, { status: 503 })));
     await expect(new GraphMailSource(tokens).locate({ externalId: "<A@x>", locator: { id: "A" } })).rejects.toThrow("503");

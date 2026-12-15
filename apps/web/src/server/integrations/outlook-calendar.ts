@@ -73,9 +73,7 @@ async function readWindow(client: GraphClient, from: number, to: number): Promis
   let url: string | undefined = `${GRAPH}/me/calendarView?${query}`;
   const events: GraphEvent[] = [];
   for (let page = 0; url && page < MAX_PAGES; page++) {
-    const body = await client.json<unknown>(url);
-    if (!body) return { events, complete: false };
-    const parsed = pageSchema.parse(body);
+    const parsed = pageSchema.parse(await client.list<unknown>(url));
     events.push(...parsed.value);
     url = parsed["@odata.nextLink"];
   }
