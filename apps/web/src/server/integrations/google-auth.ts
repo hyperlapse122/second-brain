@@ -1,4 +1,5 @@
-import { postTokenForm, SigninRequiredError, storeRefreshedTokens, type OAuthSecret, type TokenResponse } from "./oauth.ts";
+import { env } from "cloudflare:workers";
+import { postTokenForm, readProfile, SigninRequiredError, storeRefreshedTokens, type LoginProvider, type OAuthSecret, type TokenResponse } from "./oauth.ts";
 import type { PatchSecret } from "./secret.ts";
 
 export const DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
@@ -90,3 +91,20 @@ export function buildGoogleAuthorizeUrl(input: { clientId: string; redirectUri: 
 
 /** Whether a granted `scope` string includes Drive read access; the consent screen lets the owner untick it. */
 export const grantsDriveRead = (scope: string): boolean => scope.split(/\s+/).includes(DRIVE_READONLY_SCOPE);
+
+const USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
+
+/** What a Google sign-in adds to the shared flow: the deployed OAuth client, a Drive grant the owner can untick, and the account's email. */
+export const googleLogin: LoginProvider = {
+  name: "Google",
+  accountKey: "email",
+  scopeIfUnstated: "",
+  authorizeUrl: ({ redirectUri, state, challenge, loginHint }) => buildGoogleAuthorizeUrl({ clientId: googleClient(env).clientId, redirectUri, state, challenge, ...(loginHint ? { loginHint } : {}) }),
+  redeem: (_row, input) => requestToken(googleClient(env), googleCodeRedemption(input)),
+  async identify(accessToken) {
+    return (await readProfile<{ email?: string }>(USERINFO_URL, accessToken)).email;
+  },
+  checkGrant(issued) {
+    if (!grantsDriveRead(issued.scope ?? "")) throw new Error("Google did not grant Drive read access; tick the Drive permission on the consent screen");
+  },
+};

@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+vi.mock("cloudflare:workers", () => ({ env: {} }));
+
 import { buildGoogleAuthorizeUrl, googleClient, GoogleTokens } from "./google-auth.ts";
 import { parseOAuthSecret, serializeOAuthSecret, SigninRequiredError, type OAuthSecret } from "./oauth.ts";
 

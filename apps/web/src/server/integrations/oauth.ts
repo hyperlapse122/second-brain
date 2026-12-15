@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Integration } from "../db/schema.ts";
 import { toBase64Url } from "../lib/crypto.ts";
 import type { PatchSecret } from "./secret.ts";
 import { timeoutSignal } from "./types.ts";
@@ -121,4 +122,28 @@ export async function bearerCall(getToken: (force: boolean) => Promise<string>, 
   }
   if (!response.ok) throw await options.fail(response);
   return response;
+}
+
+/** What a provider adds to the shared sign-in flow in `integration-login.ts`; everything else there is the same for every provider. */
+export interface LoginProvider {
+  /** Names the provider in messages: "Google". */
+  name: string;
+  /** The `config` key that holds the signed-in account. */
+  accountKey: "upn" | "email";
+  /** What the tokens' `scope` stands for when the token endpoint's reply omits it. */
+  scopeIfUnstated: string;
+  authorizeUrl(input: { row: Integration; redirectUri: string; state: string; challenge: string; loginHint?: string }): string;
+  /** Trades the authorization code for tokens. */
+  redeem(row: Integration, input: { code: string; redirectUri: string; verifier: string }): Promise<TokenResponse>;
+  /** The signed-in account's name, or undefined when the provider does not give one. */
+  identify(accessToken: string): Promise<string | undefined>;
+  /** Throws when the tokens lack something the sync needs. */
+  checkGrant?(issued: TokenResponse): void;
+}
+
+/** Reads the signed-in account's profile with a fresh access token. */
+export async function readProfile<T>(url: string, accessToken: string): Promise<T> {
+  const response = await fetch(url, { headers: { authorization: `Bearer ${accessToken}` }, signal: timeoutSignal() });
+  if (!response.ok) throw new Error(`Reading the signed-in account failed (${response.status})`);
+  return (await response.json()) as T;
 }
