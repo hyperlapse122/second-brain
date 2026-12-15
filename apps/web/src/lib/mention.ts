@@ -192,14 +192,3 @@ export function mentionKeyAction(event: MentionKeyEvent, rowCount: number): Ment
   if (rowCount === 0) return null;
   return ROW_KEY_ACTION[event.key] ?? null;
 }
-
-/**
- * The container an instruction only names: once every picked name still in the text is taken out nothing is left, and
- * exactly one container was picked. Anything else is something to tell the model.
- */
-export function namedContainerOnly(instruction: string, picked: readonly Pick<MentionItem, "id" | "label">[]): string | null {
-  const named = picked.filter((container) => instruction.includes(container.label));
-  const rest = named.reduce((text, container) => text.split(container.label).join(" "), instruction);
-  const ids = new Set(named.map((container) => container.id));
-  return rest.trim() === "" && ids.size === 1 ? [...ids][0]! : null;
-}

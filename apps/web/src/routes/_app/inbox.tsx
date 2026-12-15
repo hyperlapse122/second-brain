@@ -21,7 +21,8 @@ import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { formatRelative, noteTitle } from "@/lib/format";
 import { CONTAINER_KIND_LABEL, NOTE_KIND_LABEL, sourceName, type ContainerKind } from "@/lib/labels";
-import { namedContainerOnly, type MentionItem } from "@/lib/mention";
+import { namedContainerOnly } from "@/components/inbox/named-container";
+import type { MentionItem } from "@/lib/mention";
 import { containerMentionItems } from "@/lib/mention-candidates";
 import { containersQuery, noteKeys, noteQuery, notesQuery, type ContainerOption } from "@/lib/queries";
 import { useBrainMutation } from "@/lib/use-brain-mutation";
@@ -438,7 +439,7 @@ function InstructionBox({
     if (!instruction || pending) return;
     // A name and nothing else needs no model to understand.
     const container = namedContainerOnly(instruction, pickedContainers);
-    if (container) organize.mutate({ type: "move", id: noteId, container, label: pickedContainers.find((c) => c.id === container)?.label });
+    if (container) organize.mutate({ type: "move", id: noteId, container: container.id, label: container.label });
     else organize.mutate({ type: "instruct", id: noteId, instruction });
   };
   return (
