@@ -11,7 +11,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { WsDot } from "@/components/ws-dot";
 import { containersQuery } from "@/lib/queries";
 import { createIntegrationFn } from "@/server/fns/integrations";
-import { INTEGRATION_PROVIDERS, type IntegrationProvider } from "@/shared/enums";
+import { INTEGRATION_PROVIDERS, needsSignin, type IntegrationProvider } from "@/shared/enums";
 import { CredentialFields } from "./credential-fields";
 import { credentialPayload, EMPTY_CREDENTIALS, PROVIDERS, type CredentialValues } from "./providers";
 
@@ -114,7 +114,7 @@ export function AddIntegration({ workspace }: { workspace: { id: string; name: s
             <div>
               <Button type="submit" disabled={create.isPending}>
                 {create.isPending ? <Spinner /> : null}
-                {spec.credential.kind === "m365" ? "연결" : "확인하고 연결"}
+                {needsSignin(provider) ? "연결" : "확인하고 연결"}
               </Button>
             </div>
           </form>

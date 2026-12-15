@@ -99,6 +99,17 @@ console:
    - Leave **Use this client for an AI-powered agent** cleared.
 3. Put the IDs and secrets in a gitignored `google.auto.tfvars`, then run `mise run infra:apply`.
 
+The sync client powers Settings → 연결 → Google Drive. The owner signs in once per Drive connection; the Worker asks
+for the read-only Drive scope with offline access and keeps the refresh token encrypted in the database. Enable the
+Google Drive API in the Cloud project for the sync to work.
+
+**Refresh token lifetime.** While the OAuth app's publishing status is **Testing**, Google expires its refresh tokens
+after 7 days, so the Drive connection drops to 로그인 필요 once a week and the owner has to sign in again. To stop that,
+open Google Auth platform → Audience and choose **Publish app** (status **In production**). A sensitive scope such as
+Drive read access shows an "unverified app" warning on the consent screen until the app is verified, which the owner
+can click through for their own account. A rejected refresh token (`invalid_grant`) always shows the same 로그인 필요
+state.
+
 To add a Google Workspace MCP server, go to Settings → 도구 and choose OAuth with a server URL such as
 `https://drivemcp.googleapis.com/mcp/v1`, `https://docsmcp.googleapis.com/mcp/v1`, or
 `https://sheetsmcp.googleapis.com/mcp/v1`. With the scope left empty, the Worker asks only for the read-only

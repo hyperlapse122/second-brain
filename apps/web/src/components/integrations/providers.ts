@@ -1,4 +1,5 @@
-import { BookOpenTextIcon, BriefcaseBusinessIcon, CalendarDaysIcon, MailIcon, type LucideIcon } from "lucide-react";
+import { BookOpenTextIcon, BriefcaseBusinessIcon, CalendarDaysIcon, HardDriveIcon, MailIcon, type LucideIcon } from "lucide-react";
+import type { DriveSource } from "@/shared/drive";
 import type { IntegrationProvider } from "@/shared/enums";
 
 /** What a source needs to connect, which also decides the fields the add form shows. */
@@ -7,7 +8,9 @@ export type CredentialSpec =
   /** Server, account and app password. */
   | { kind: "imap" }
   /** Microsoft Entra sign-in: no secret, only the tenant and app ids. `reads` says what the sign-in grants. */
-  | { kind: "m365"; reads: string };
+  | { kind: "m365"; reads: string }
+  /** Google sign-in with the deployed OAuth client: no secret, only which Drive files to mirror. */
+  | { kind: "google" };
 
 export interface ProviderSpec {
   label: string;
@@ -42,6 +45,12 @@ export const PROVIDERS: Record<IntegrationProvider, ProviderSpec> = {
     icon: BriefcaseBusinessIcon,
     credential: { kind: "m365", reads: "메일 (Mail.Read), Teams 채팅 (Chat.Read), 일정 (Calendars.Read), 링크된 파일 (Files.Read.All)" },
   },
+  google: {
+    label: "Google Drive",
+    description: "공유받은 파일이나 고른 폴더·공유 드라이브의 문서, 스프레드시트, 파일을 노트로 가져와 최신으로 유지해요.",
+    icon: HardDriveIcon,
+    credential: { kind: "google" },
+  },
 };
 
 /** Everything the add form can type, whichever provider is picked. */
@@ -51,12 +60,13 @@ export interface CredentialValues {
   username: string;
   tenantId: string;
   clientId: string;
+  sources: DriveSource[];
 }
 
-export const EMPTY_CREDENTIALS: CredentialValues = { secret: "", host: "imap.gmail.com", username: "", tenantId: "", clientId: "" };
+export const EMPTY_CREDENTIALS: CredentialValues = { secret: "", host: "imap.gmail.com", username: "", tenantId: "", clientId: "", sources: [{ kind: "shared" }] };
 
 /** The `secret` and `config` that `createIntegrationFn` takes, picked from the typed values by the credential kind. */
-export function credentialPayload(spec: CredentialSpec, values: CredentialValues): { secret: string; config: Record<string, string> } {
+export function credentialPayload(spec: CredentialSpec, values: CredentialValues): { secret: string; config: Record<string, unknown> } {
   switch (spec.kind) {
     case "secret":
       return { secret: values.secret, config: {} };
@@ -64,5 +74,7 @@ export function credentialPayload(spec: CredentialSpec, values: CredentialValues
       return { secret: values.secret, config: { host: values.host, username: values.username } };
     case "m365":
       return { secret: "", config: { tenantId: values.tenantId, clientId: values.clientId } };
+    case "google":
+      return { secret: "", config: { sources: values.sources } };
   }
 }

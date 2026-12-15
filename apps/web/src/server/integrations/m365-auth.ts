@@ -1,15 +1,11 @@
 import { z } from "zod";
-import { toBase64Url } from "../lib/crypto.ts";
 import { mailPolicySchema } from "./mail/policy.ts";
+import { notSignedIn, postTokenForm, parseOAuthSecret, serializeOAuthSecret, storeRefreshedTokens, type OAuthSecret, type TokenResponse } from "./oauth.ts";
 import { chatPolicySchema } from "./teams-triage.ts";
 import type { PatchSecret } from "./secret.ts";
 
-/** Thrown when the owner has to sign in again: no login yet, or Entra refused to refresh it. */
-export class SigninRequiredError extends Error {
-  constructor(message = "Microsoft 365 로그인이 필요합니다. 설정 → 연결에서 로그인하세요.") {
-    super(message);
-  }
-}
+/** How a Microsoft sign-in is named in what the owner reads. */
+export const M365_NAME = "Microsoft 365";
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DOMAIN = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
@@ -32,19 +28,6 @@ export const m365ConfigSchema = z.object({
   chat: chatPolicySchema.prefault({}),
 });
 export type M365Config = z.infer<typeof m365ConfigSchema>;
-
-export const m365TokensSchema = z.object({ refreshToken: z.string(), accessToken: z.string(), expiresAt: z.number(), scope: z.string() });
-
-/** `secret_enc` of a Microsoft 365 row once decrypted: "" until the first login, else this as JSON. */
-export const m365SecretSchema = z.object({
-  tokens: m365TokensSchema.optional(),
-  /** A login in progress. Its `state` lives in `integrations.oauth_state`. */
-  pending: z.object({ verifier: z.string(), redirectUri: z.string() }).optional(),
-});
-export type M365Secret = z.infer<typeof m365SecretSchema>;
-
-export const parseM365Secret = (plain: string): M365Secret => (plain ? m365SecretSchema.parse(JSON.parse(plain)) : {});
-export const serializeM365Secret = (secret: M365Secret): string => JSON.stringify(secret);
 
 /** The Graph permissions the code redemption asks for: sign-in, the mailbox, and the Teams chats. */
 const GRAPH_SCOPES = "User.Read Mail.Read Chat.Read";
@@ -108,37 +91,17 @@ const SIGNIN_ERRORS = new Set(["invalid_grant", "interaction_required", "consent
 export const authorityUrl = (tenantId: string, endpoint: "authorize" | "token") =>
   `https://login.microsoftonline.com/${encodeURIComponent(tenantId)}/oauth2/v2.0/${endpoint}`;
 
-export interface TokenResponse {
-  access_token: string;
-  refresh_token?: string;
-  expires_in: number;
-  scope?: string;
-}
-
 /**
  * Posts to the token endpoint. This is a public client: the request never carries a `client_secret`, and the
  * authorization-code grant proves itself with the PKCE verifier instead.
  */
-export async function requestToken(config: Pick<M365Config, "tenantId" | "clientId">, params: Record<string, string>, fetchImpl: typeof fetch = fetch): Promise<TokenResponse> {
-  const response = await fetchImpl(authorityUrl(config.tenantId, "token"), {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: config.clientId, ...params }),
-    signal: AbortSignal.timeout(20_000),
-  });
-  const json = (await response.json().catch(() => ({}))) as Partial<TokenResponse> & { error?: string; error_description?: string };
-  if (!response.ok || typeof json.access_token !== "string") {
-    const detail = (json.error_description ?? "").split(/\r?\n/)[0]?.slice(0, 200);
-    if (json.error && SIGNIN_ERRORS.has(json.error)) throw new SigninRequiredError(`Microsoft 365 로그인이 만료되었습니다 (${json.error}). 다시 로그인하세요.`);
-    throw new Error(`Microsoft sign-in service refused the request (${json.error ?? response.status})${detail ? `: ${detail}` : ""}`);
-  }
-  return { access_token: json.access_token, expires_in: Number(json.expires_in) || 3600, ...(json.refresh_token ? { refresh_token: json.refresh_token } : {}), ...(json.scope ? { scope: json.scope } : {}) };
-}
+export const requestToken = (config: Pick<M365Config, "tenantId" | "clientId">, params: Record<string, string>, fetchImpl?: typeof fetch): Promise<TokenResponse> =>
+  postTokenForm({ url: authorityUrl(config.tenantId, "token"), label: M365_NAME, signinErrors: SIGNIN_ERRORS }, { client_id: config.clientId, ...params }, fetchImpl);
 
 export interface M365TokenDeps {
   config: Pick<M365Config, "tenantId" | "clientId">;
   /** The decrypted secret this run read. */
-  secret: M365Secret;
+  secret: OAuthSecret;
   patch: PatchSecret;
   now: () => number;
   fetchImpl?: typeof fetch;
@@ -149,14 +112,14 @@ export interface M365TokenDeps {
  * a compare-and-swap, and a run whose refresh lost the race adopts the tokens that won instead of overwriting them.
  */
 export class M365Tokens {
-  private secret: M365Secret;
+  private secret: OAuthSecret;
 
   constructor(private readonly deps: M365TokenDeps) {
     this.secret = deps.secret;
   }
 
   /** The login as stored now, after any refresh this run made. */
-  get stored(): M365Secret {
+  get stored(): OAuthSecret {
     return this.secret;
   }
 
@@ -171,42 +134,28 @@ export class M365Tokens {
    */
   async graph(force = false): Promise<string> {
     const tokens = this.secret.tokens;
-    if (!tokens) throw new SigninRequiredError();
+    if (!tokens) throw notSignedIn(M365_NAME);
     if (!force && tokens.expiresAt - EXPIRY_SKEW_MS > this.deps.now()) return tokens.accessToken;
     const issued = await requestToken(this.deps.config, { grant_type: "refresh_token", refresh_token: tokens.refreshToken, scope: M365_SCOPES.graph }, this.deps.fetchImpl);
-    const next = {
-      refreshToken: issued.refresh_token ?? tokens.refreshToken,
-      accessToken: issued.access_token,
-      expiresAt: this.deps.now() + issued.expires_in * 1000,
-      // A reply without `scope` granted what was asked (RFC 6749 §5.1), which names no resource scope to learn from.
-      scope: issued.scope ?? tokens.scope,
-    };
-    const stored = parseM365Secret(
-      await this.deps.patch((current) => {
-        const latest = parseM365Secret(current);
-        // Another run refreshed since this one read the secret: its tokens stay.
-        if (latest.tokens && latest.tokens.accessToken !== tokens.accessToken) return current;
-        return serializeM365Secret({ ...latest, tokens: next });
-      }),
-    );
-    this.secret = stored;
-    if (!stored.tokens) throw new SigninRequiredError();
+    // A reply without `scope` granted what was asked (RFC 6749 §5.1), which names no resource scope to learn from, so the stored scope stays.
+    const stored = await storeRefreshedTokens({ patch: this.deps.patch, previous: tokens, issued, now: this.deps.now(), scopeIfUnstated: tokens.scope, provider: M365_NAME });
+    this.secret = stored.secret;
     return stored.tokens.accessToken;
   }
 
   /** An access token for another resource (Azure RMS, the MIP sync service) from the same refresh token. */
   async resource(scope: string): Promise<string> {
     const tokens = this.secret.tokens;
-    if (!tokens) throw new SigninRequiredError();
+    if (!tokens) throw notSignedIn(M365_NAME);
     const issued = await requestToken(this.deps.config, { grant_type: "refresh_token", refresh_token: tokens.refreshToken, scope }, this.deps.fetchImpl);
     const rotated = issued.refresh_token;
     if (rotated && rotated !== tokens.refreshToken) {
-      this.secret = parseM365Secret(
+      this.secret = parseOAuthSecret(
         await this.deps.patch((current) => {
-          const latest = parseM365Secret(current);
+          const latest = parseOAuthSecret(current);
           // Keep the rotation only if nobody rotated first; otherwise the newer refresh token is already stored.
           if (!latest.tokens || latest.tokens.refreshToken !== tokens.refreshToken) return current;
-          return serializeM365Secret({ ...latest, tokens: { ...latest.tokens, refreshToken: rotated } });
+          return serializeOAuthSecret({ ...latest, tokens: { ...latest.tokens, refreshToken: rotated } });
         }),
       );
     }
@@ -222,11 +171,6 @@ export const codeRedemption = (input: { code: string; redirectUri: string; verif
   code_verifier: input.verifier,
   scope: input.scope,
 });
-
-/** PKCE S256: the challenge is the base64url SHA-256 of the verifier (RFC 7636). */
-export async function pkceChallenge(verifier: string): Promise<string> {
-  return toBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
-}
 
 export function buildAuthorizeUrl(input: { tenantId: string; clientId: string; redirectUri: string; state: string; challenge: string; scope: string; loginHint?: string }): string {
   const url = new URL(authorityUrl(input.tenantId, "authorize"));

@@ -1,0 +1,10 @@
+[
+  { "id": "my-drive-root-0001", "name": "My Drive", "mimeType": "application/vnd.google-apps.folder", "modifiedTime": "2026-11-01T00:00:00.000Z", "parents": [], "ownedByMe": true, "trashed": false },
+  { "id": "shared-root-0001", "name": "Shared", "mimeType": "application/vnd.google-apps.folder", "modifiedTime": "2026-11-01T00:00:00.000Z", "parents": [], "trashed": false },
+  { "id": "team-folder-00001", "name": "Team", "mimeType": "application/vnd.google-apps.folder", "modifiedTime": "2026-11-02T00:00:00.000Z", "parents": ["my-drive-root-0001"], "ownedByMe": true, "trashed": false },
+  { "id": "team-sub-folder-1", "name": "Kickoff materials", "mimeType": "application/vnd.google-apps.folder", "modifiedTime": "2026-11-03T00:00:00.000Z", "parents": ["team-folder-00001"], "ownedByMe": true, "trashed": false },
+  { "id": "elsewhere-folder-1", "name": "Elsewhere", "mimeType": "application/vnd.google-apps.folder", "modifiedTime": "2026-11-04T00:00:00.000Z", "parents": ["my-drive-root-0001"], "ownedByMe": true, "trashed": false },
+  { "id": "elsewhere-sub-0001", "name": "Elsewhere inner", "mimeType": "application/vnd.google-apps.folder", "modifiedTime": "2026-11-05T00:00:00.000Z", "parents": ["elsewhere-folder-1"], "ownedByMe": true, "trashed": false },
+  { "id": "doc-moved-in-0000", "name": "Moved in", "mimeType": "application/vnd.google-apps.document", "modifiedTime": "2026-11-20T00:00:00.000Z", "parents": ["elsewhere-folder-1"], "ownedByMe": true, "trashed": false },
+  { "id": "doc-nested-in-0000", "name": "Nested in", "mimeType": "application/vnd.google-apps.document", "modifiedTime": "2026-11-21T00:00:00.000Z", "parents": ["elsewhere-sub-0001"], "ownedByMe": true, "trashed": false }
+]

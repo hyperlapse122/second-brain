@@ -57,8 +57,6 @@ export interface MailSource {
 export type SourceContext = Pick<SyncContext, "integration" | "secret" | "config" | "patchSecret">;
 
 export interface Provider {
-  /** The source has no secret to hand over; the owner signs in through OAuth instead, so a new row starts as `signin`. */
-  needsSignin?: boolean;
   parseConfig(raw: unknown): Record<string, unknown>;
   validate(secret: string, config: Record<string, unknown>): Promise<{ label: string }>;
   sync(ctx: SyncContext): Promise<SyncOutcome>;
@@ -67,5 +65,8 @@ export interface Provider {
 }
 
 export const MAX_ITEMS_PER_RUN = 10;
+
+/** D1 binds at most 100 parameters to a query; a lookup by id leaves room for the columns it also binds. */
+export const IDS_PER_QUERY = 90;
 
 export const timeoutSignal = () => AbortSignal.timeout(20_000);

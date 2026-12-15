@@ -1,0 +1,9 @@
+{
+  "kind": "drive#fileList",
+  "nextPageToken": "files-p2",
+  "files": [
+    { "id": "doc-roadmap-0000", "name": "Roadmap", "mimeType": "application/vnd.google-apps.document", "modifiedTime": "2026-12-01T09:00:00.000Z", "parents": ["shared-root-0001"], "sharedWithMeTime": "2026-11-20T00:00:00.000Z", "ownedByMe": false, "trashed": false, "webViewLink": "https://docs.google.com/document/d/doc-roadmap-0000/edit", "owners": [{ "displayName": "Kim Minji", "emailAddress": "minji@example.com" }] },
+    { "id": "sheet-budget-0000", "name": "Budget", "mimeType": "application/vnd.google-apps.spreadsheet", "modifiedTime": "2026-12-01T10:00:00.000Z", "parents": ["shared-root-0001"], "sharedWithMeTime": "2026-11-21T00:00:00.000Z", "ownedByMe": false, "trashed": false, "webViewLink": "https://docs.google.com/spreadsheets/d/sheet-budget-0000/edit", "owners": [{ "displayName": "Kim Minji" }] },
+    { "id": "mine-private-0000", "name": "Private diary", "mimeType": "application/vnd.google-apps.document", "modifiedTime": "2026-12-01T11:00:00.000Z", "parents": ["my-drive-root-0001"], "ownedByMe": true, "trashed": false }
+  ]
+}

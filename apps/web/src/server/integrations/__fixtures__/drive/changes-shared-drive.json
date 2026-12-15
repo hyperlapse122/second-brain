@@ -1,0 +1,7 @@
+{
+  "kind": "drive#changeList",
+  "newStartPageToken": "105",
+  "changes": [
+    { "kind": "drive#change", "changeType": "drive", "driveId": "some-shared-drive-1", "removed": false, "time": "2026-12-02T10:00:00.000Z" }
+  ]
+}

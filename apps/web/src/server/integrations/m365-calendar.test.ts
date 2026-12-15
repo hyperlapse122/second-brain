@@ -9,7 +9,7 @@ vi.mock("./mail/context.ts", () => ({ mailContext: () => ({}) }));
 vi.mock("./teams.ts", () => ({ syncChats: async (): Promise<SyncOutcome> => ({ cursor: {}, created: 0, updated: 0, removed: 0 }) }));
 
 const { provider } = await import("./m365.ts");
-const { SigninRequiredError } = await import("./m365-auth.ts");
+const { SigninRequiredError } = await import("./oauth.ts");
 const { syncCalendar } = await import("./outlook-calendar.ts");
 
 const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: Date.now() + 3_600_000, scope: "User.Read Mail.Read Chat.Read Calendars.Read" } });

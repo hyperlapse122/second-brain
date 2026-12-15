@@ -67,6 +67,75 @@ Building a Second Brain method:
     MCP `read_linked_file` tool read a OneDrive or SharePoint file a note links to, on demand and never mirrored (add
     it to the Entra app's API permissions). Only the authorize request asks for it, so a login from before it keeps
     syncing and a file read tells its owner to sign in again.
+  - **Google Drive.** One integration per workspace; a second workspace needs a second row with its own selectors. The
+    owner signs in once (`access_type=offline`, `prompt=consent`, PKCE; scope `drive.readonly`, which also covers
+    exporting Docs and Sheets) through the same `/api/integration-oauth/callback`, with the `GOOGLE_CLIENT_ID` and
+    `GOOGLE_CLIENT_SECRET` Worker secrets (never the `GOOGLE_AGENT_*` client). Tokens live in `secret_enc` like
+    Microsoft 365's, written by compare-and-swap. `config.sources` picks what is mirrored, any mix of `shared` (files
+    shared with the owner), `folder` (everything under a folder, found by walking `parents`), and `drive` (a shared
+    drive). A pasted folder or shared-drive URL or a raw id is accepted in the dashboard; a file URL is refused.
+    The cursor is a state machine and carries a fingerprint of the account and selectors it was made for, so a cursor
+    saved for other selectors or another account is ignored and the sync starts over (saving unchanged selectors
+    changes nothing). `{}` takes `changes.getStartPageToken` and enters `import`, a queue of listings, one per
+    selector: `shared` lists `sharedWithMe = true` (`corpora=user`), `drive` lists one shared drive (`corpora=drive`,
+    `driveId`), and `folder` lists `'<id>' in parents and trashed = false`, and every folder that listing meets goes to
+    the front of the queue, so a folder's tree is read depth first. A folder listing carries the shared drive its
+    folder sits in (`driveId`, or `null` for one outside any shared drive) and uses `corpora=drive` with that
+    `driveId` when there is one, `corpora=user` otherwise, because `corpora=user` may miss files in a shared drive.
+    Folders met inside a listing inherit the file's `driveId` (or `null` under a folder listed as the owner's own), and
+    a folder whose drive listing answers 404 on its first page, as it does for an owner who may open the folder without
+    being a member of its drive, is listed again under `corpora=user`. A selected folder is asked once with
+    `files.get(fields=id,driveId)` as its listing starts, with the answer kept in the queue entry. No listing uses `corpora=allDrives`, so Drive never
+    reports `incompleteSearch`. Listings are ordered by `modifiedTime` ascending: for large collections Drive recommends `modifiedTime desc` and
+    warns against `createdTime`, and ascending is used anyway because it keeps an edit made during a
+    listing from hiding behind a page boundary. A listing page the sync stops in is saved with its
+    page token; a token Drive rejects makes that one listing start again from its first page. When the queue is empty,
+    `sweep` takes each note no listing marked seen, asks Drive for its file (`files.get`), and removes the note only if
+    Drive says the file is gone, trashed, or outside the selectors; a note whose file still matches is marked seen and
+    kept. Checks and removals share a cap of 15 per run. `changes` then follows `changes.list` (`includeRemoved`,
+    `supportsAllDrives`, `includeItemsFromAllDrives`, and a `fields` mask that names `driveId` and `time`) from the token
+    taken before the import and keeps `newStartPageToken`. A file change is applied directly: the file is mirrored when a selector matches it (a `folder`
+    selector walks `parents`, at most 100 folder lookups per run; a file the walk cannot place yet waits for the next
+    run, and the cursor remembers each change it applied on the page by file and entry `time`, so a page Drive reorders
+    meanwhile, because it keeps one entry per file, skips only the entries that were done, with no reliance on the page
+    being ordered by time) and its note
+    is removed otherwise. A file's own
+    add or edit gives its folder no change, but a folder's own entry changes when it is created, renamed, moved,
+    starred, shared, or first opened. So a change to a folder that is a selected folder or sits under one adds a
+    listing of that folder to the cursor's `rescan` queue, which is read, subfolders included, before the feed goes on;
+    a rescan mirrors files and never sweeps. A `drive` change rescans that drive only when the row selected it and it
+    still exists. A page token that `changes.list` no longer accepts (404, 410, or a 400 that blames `pageToken`)
+    starts a new import. A week after an import finishes (`lastFullImportAt`, set when its sweep ends) the sync starts a new import from a fresh start token.
+    Per page the sync reads the mirrored versions in one query and marks an import page's files seen in one write; the
+    per-run D1 and subrequest arithmetic is in the doc comment above `MAX_PAGES_PER_RUN` in
+    `server/integrations/google.ts`. Notes are `reference` notes with source `google`, tags `drive` and
+    `drive:<doc|sheet|slides|file>`, versioned `modifiedTime|name`, so an edit or a rename updates the note in place.
+    Docs export as Markdown, Slides as plain text, Sheets as xlsx converted by `env.AI.toMarkdown` (CSV carries only
+    the first sheet), and other files are downloaded and converted within the attachment caps; folders, shortcuts, and
+    forms make no note. A run reads at most 10 files, so a large Drive finishes over several cron runs. Only a lost
+    sign-in, a failed token request, or a 429, 5xx, or quota answer from Drive ends a run. A file whose read fails for
+    any other reason (a timeout, a dropped connection, a refusal of that file) is stored under a version marked
+    `failed:<n>:<version>`, so the next pass over the file reads it again; the third failed attempt stores the real
+    version, and the file is read again only when it changes. A file with no note yet gets one that says why; a note
+    that already has the file's text keeps it. A file whose read stopped the run twice (out of memory or CPU) is
+    skipped by the progress record on the third pass and gets the same treatment with the reason `건너뜀 (처리 중
+    중단됨)` and the real version stored, so it is read again only when it changes. A selected folder or shared drive whose first listing page answers 404
+    (deleted, or no longer shared) lists nothing, and the sweep asks Drive about each of its notes.
+    Staleness: an edit, a new file, a deletion, or an unshare of a selected file reaches the notes within the cron
+    cadence once the change feed shows it. A folder moved into a selection is listed again from its change, so it
+    follows the same cadence plus the time to list its tree. A folder moved out of a selection, a deselected source,
+    and a file whose change Drive never sent keep their notes until the next import ends (at most a week, plus the
+    runs the import and its sweep take; changing the selectors starts the import at once). A failed read is retried on
+    any run in the `changes` phase that has reads left after the feed is drained or stopped (a Drive failure during a
+    retry ends the retries, never the run, and a note whose file Drive cannot settle goes to the back of the line): it looks up to that many
+    notes stored under a `failed:` version (least recently tried first, one query), asks Drive for each file, removes
+    the note of a file that is gone, trashed, or no longer selected (within the removal cap), and reads the others
+    again. A file whose read failed in the same run waits for the next. During an import, a failed read waits for the
+    import to reach `changes`, or for the file to change. A shared drive or folder the
+    owner lost access to makes its listing fail with a 404, so the row shows the error until the selectors change.
+    A refresh token Google rejects (`invalid_grant`) puts the row in `signin` with a message asking the owner to sign
+    in again. While the Google Cloud OAuth app is in Testing status, Google expires refresh tokens after 7 days;
+    publish the app (In production) to stop that, see `infra/terraform/README.md`.
   - **Teams chats (part of Microsoft 365).** Read through the same sign-in as mail, with delegated `Chat.Read` (add it
     to the Entra app's API permissions). One note per chat per Seoul day (`teams:<chatId>:<YYYY-MM-DD>`), holding a
     summary and a capped transcript; a day is rebuilt when a message in it is added, edited, or deleted. The cursor is
@@ -180,7 +249,7 @@ One Worker serves everything. It is built with TanStack Start and `@cloudflare/v
 | Path | Handler |
 | --- | --- |
 | `/mcp` | MCP Streamable HTTP (`@modelcontextprotocol/server`). better-auth OAuth access tokens protect it; personal access tokens also work. |
-| `/api/integration-oauth/callback` | The owner's Microsoft 365 sign-in: the redirect target (owner session required, single-use `oauth_state`). Registered on the Entra app as a public-client redirect URI. |
+| `/api/integration-oauth/callback` | The owner's Microsoft 365 or Google sign-in: the redirect target (owner session required, single-use `oauth_state`). Registered on the Entra app as a public-client redirect URI and on the Google sync client. |
 | `/api/mcp-oauth/callback`, `/api/mcp-oauth/client-metadata` | The owner's OAuth login to a remote MCP server: the redirect target (owner session required) and the public CIMD JSON. |
 | `/api/auth/*`, `/.well-known/oauth-*` | better-auth: owner sign-in with a password or a passkey, and the OAuth 2.1 provider of `@better-auth/mcp` with Dynamic Client Registration, PKCE, refresh tokens, and Client ID Metadata Documents. The `/consent` page chooses which workspaces a client may access and whether it is read-only. |
 | `/api/v1/*` | REST for CLI tools, shortcuts, and bookmarklets. It takes a bearer personal access token. |
@@ -236,9 +305,9 @@ links(source_id, target_id, type: relates_to|supersedes|duplicate_of|part_of|fol
       weight, created_at) PK(source_id, target_id, type)
 access_tokens(id, name, token_hash UNIQUE, workspace_ids JSON | NULL = all, default_workspace_id,
               created_at, last_used_at, revoked_at)
-integrations(id, provider: notion|ical|imap|m365, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365
-             row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy; m365 also carries `chat`: the Teams chat triage policy),
-             cursor JSON (m365: `mail` and `chat`, one per source),
+integrations(id, provider: notion|ical|imap|m365|google, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365 or google
+             row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy; m365 also carries `chat`: the Teams chat triage policy; google carries `sources`, the Drive selectors),
+             cursor JSON (m365: `mail` and `chat`, one per source; google: the DriveCursor, `import`, `sweep`, then `changes`),
              status: active|error|paused|signin, last_synced_at, last_attempt_at, last_error, oauth_state UNIQUE,
              created_at)
 integration_items(integration_id, external_id, note_id, version, locator JSON, checked_at, gone_at, source_deprecated)
@@ -307,6 +376,6 @@ If Vectorize fails, the keyword arm still answers.
 | `server/auth/` | better-auth setup, owner account, MCP grants and consent, the `/mcp` guard |
 | `server/mcp/`, `server/rest/` | MCP tools (with a parity test against server functions), REST API |
 | `server/tools/` | Ingest and Ask tools: Browser Run `fetch_page`, MCP server registry and clients, note sources |
-| `server/integrations/`, `server/push/`, `server/jobs/` | Notion, iCal, IMAP, Microsoft 365, inbound email; the shared mail pipeline in `integrations/mail/`; Web Push; cron |
+| `server/integrations/`, `server/push/`, `server/jobs/` | Notion, iCal, IMAP, Microsoft 365, Google Drive, inbound email; the shared mail pipeline in `integrations/mail/`; Web Push; cron |
 | `routes/` | Dashboard. `_app.tsx` is the signed-in layout; `login.tsx` is public |
 | `components/ui/` | shadcn/ui primitives |

@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { INTEGRATION_PROVIDERS } from "../db/schema.ts";
+import { drivePatchSchema } from "../../shared/drive.ts";
 import { mailPolicyPatchSchema } from "../integrations/mail/policy.ts";
 import { chatPolicyPatchSchema } from "../integrations/teams-triage.ts";
 import { ownerOnly } from "./middleware.ts";
@@ -17,7 +18,7 @@ export const createIntegrationFn = createServerFn({ method: "POST" })
       name: z.string().trim().max(80),
       workspace: z.string().min(1),
       container: z.string().nullable().optional(),
-      // Empty for a source that signs in through OAuth (Microsoft 365).
+      // Empty for a source that signs in through OAuth (Microsoft 365, Google).
       secret: z.string().max(4000).default(""),
       config: z.record(z.string(), z.unknown()).default({}),
     }),
@@ -31,16 +32,16 @@ export const syncIntegrationFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => (await import("../integrations/service.ts")).syncIntegration(context.access, data.id));
 
 export const updateIntegrationFn = createServerFn({ method: "POST" })
-  .validator(z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(80).optional(), mail: mailPolicyPatchSchema.optional(), chat: chatPolicyPatchSchema.optional() }))
+  .validator(z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(80).optional(), mail: mailPolicyPatchSchema.optional(), chat: chatPolicyPatchSchema.optional(), drive: drivePatchSchema.optional() }))
   .middleware([ownerOnly])
   .handler(async ({ context, data: { id, ...patch } }) => (await import("../integrations/service.ts")).updateIntegration(context.access, id, patch));
 
-export const startM365LoginFn = createServerFn({ method: "POST" })
+export const startIntegrationLoginFn = createServerFn({ method: "POST" })
   .validator(z.object({ id: z.string().min(1) }))
   .middleware([ownerOnly])
   .handler(async ({ context, data }) => {
-    const { startM365Login } = await import("../integrations/m365-login.ts");
-    return startM365Login(context.access, data.id, new URL(getRequest().url).origin);
+    const { startIntegrationLogin } = await import("../integrations/integration-login.ts");
+    return startIntegrationLogin(context.access, data.id, new URL(getRequest().url).origin);
   });
 
 export const pauseIntegrationFn = createServerFn({ method: "POST" })

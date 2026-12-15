@@ -5,7 +5,8 @@ import { mailContext } from "./mail/context.ts";
 import { parseMail } from "./mail/pipeline.ts";
 import { mirrorMail, reconcileMail } from "./mail/sync.ts";
 import { GraphClient, GraphError } from "./graph-client.ts";
-import { coversScopes, m365ConfigSchema, M365Tokens, parseM365Secret, partNotGrantedMessage, serializeM365Secret, SigninRequiredError } from "./m365-auth.ts";
+import { coversScopes, m365ConfigSchema, M365Tokens, partNotGrantedMessage } from "./m365-auth.ts";
+import { parseOAuthSecret, serializeOAuthSecret, SigninRequiredError } from "./oauth.ts";
 import {
   advance,
   byInternetIdUrl,
@@ -97,7 +98,7 @@ export class GraphMailSource implements MailSource {
 
 function openSource({ secret, config: raw, patchSecret }: SourceContext): GraphMailSource {
   const config = m365ConfigSchema.parse(raw);
-  return new GraphMailSource(new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, now: () => Date.now() }));
+  return new GraphMailSource(new M365Tokens({ config, secret: parseOAuthSecret(secret), patch: patchSecret, now: () => Date.now() }));
 }
 
 /** The mail half of a Microsoft 365 row's sync: new inbox mail into notes, then a deletion check on mirrored ones. */
@@ -149,7 +150,6 @@ function splitCursor(cursor: Record<string, unknown>): Record<string, Record<str
 }
 
 export const provider: Provider = {
-  needsSignin: true,
   parseConfig: (raw) => m365ConfigSchema.parse(raw),
 
   // There is nothing to check against Microsoft before the owner signs in; the sign-in itself proves the tenant and client.
@@ -167,9 +167,9 @@ export const provider: Provider = {
    */
   async sync(ctx) {
     // Refresh a stale token first, so the scope checked below is the one Graph will honor.
-    const tokens = new M365Tokens({ config: m365ConfigSchema.parse(ctx.config), secret: parseM365Secret(ctx.secret), patch: ctx.patchSecret, now: () => Date.now() });
+    const tokens = new M365Tokens({ config: m365ConfigSchema.parse(ctx.config), secret: parseOAuthSecret(ctx.secret), patch: ctx.patchSecret, now: () => Date.now() });
     await tokens.graph();
-    const secret = serializeM365Secret(tokens.stored);
+    const secret = serializeOAuthSecret(tokens.stored);
     const start = splitCursor(ctx.cursor);
     const cursor: Record<string, unknown> = { ...start };
     const tally = { created: 0, updated: 0, removed: 0 };

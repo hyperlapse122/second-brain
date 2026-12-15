@@ -2,7 +2,8 @@ import { z } from "zod";
 import { GraphClient } from "./graph-client.ts";
 import { DAY, LOOKAHEAD_DAYS, LOOKBACK_DAYS } from "./ical.ts";
 import { GRAPH, IMMUTABLE_IDS } from "./m365-graph.ts";
-import { m365ConfigSchema, M365Tokens, parseM365Secret } from "./m365-auth.ts";
+import { m365ConfigSchema, M365Tokens } from "./m365-auth.ts";
+import { parseOAuthSecret } from "./oauth.ts";
 import { hasOutlookIcalFeed } from "./outlook-ical-feed.ts";
 import { MAX_ITEMS_PER_RUN, type SyncContext, type SyncOutcome } from "./types.ts";
 
@@ -93,7 +94,7 @@ export async function syncCalendar(ctx: SyncContext, deps: { hasOutlookIcal: (wo
   }
 
   const config = m365ConfigSchema.parse(rawConfig);
-  const client = new GraphClient(new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, now: () => Date.now() }), { Prefer: `outlook.timezone="UTC", ${IMMUTABLE_IDS.prefer}` });
+  const client = new GraphClient(new M365Tokens({ config, secret: parseOAuthSecret(secret), patch: patchSecret, now: () => Date.now() }), { Prefer: `outlook.timezone="UTC", ${IMMUTABLE_IDS.prefer}` });
   const { events, complete } = await readWindow(client, now - LOOKBACK_DAYS * DAY, now + LOOKAHEAD_DAYS * DAY);
   const live = events.filter((e) => !e.isCancelled).map(occurrenceOf);
   const liveIds = new Set(live.map((o) => o.externalId));
