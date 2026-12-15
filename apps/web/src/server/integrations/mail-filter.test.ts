@@ -61,10 +61,32 @@ describe("htmlToText", () => {
     ["unclosed links", `<a href="${SHARE}">x `.repeat(4000) + `<a href=${SHARE}>y `.repeat(4000)],
     ["bare hrefs with no closing bracket", "<a href=https://x.example/aaaa ".repeat(30_000)],
     ["quoted hrefs with no closing bracket", '<a href="https://x.example/aaaa" '.repeat(30_000)],
+    ["one endless unquoted href", `<a href=${"a".repeat(1_000_000)}`],
+    ["unclosed style blocks", "<style>p{} ".repeat(100_000)],
+    ["head-like tags with no </head>", "<header>x ".repeat(100_000)],
+    ["unclosed comments", "<!-- x ".repeat(100_000)],
+    ["closed links", `<a href="${SHARE}">budget.docx</a> `.repeat(20_000)],
+    ["spaces with no line break", `${" ".repeat(1_000_000)}x`],
   ])("reads a body of %s in linear time", (_, html) => {
     const started = performance.now();
     htmlToText(html);
     expect(performance.now() - started).toBeLessThan(1000);
+  });
+
+  it("drops comments, including Outlook conditional ones and ones holding a <", () => {
+    expect(htmlToText("<p>Body</p><!--[if !mso]><!--><p>Shown</p><!--<![endif]--><!-- a < b --><p>End</p>")).toBe("Body\nShown\nEnd");
+  });
+
+  it("keeps the text of a <header>, which is not <head>", () => {
+    expect(htmlToText("<head><title>t</title></head><header>Hello</header>")).toBe("Hello");
+  });
+
+  it("keeps a stray < in text", () => {
+    expect(htmlToText("<p>x < y</p>")).toBe("x < y");
+  });
+
+  it("keeps the text of a link that never closes", () => {
+    expect(htmlToText(`<p>See <a href="${SHARE}">budget.docx</p>`)).toBe("See budget.docx");
   });
 
   it.each(["mailto:ann@example.com", "tel:+8210", "javascript:void(0)", "#top"])("does not add %s", (href) => {
