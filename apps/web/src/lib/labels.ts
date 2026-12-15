@@ -90,6 +90,7 @@ const SOURCE_LABEL: Record<string, string> = {
   m365: "메일",
   teams: "Teams",
   "outlook-calendar": "캘린더",
+  google: "Google Drive",
 };
 
 export function sourceName(source: string): string {

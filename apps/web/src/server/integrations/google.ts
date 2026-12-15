@@ -140,7 +140,7 @@ export function noteFor(file: DriveFile, kind: DriveKind, content: DriveContent,
 const endsRun = (error: unknown) =>
   error instanceof SigninRequiredError ||
   (error instanceof NetworkError && error.during === "token") ||
-  (error instanceof DriveError && (error.status === 429 || error.status >= 500 || (error.status === 403 && /rateLimit|quota/i.test(error.reason ?? ""))));
+  (error instanceof DriveError && (error.status === 429 || error.status >= 500 || (error.status === 403 && /rateLimit|quota|dailyLimit/i.test(error.reason ?? ""))));
 
 const TIMED_OUT = "건너뜀 (시간 초과)";
 const UNREADABLE = "건너뜀 (읽기 실패)";
@@ -246,7 +246,7 @@ async function scanListing(run: Run, listing: DriveListing, pageToken: string | 
   const page = await run.drive.listFiles(listing, pageToken, PAGE_SIZE).catch((error: unknown) => {
     if (pageToken && rejectsPageToken(error)) return "restart" as const;
     // Someone who can open a folder in a shared drive without being a member of the drive cannot list the drive's corpus.
-    if (asOutsider && !pageToken && error instanceof DriveError && (error.status === 404 || (error.status === 403 && !endsRun(error)))) return "outsider" as const;
+    if (asOutsider && !pageToken && error instanceof DriveError && (error.status === 404 || (error.status === 403 && error.reason === "teamDriveMembershipRequired"))) return "outsider" as const;
     // The folder or shared drive is gone or no longer shared: nothing to list, and the sweep asks Drive about each of its notes.
     if (notFound(error) && listing.kind !== "shared") return { files: [], nextPageToken: undefined };
     throw error;
@@ -455,7 +455,11 @@ export async function syncDrive(ctx: DriveContext): Promise<SyncOutcome> {
     progress: itemProgress(saved ? ctx.cursor : {}, ctx.saveCursor),
   };
   const finish = async (cursor: Record<string, unknown>): Promise<SyncOutcome> => {
-    if (cursor.phase === "changes") await retryQuietly(run, cursor);
+    if (cursor.phase === "changes") {
+      // Saved first, so a sign-in lost during the retries does not cost the feed's progress.
+      await run.ctx.saveCursor(cursor);
+      await retryQuietly(run, cursor);
+    }
     return { cursor, ...run.tally };
   };
 

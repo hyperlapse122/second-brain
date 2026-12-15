@@ -80,7 +80,7 @@ export async function postTokenForm(endpoint: TokenEndpoint, form: Record<string
 
 /**
  * Stores the tokens a refresh issued through `patch`, a compare-and-swap. A run whose refresh lost the race adopts the
- * tokens that won instead of overwriting them. `issuedHere` says whether the stored tokens are this run's.
+ * tokens that won instead of overwriting them.
  */
 export async function storeRefreshedTokens(input: {
   patch: PatchSecret;
@@ -92,7 +92,7 @@ export async function storeRefreshedTokens(input: {
   scopeIfUnstated: string;
   /** Names the provider if the login turns out to be gone. */
   provider: string;
-}): Promise<{ secret: OAuthSecret; tokens: StoredTokens; issuedHere: boolean }> {
+}): Promise<{ secret: OAuthSecret; tokens: StoredTokens }> {
   const { previous, issued } = input;
   const next: StoredTokens = {
     refreshToken: issued.refresh_token ?? previous.refreshToken,
@@ -108,7 +108,7 @@ export async function storeRefreshedTokens(input: {
     }),
   );
   if (!secret.tokens) throw notSignedIn(input.provider);
-  return { secret, tokens: secret.tokens, issuedHere: secret.tokens.accessToken === next.accessToken };
+  return { secret, tokens: secret.tokens };
 }
 
 interface BearerOptions {

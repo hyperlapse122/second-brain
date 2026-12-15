@@ -138,8 +138,9 @@ interface World {
   listFailure?: ReturnType<typeof failure>;
   /** Shared drives the owner can open folders of without being a member: their corpus answers 404, their folders list under `user`. */
   outsiderOf: Set<string>;
-  /** What a shared drive's corpus answers an outsider. */
+  /** What a shared drive's corpus answers an outsider, and the 403 reason it gives. */
   outsiderStatus: 403 | 404;
+  outsiderReason?: string;
 }
 
 function newWorld(): World {
@@ -188,7 +189,7 @@ function drive(pages: Pages, world = newWorld()) {
       if (world.listFailure) return Response.json(world.listFailure.__failure__, { status: world.listFailure.status });
       if (q.get("corpora") === "drive" && world.outsiderOf.has(q.get("driveId")!)) {
         const status = world.outsiderStatus;
-        return Response.json(failure(status, status === 403 ? "teamDriveMembershipRequired" : "notFound").__failure__, { status });
+        return Response.json(failure(status, status === 403 ? (world.outsiderReason ?? "teamDriveMembershipRequired") : "notFound").__failure__, { status });
       }
       if (q.get("pageToken") && world.rejectPageTokens) return Response.json(failure(400, "invalid", "pageToken").__failure__, { status: 400 });
       return Response.json(partial(listPage(world, q), q.get("fields")));
@@ -691,6 +692,18 @@ describe("a selected folder inside a shared drive", () => {
     expect(titles(mirror)).toEqual(["Inner", "Top"]);
     expect(listings[0]).toMatchObject({ corpora: "drive", driveId: SHARED_DRIVE });
     expect(listings.slice(1).every((l) => l.corpora === "user")).toBe(true);
+  });
+
+  it("keeps listing through the drive when Drive refuses for another reason, such as a domain policy", async () => {
+    const world = newWorld();
+    seed(world);
+    world.outsiderOf.add(SHARED_DRIVE);
+    Object.assign(world, { outsiderStatus: 403, outsiderReason: "domainPolicy" });
+    const { listings } = drive({ changes: noChanges, exports: {} }, world);
+    const store: Store = { cursor: {} };
+
+    expect(await run(store, fakeMirror(), ONLY).catch((e: unknown) => e)).toBeInstanceOf(DriveError);
+    expect(listings.every((l) => l.corpora === "drive")).toBe(true);
   });
 
   it("lists a folder of that drive that Drive reports as changed through the drive too", async () => {
