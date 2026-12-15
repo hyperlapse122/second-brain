@@ -13,7 +13,7 @@ import { containersQuery } from "@/lib/queries";
 import { createIntegrationFn } from "@/server/fns/integrations";
 import { INTEGRATION_PROVIDERS, needsSignin, type IntegrationProvider } from "@/shared/enums";
 import { CredentialFields } from "./credential-fields";
-import { credentialPayload, EMPTY_CREDENTIALS, PROVIDERS, type CredentialValues } from "./providers";
+import { credentialPayload, emptyCredentials, NO_CREDENTIALS, PROVIDERS, type CredentialValues } from "./providers";
 
 
 /** Two steps in one card: pick where to import from, then fill in what that source needs. The workspace comes from the page. */
@@ -21,7 +21,7 @@ export function AddIntegration({ workspace }: { workspace: { id: string; name: s
   const queryClient = useQueryClient();
   const [provider, setProvider] = useState<IntegrationProvider | null>(null);
   const [name, setName] = useState("");
-  const [values, setValues] = useState<CredentialValues>(EMPTY_CREDENTIALS);
+  const [values, setValues] = useState<CredentialValues>(NO_CREDENTIALS);
   const [containerId, setContainerId] = useState<string | null>(null);
   const containers = useQuery(containersQuery({ workspace: workspace.id, status: "active" }));
   // Each step unmounts the other, so focus moves to the new step instead of falling to <body>. Not on first render.
@@ -34,12 +34,12 @@ export function AddIntegration({ workspace }: { workspace: { id: string; name: s
 
   const create = useMutation({
     mutationFn: (chosen: IntegrationProvider) =>
-      createIntegrationFn({ data: { provider: chosen, name, workspace: workspace.id, container: containerId, ...credentialPayload(PROVIDERS[chosen].credential, values) } }),
+      createIntegrationFn({ data: { provider: chosen, name, workspace: workspace.id, container: containerId, ...credentialPayload(values) } }),
     onSuccess: () => {
       stepChanged.current = true;
       setProvider(null);
       setName("");
-      setValues(EMPTY_CREDENTIALS);
+      setValues(NO_CREDENTIALS);
       setContainerId(null);
       void queryClient.invalidateQueries({ queryKey: ["integrations"] });
     },
@@ -49,7 +49,7 @@ export function AddIntegration({ workspace }: { workspace: { id: string; name: s
     create.reset();
     stepChanged.current = true;
     // A secret typed for one source must not travel to another.
-    setValues(EMPTY_CREDENTIALS);
+    setValues(next ? emptyCredentials(PROVIDERS[next].credential) : NO_CREDENTIALS);
     setProvider(next);
   };
 
@@ -86,7 +86,7 @@ export function AddIntegration({ workspace }: { workspace: { id: string; name: s
                 <FieldLabel htmlFor="integration-name">이름 (선택)</FieldLabel>
                 <Input id="integration-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="예: 회사 메일" />
               </Field>
-              <CredentialFields spec={spec.credential} values={values} onChange={(patch) => setValues((current) => ({ ...current, ...patch }))} />
+              <CredentialFields values={values} onChange={setValues} />
               <Field>
                 <FieldTitle>저장 위치</FieldTitle>
                 <div className="flex flex-wrap items-center gap-2">

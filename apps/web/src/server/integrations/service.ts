@@ -7,42 +7,24 @@ import { resolveContainer } from "../domain/notes.ts";
 import { assertFullAccess, resolveWorkspace, type Access } from "../domain/access.ts";
 import { decryptString, encryptString } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
-import { applyMailPolicyPatch, readMailPolicy, type MailPolicy, type MailPolicyPatch } from "./mail/policy.ts";
 import { SigninRequiredError } from "./oauth.ts";
-import { googleConfigSchema } from "./google-config.ts";
-import type { DrivePatch, DriveSource } from "../../shared/drive.ts";
 import { D1_QUERY_LIMIT, queriesSpent } from "../db/query-budget.ts";
 import { QUERIES } from "./query-cost.ts";
 import { dueIntegrations } from "./due.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
 import { patchIntegrationSecret } from "./secret.ts";
-import { applyChatPolicyPatch, readChatPolicy, type ChatPolicy, type ChatPolicyPatch } from "./teams-triage.ts";
+import { settingsWrites, splitConfig, type SettingsPatches, type SettingsViews } from "./settings-table.ts";
 import type { MailSource, SourceContext } from "./types.ts";
-import { hasChatPolicy, hasDriveSources, isMailSource, needsSignin } from "../../shared/enums.ts";
+import { needsSignin } from "../../shared/enums.ts";
 
 export type IntegrationView = Omit<Integration, "secretEnc" | "cursor" | "config" | "oauthState"> & {
   config: Record<string, string | number | boolean | null>;
-  /** The triage and attachment policy of a mail integration (IMAP, Microsoft 365); null for other sources. */
-  mail: MailPolicy | null;
-  /** The Teams chat policy of a Microsoft 365 integration; null for other sources. */
-  chat: ChatPolicy | null;
-  /** Which Drive files a Google integration mirrors; null for other sources. */
-  drive: { sources: DriveSource[] } | null;
-};
-
-/** What a Google row shows when its stored config cannot be read: the selection a new row starts with. */
-const DEFAULT_DRIVE_SOURCES: DriveSource[] = [{ kind: "shared" }];
+} & SettingsViews;
 
 const view = ({ secretEnc: _secret, cursor: _cursor, oauthState: _state, config, ...rest }: Integration): IntegrationView => {
-  const { mail: _mail, chat: _chat, sources: _sources, ...plain } = config;
-  return {
-    ...rest,
-    config: plain as IntegrationView["config"],
-    mail: isMailSource(rest.provider) ? readMailPolicy(config) : null,
-    chat: hasChatPolicy(rest.provider) ? readChatPolicy(config) : null,
-    drive: hasDriveSources(rest.provider) ? { sources: googleConfigSchema.safeParse(config).data?.sources ?? DEFAULT_DRIVE_SOURCES } : null,
-  };
+  const { plain, views } = splitConfig(rest.provider, config);
+  return { ...rest, config: plain as IntegrationView["config"], ...views };
 };
 
 const assertManage = (access: Access) => assertFullAccess(access, "manage integrations");
@@ -91,13 +73,7 @@ export async function createIntegration(access: Access, input: NewIntegration): 
 const setConfigPathsInPlace = (paths: ReadonlyArray<readonly [string, unknown]>) =>
   paths.reduce((acc, [path, value]) => sql`json_set(${acc}, ${path}, json(${JSON.stringify(value)}))`, sql`${integrations.config}`);
 
-export interface IntegrationPatch {
-  name?: string;
-  mail?: MailPolicyPatch;
-  chat?: ChatPolicyPatch;
-  /** New Drive selectors. The sync starts over, so files outside them are removed and new ones imported. */
-  drive?: DrivePatch;
-}
+export type IntegrationPatch = { name?: string } & SettingsPatches;
 
 export async function updateIntegration(access: Access, id: string, patch: IntegrationPatch): Promise<IntegrationView> {
   assertManage(access);
@@ -105,18 +81,13 @@ export async function updateIntegration(access: Access, id: string, patch: Integ
   if (!row) throw notFound(`Integration ${id}`);
   const name = patch.name?.trim();
   if (patch.name !== undefined && !name) throw invalid("The name cannot be empty");
-  if (patch.mail && !isMailSource(row.provider)) throw invalid(`${row.provider} has no mail policy`);
-  if (patch.chat && !hasChatPolicy(row.provider)) throw invalid(`${row.provider} has no chat policy`);
-  if (patch.drive && !hasDriveSources(row.provider)) throw invalid(`${row.provider} has no Drive sources`);
-  const mail = patch.mail ? applyMailPolicyPatch(readMailPolicy(row.config), patch.mail) : null;
-  const chat = patch.chat ? applyChatPolicyPatch(readChatPolicy(row.config), patch.chat) : null;
-  const policies = [mail ? (["$.mail", mail] as const) : null, chat ? (["$.chat", chat] as const) : null, patch.drive ? (["$.sources", patch.drive.sources] as const) : null].filter((p) => p !== null);
-  const config = setConfigPathsInPlace(policies);
+  const writes = settingsWrites(row.provider, row.config, patch, invalid);
+  const config = setConfigPathsInPlace(writes);
   const updated = await db()
     .update(integrations)
     .set({
       ...(name ? { name } : {}),
-      ...(policies.length > 0 ? { config } : {}),
+      ...(writes.length > 0 ? { config } : {}),
     })
     .where(eq(integrations.id, id))
     .returning()
