@@ -25,10 +25,13 @@ import { IDS_PER_QUERY, MAX_ITEMS_PER_RUN, type Provider, type SyncContext, type
  *   history, the item row, and the enrichment that follows): at most 10 * 13 = 130;
  * - a removal costs about 6 queries, and a sweep also spends 2 on listing its candidates and marking the kept ones
  *   seen: at most 15 * 6 + 2 = 92;
+ * - the retry of failed reads, which runs once at the end of a run in the `changes` phase, looks up the failed ones in
+ *   one query; the reads and removals it makes come out of the same caps as the ones above, so it adds 1;
  * - the run's own bookkeeping (loading the row, stamping the attempt, rotating a token, saving the outcome): about 8.
- * That is about 270 queries in the worst run, which an import that ends in its sweep can reach. Drive calls, folder
+ * That is about 271 queries in the worst run, which an import that ends in its sweep can reach. Drive calls, folder
  * lookups, and the checks a sweep makes are HTTP and cost no D1 query: at most 1 token refresh, 1 start token, 5
- * listing pages, 10 reads, 100 folder lookups, and the 15 candidate checks, which is under 135 subrequests.
+ * listing pages, 10 reads, 100 folder lookups, the 15 candidate checks, and 10 lookups of failed files before their
+ * retry, which is under 145 subrequests.
  */
 const MAX_PAGES_PER_RUN = 5;
 /** Notes one run removes or checks for removal. A large deselection is spread over runs. */
@@ -98,6 +101,7 @@ export const versionOf = (file: DriveFile) => `${file.modifiedTime}|${file.name}
 
 /** Reads of one file version that may fail before the sync stops trying; the placeholder it then keeps stands until the file changes. */
 const MAX_READ_ATTEMPTS = 3;
+const FAILED_MARK = "failed:";
 const FAILED_PREFIX = /^failed:(\d+):/;
 
 /** How many reads of this version of a file already failed, from the version its note is stored under. */
@@ -110,7 +114,7 @@ const failedAttempts = (stored: string | undefined, real: string): number => {
  * The version a note is stored under after a failed read: the real version marked with the attempt count, so the next
  * pass sees a mismatch and reads again. The last allowed attempt stores the real version, which ends the retries.
  */
-const failedVersion = (real: string, attempts: number): string => (attempts >= MAX_READ_ATTEMPTS ? real : `failed:${attempts}:${real}`);
+const failedVersion = (real: string, attempts: number): string => (attempts >= MAX_READ_ATTEMPTS ? real : `${FAILED_MARK}${attempts}:${real}`);
 
 export function noteFor(file: DriveFile, kind: DriveKind, content: DriveContent, version = versionOf(file)): MirrorItem {
   const owner = file.owners.map((o) => o.displayName ?? o.emailAddress).filter(Boolean).join(", ");
@@ -151,7 +155,7 @@ const failureNote = (error: unknown): string => {
 const rejectsPageToken = (error: unknown) => error instanceof DriveError && (error.status === 404 || error.status === 410 || (error.status === 400 && error.location === "pageToken"));
 
 /** The part of a mirror a Drive sync uses, so a test can stand in for it with the same signatures. */
-export type DriveMirror = Pick<Mirror, "versions" | "upsert" | "setVersion" | "remove" | "touch" | "unseenSince">;
+export type DriveMirror = Pick<Mirror, "versions" | "versionsStartingWith" | "upsert" | "setVersion" | "remove" | "touch" | "unseenSince">;
 export type DriveContext = Omit<SyncContext, "mirror"> & { mirror: DriveMirror };
 
 interface Run {
@@ -162,6 +166,8 @@ interface Run {
   tally: { created: number; updated: number; removed: number };
   /** Files left to read in this run, by export or download; reading a file is the costly step. */
   readsLeft: number;
+  /** Files whose read failed in this run, which the retry of failed reads leaves for a later run. */
+  failedNow: Set<string>;
   /** Notes left to remove or to check for removal in this run. */
   removalsLeft: number;
   progress: ReturnType<typeof itemProgress>;
@@ -191,6 +197,7 @@ async function mirrorFile(run: Run, file: DriveFile, known: Known, position: Rec
     } catch (error) {
       if (endsRun(error)) throw error;
       console.error("drive file unreadable", file.id, error instanceof Error ? error.message : error);
+      run.failedNow.add(file.id);
       version = failedVersion(real, attempts + 1);
       // A note that already holds the file's text keeps it; only its version records the failed attempt.
       if (known.has(file.id)) {
@@ -258,14 +265,39 @@ async function importStep(run: Run, cursor: CursorIn<"import">): Promise<Step> {
   return { next: { ...atFirstPage, queue, ...(scanned.nextPageToken ? { pageToken: scanned.nextPageToken } : {}) } };
 }
 
-/** How a sweep candidate stands: its file is gone, or still there. A candidate Drive cannot settle yet is kept. */
-async function stillSelected(run: Run, id: string): Promise<boolean> {
-  const file = await run.drive.getFile(id, FILE_FIELDS).catch((error: unknown) => {
+/** A file's metadata, null when Drive says it is gone, undefined when Drive cannot settle it for now. */
+async function fetchFile(run: Run, id: string): Promise<DriveFile | null | undefined> {
+  return run.drive.getFile(id, FILE_FIELDS).catch((error: unknown) => {
     if (error instanceof DriveError && !endsRun(error)) return undefined;
     throw error;
   });
+}
+
+/** How a sweep candidate stands: its file is gone, or still there. A candidate Drive cannot settle yet is kept. */
+async function stillSelected(run: Run, id: string): Promise<boolean> {
+  const file = await fetchFile(run, id);
   if (file === undefined) return true;
   return file !== null && (await run.selector.matches(file)) !== "no";
+}
+
+/**
+ * Spends the reads a run has left on files whose last read failed, so a failed read does not wait for the next import.
+ * Each is looked up first: a file that is gone, trashed, or no longer selected loses its note (within the removal cap),
+ * and any other is read again, which counts as one more attempt. A file whose read failed in this run waits for the next.
+ */
+async function retryFailedReads(run: Run, position: Record<string, unknown>): Promise<void> {
+  if (run.readsLeft === 0) return;
+  const failed = await run.ctx.mirror.versionsStartingWith(FAILED_MARK, run.readsLeft + run.failedNow.size);
+  for (const id of failed.keys()) {
+    if (run.failedNow.has(id)) continue;
+    if (run.readsLeft === 0) return;
+    const file = await fetchFile(run, id);
+    if (file === undefined) continue;
+    const match = file ? await run.selector.matches(file) : "no";
+    if (match === "unknown") continue;
+    const result = match === "no" || !file ? await dropNote(run, id, failed) : await mirrorFile(run, file, failed, position);
+    if (result === "deferred") return;
+  }
 }
 
 /**
@@ -375,20 +407,24 @@ export async function syncDrive(ctx: DriveContext): Promise<SyncOutcome> {
     selector: new Selector(config.sources, drive),
     tally: { created: 0, updated: 0, removed: 0 },
     readsLeft: MAX_ITEMS_PER_RUN,
+    failedNow: new Set(),
     removalsLeft: MAX_REMOVALS_PER_RUN,
     progress: itemProgress(saved ? ctx.cursor : {}, ctx.saveCursor),
   };
-  const finish = (cursor: Record<string, unknown>): SyncOutcome => ({ cursor, ...run.tally });
+  const finish = async (cursor: Record<string, unknown>): Promise<SyncOutcome> => {
+    if (cursor.phase === "changes") await retryFailedReads(run, cursor);
+    return { cursor, ...run.tally };
+  };
 
   let cursor: DriveCursor = saved ?? (await startImport(run, config.sources));
   if (cursor.phase === "changes" && ctx.now - cursor.lastFullImportAt > REIMPORT_AFTER_MS) cursor = await startImport(run, config.sources);
   for (let pages = 0; pages < MAX_PAGES_PER_RUN; pages++) {
     const step = await (cursor.phase === "import" ? importStep(run, cursor) : cursor.phase === "sweep" ? sweepStep(run, cursor) : changesStep(run, cursor));
-    if ("stop" in step) return finish(step.stop);
+    if ("stop" in step) return await finish(step.stop);
     cursor = step.next;
     await ctx.saveCursor(cursor);
   }
-  return finish(cursor);
+  return await finish(cursor);
 }
 
 export const provider: Provider = {

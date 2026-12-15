@@ -10,7 +10,7 @@ const ai = vi.hoisted(() => ({ toMarkdown: async (files: Array<{ name: string }>
 vi.mock("cloudflare:workers", () => ({ env: { AI: ai, GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "csecret", ENCRYPTION_KEY: "k" } }));
 vi.mock("../domain/notes.ts", () => ({ MAX_CONTENT_CHARS: 100_000 }));
 
-const { fingerprintOf, syncDrive } = await import("./google.ts");
+const { fingerprintOf, syncDrive, versionOf } = await import("./google.ts");
 const { Selector } = await import("./google-selector.ts");
 const { DriveError } = await import("./google-drive.ts");
 const { NetworkError } = await import("./oauth.ts");
@@ -46,7 +46,7 @@ type Stored = MirrorItem & { checkedAt: number };
 /** The notes a row holds, as a mirror writes them: an in-memory stand-in with the real mirror's rules for versions, touch, and unseen items. */
 function fakeMirror() {
   const notes = new Map<string, Stored>();
-  const calls = { versions: 0, touch: 0, remove: 0 };
+  const calls = { versions: 0, touch: 0, remove: 0, failed: 0 };
   const mirror: DriveMirror = {
     versions: async (ids) => {
       calls.versions += Math.ceil(ids.length / IDS_PER_QUERY);
@@ -55,6 +55,16 @@ function fakeMirror() {
     touch: async (ids, now = Date.now()) => {
       calls.touch += Math.ceil(ids.length / IDS_PER_QUERY);
       for (const id of ids) if (notes.has(id)) notes.get(id)!.checkedAt = now;
+    },
+    versionsStartingWith: async (prefix, limit) => {
+      calls.failed++;
+      return new Map(
+        [...notes]
+          .filter(([, n]) => n.version.startsWith(prefix))
+          .sort(([, a], [, b]) => a.checkedAt - b.checkedAt)
+          .slice(0, limit)
+          .map(([id, n]) => [id, n.version]),
+      );
     },
     setVersion: async (id, version, now = Date.now()) => {
       const note = notes.get(id);
@@ -927,6 +937,65 @@ describe("a file that cannot be read", () => {
 
     expect(state.reads).toEqual([ROADMAP]);
     expect(mirror.notes.get(ROADMAP)!.version).toBe(`failed:1:2026-12-04T09:00:00.000Z|Roadmap`);
+  });
+
+  describe("on a run that has reads to spare", () => {
+    /** A mirror holding the failed placeholder of the roadmap, and the change feed it follows. */
+    async function failedRoadmap() {
+      const world = newWorld();
+      const mirror = fakeMirror();
+      const store: Store = { cursor: {} };
+      drive({ changes: noChanges, exports: { ...exports, [ROADMAP]: TIMES_OUT } }, world);
+      await run(store, mirror, SOURCES);
+      expect(mirror.notes.get(ROADMAP)!.version).toBe(`failed:1:${REAL}`);
+      return { world, mirror, store };
+    }
+
+    it("reads the file again with no listing and no change, and replaces the placeholder", async () => {
+      const { world, mirror, store } = await failedRoadmap();
+      const state = drive({ changes: noChanges, exports }, world);
+
+      await run(store, mirror, SOURCES, { now: NOW + 60_000 });
+
+      expect(state.reads).toEqual([ROADMAP]);
+      expect(state.listings).toEqual([]);
+      expect(mirror.notes.get(ROADMAP)).toMatchObject({ version: REAL });
+      expect(mirror.notes.get(ROADMAP)!.content).toContain("Ship it.");
+    });
+
+    it("removes the placeholder of a file that is gone, or that is no longer selected, instead of reading it", async () => {
+      const { world, mirror, store } = await failedRoadmap();
+      const state = drive({ changes: noChanges, exports }, world);
+      world.files.set(ROADMAP, { ...world.files.get(ROADMAP)!, sharedWithMeTime: undefined, ownedByMe: true });
+
+      expect(await run(store, mirror, SOURCES, { now: NOW + 60_000 })).toMatchObject({ removed: 1 });
+      expect(mirror.notes.has(ROADMAP)).toBe(false);
+
+      mirror.notes.set("doc-vanished-0000", { externalId: "doc-vanished-0000", version: "failed:1:v", title: "Vanished", content: "", checkedAt: NOW });
+      expect(await run(store, mirror, SOURCES, { now: NOW + 120_000 })).toMatchObject({ removed: 1 });
+      expect(mirror.notes.has("doc-vanished-0000")).toBe(false);
+      expect(state.reads).toEqual([]);
+    });
+
+    it("spends no more than the run's reads on retries, and the rest wait for the next run", async () => {
+      const world = newWorld();
+      world.files.clear();
+      const mirror = fakeMirror();
+      for (let i = 0; i < 12; i++) {
+        const id = `shared-doc-${String(i).padStart(4, "0")}`;
+        addFile(world, sharedDoc(id));
+        mirror.notes.set(id, { externalId: id, version: `failed:1:${versionOf(world.files.get(id) as never)}`, title: id, content: "", checkedAt: NOW - 1000 + i });
+      }
+      const state = drive({ changes: noChanges, exports: {} }, world);
+      const store: Store = { cursor: await savedCursor([{ kind: "shared" }], { phase: "changes", pageToken: "100", rescan: [], lastFullImportAt: NOW }) };
+
+      await run(store, mirror, [{ kind: "shared" }], { now: NOW + 1000 });
+      expect(state.reads).toHaveLength(10);
+
+      await run(store, mirror, [{ kind: "shared" }], { now: NOW + 2000 });
+      expect(state.reads).toHaveLength(12);
+      expect(new Set(state.reads).size).toBe(12);
+    });
   });
 
   it("goes on with the other files when one file's body breaks off with a plain TypeError", async () => {

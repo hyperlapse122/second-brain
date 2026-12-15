@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNull, lt, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, like, lt, or } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { integrationItems, notes, type Integration, type NoteKind } from "../db/schema.ts";
 import { ownerAccess } from "../domain/access.ts";
@@ -72,6 +72,17 @@ export class Mirror {
       for (const row of rows) found.set(row.externalId, row.version);
     }
     return found;
+  }
+
+  /** Up to `limit` items stored under a version that starts with `prefix`, least recently checked first, in one query. */
+  async versionsStartingWith(prefix: string, limit: number): Promise<Map<string, string>> {
+    const rows = await db()
+      .select({ externalId: integrationItems.externalId, version: integrationItems.version })
+      .from(integrationItems)
+      .where(and(eq(integrationItems.integrationId, this.integration.id), like(integrationItems.version, `${prefix}%`)))
+      .orderBy(asc(integrationItems.checkedAt))
+      .limit(limit);
+    return new Map(rows.map((row) => [row.externalId, row.version]));
   }
 
   private find(externalId: string) {

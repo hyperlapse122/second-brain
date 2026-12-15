@@ -106,8 +106,12 @@ Building a Second Brain method:
     cadence once the change feed shows it. A folder moved into a selection is listed again from its change, so it
     follows the same cadence plus the time to list its tree. A folder moved out of a selection, a deselected source,
     and a file whose change Drive never sent keep their notes until the next import ends (at most a week, plus the
-    runs the import and its sweep take; changing the selectors starts the import at once). A failed read is retried when
-    the file next appears in a listing, which is the weekly import, or when it changes. A shared drive or folder the
+    runs the import and its sweep take; changing the selectors starts the import at once). A failed read is retried on
+    any run in the `changes` phase that has reads left after the feed is drained or stopped: it looks up to that many
+    notes stored under a `failed:` version (least recently tried first, one query), asks Drive for each file, removes
+    the note of a file that is gone, trashed, or no longer selected (within the removal cap), and reads the others
+    again. A file whose read failed in the same run waits for the next. During an import, a failed read waits for the
+    import to reach `changes`, or for the file to change. A shared drive or folder the
     owner lost access to makes its listing fail with a 404, so the row shows the error until the selectors change.
     A refresh token Google rejects (`invalid_grant`) puts the row in `signin` with a message asking the owner to sign
     in again. While the Google Cloud OAuth app is in Testing status, Google expires refresh tokens after 7 days;
