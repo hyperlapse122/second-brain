@@ -142,6 +142,17 @@ describe("M365Tokens", () => {
     await expect(refused.graph()).rejects.toBeInstanceOf(SigninRequiredError);
   });
 
+  it("leaves a narrower token another run stored to the next refresh instead of asking to sign in", async () => {
+    const s = store({ tokens: { ...stale, expiresAt: 10_000_000, scope: "User.Read Mail.Read" } });
+    const fetchImpl = vi.fn(async () => {
+      // A run still asking for the narrower scope stores its token while this one's wider refresh is in flight.
+      await s.patch(() => serializeM365Secret({ tokens: { refreshToken: "rW", accessToken: "aW", expiresAt: 9e12, scope: "User.Read Mail.Read" } }));
+      return new Response(JSON.stringify({ access_token: "aL", expires_in: 3600, scope: GRANTED }));
+    }) as unknown as typeof fetch;
+    const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 5000, fetchImpl });
+    expect(await tokens.graph()).toBe("aW");
+  });
+
   it("asks to sign in when there are no tokens or the refresh is refused", async () => {
     const none = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: {}, patch: store({}).patch, now: () => 0 });
     await expect(none.graph()).rejects.toBeInstanceOf(SigninRequiredError);

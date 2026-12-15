@@ -163,8 +163,9 @@ export class M365Tokens {
     );
     this.secret = stored;
     if (!stored.tokens) throw new SigninRequiredError();
-    // Entra issued a token without a scope the row needs: only a new login can ask the account to consent to it.
-    if (!coversScopes(stored.tokens.scope, M365_SCOPES.graph)) throw new SigninRequiredError("Microsoft 365 권한이 부족합니다. 메일과 Teams 채팅을 함께 읽도록 다시 로그인하세요.");
+    // Entra issued this run a token without a scope the row needs: only a new login can ask the account to consent to it.
+    // A token another run stored is not judged here; if it lacks a scope, the next call refreshes again.
+    if (stored.tokens.accessToken === next.accessToken && !coversScopes(next.scope, M365_SCOPES.graph)) throw new SigninRequiredError("Microsoft 365 권한이 부족합니다. 메일과 Teams 채팅을 함께 읽도록 다시 로그인하세요.");
     return stored.tokens.accessToken;
   }
 

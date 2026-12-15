@@ -37,6 +37,8 @@ export const LINK_PROVENANCES = ["explicit", "inferred"] as const;
 
 export const INTEGRATION_PROVIDERS = ["notion", "ical", "imap", "m365"] as const;
 export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
+/** Every note `source` an integration writes. A Microsoft 365 row writes `m365` for mail and `teams` for chats. */
+export const INTEGRATION_NOTE_SOURCES = [...INTEGRATION_PROVIDERS, "teams"] as const;
 /** The provider that signs in through Microsoft Entra. One sign-in feeds every Microsoft source on its row: mail and Teams chats. */
 export const isM365Provider = (provider: string): provider is "m365" => provider === "m365";
 /** The providers whose rows carry a Teams chat policy. */

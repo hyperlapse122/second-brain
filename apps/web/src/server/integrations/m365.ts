@@ -134,10 +134,16 @@ const PARTS = [
   { key: "chat", source: "teams", sync: syncChats },
 ] as const;
 
-const cursorPart = (cursor: Record<string, unknown>, key: string): Record<string, unknown> => {
-  const part = cursor[key];
-  return part && typeof part === "object" && !Array.isArray(part) ? (part as Record<string, unknown>) : {};
-};
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The stored cursor split by part. A cursor with no part keys is a mail cursor from before mail and chats shared a
+ * row (or one that code from then wrote back), so mail resumes where it was instead of reading days again.
+ */
+function splitCursor(cursor: Record<string, unknown>): Record<string, Record<string, unknown>> {
+  const split = PARTS.some(({ key }) => isRecord(cursor[key]));
+  return Object.fromEntries(PARTS.map(({ key }) => [key, split ? (isRecord(cursor[key]) ? cursor[key] : {}) : key === "mail" ? cursor : {}]));
+}
 
 export const provider: Provider = {
   needsSignin: true,
@@ -156,15 +162,15 @@ export const provider: Provider = {
    * saved, and the run then fails with the first error, a lost sign-in first, so the row shows what the owner must do.
    */
   async sync(ctx) {
-    const cursor: Record<string, unknown> = {};
-    for (const { key } of PARTS) cursor[key] = cursorPart(ctx.cursor, key);
+    const start = splitCursor(ctx.cursor);
+    const cursor: Record<string, unknown> = { ...start };
     const tally = { created: 0, updated: 0, removed: 0 };
     const errors: unknown[] = [];
     for (const part of PARTS) {
       try {
         const outcome = await part.sync({
           ...ctx,
-          cursor: cursorPart(ctx.cursor, part.key),
+          cursor: start[part.key] ?? {},
           mirror: ctx.mirror.forSource(part.source),
           // A part that fails keeps the position it saved last, as a failed single-source run would.
           saveCursor: (next) => {

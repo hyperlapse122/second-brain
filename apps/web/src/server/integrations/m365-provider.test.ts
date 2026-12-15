@@ -82,3 +82,18 @@ describe("one Microsoft 365 sign-in feeding mail and Teams chats", () => {
     await expect(run({ cursor: {} }).outcome).rejects.toBeInstanceOf(SigninRequiredError);
   });
 });
+
+describe("a cursor from before mail and chats shared a row", () => {
+  it("resumes mail where the flat cursor left it and starts chats fresh", async () => {
+    graph("empty");
+    let chatCursor: unknown;
+    chats.run = async (ctx) => {
+      chatCursor = (ctx as { cursor: unknown }).cursor;
+      return { cursor: { since: "2026-12-01T00:00:00.000Z", chats: {} }, created: 0, updated: 0, removed: 0 };
+    };
+    const flat = { since: "2026-12-01T12:00:00Z", atSince: ["x"], ids: "immutable" };
+    const outcome = await run({ cursor: { ...flat } }).outcome;
+    expect(outcome.cursor.mail).toEqual(flat);
+    expect(chatCursor).toEqual({});
+  });
+});
