@@ -48,11 +48,15 @@ export type GetPage = <T>(url: string) => Promise<Page<T>>;
 
 /**
  * Where the chat walk stands. `since` is the newest last-message time every chat has been handled up to; `chats` holds
- * the chats handled further than that, each with the newest `lastModifiedDateTime` already mirrored.
+ * the chats handled further than that, each with the newest `lastModifiedDateTime` already mirrored. `cut` names the
+ * chats a run left halfway through their changed days: they stay candidates whatever their preview time says, until
+ * a run reads their last day (or Graph says the chat is gone or refused). The `since` cleanup keeps the mark of one
+ * still cut, as when its last answer came back empty, because that mark is where its unread changes start.
  */
 export interface TeamsCursor {
   since: string;
   chats: Record<string, string>;
+  cut?: string[];
 }
 
 const isTime = (v: unknown): v is string => typeof v === "string" && Number.isFinite(Date.parse(v));
@@ -60,7 +64,8 @@ const isTime = (v: unknown): v is string => typeof v === "string" && Number.isFi
 export function readTeamsCursor(raw: Record<string, unknown>, now: number): TeamsCursor {
   const since = isTime(raw.since) ? raw.since : new Date(now - FIRST_RUN_LOOKBACK_DAYS * DAY_MS).toISOString();
   const stored = raw.chats && typeof raw.chats === "object" ? (raw.chats as Record<string, unknown>) : {};
-  return { since, chats: Object.fromEntries(Object.entries(stored).filter((e): e is [string, string] => isTime(e[1]))) };
+  const cut = Array.isArray(raw.cut) ? raw.cut.filter((id): id is string => typeof id === "string") : [];
+  return { since, chats: Object.fromEntries(Object.entries(stored).filter((e): e is [string, string] => isTime(e[1]))), ...(cut.length > 0 ? { cut } : {}) };
 }
 
 const query = (params: Array<[string, string]>) => params.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
@@ -72,6 +77,9 @@ export const chatsUrl = () =>
     ["$orderby", "lastMessagePreview/createdDateTime desc"],
     ["$top", "50"],
   ])}`;
+
+/** One chat with its members and last message, for a chat the walk no longer reaches. */
+export const chatUrl = (chatId: string) => `${GRAPH}/me/chats/${encodeURIComponent(chatId)}?${query([["$expand", "lastMessagePreview,members"]])}`;
 
 const messagesUrl = (chatId: string, orderBy: "lastModifiedDateTime" | "createdDateTime", filter: string) =>
   `${GRAPH}/chats/${encodeURIComponent(chatId)}/messages?${query([
@@ -133,6 +141,24 @@ export async function listChanged(chatId: string, mark: string, getPage: GetPage
 /** The Seoul days the given messages were written on, oldest first. */
 export const changedDays = (messages: readonly GraphChatMessage[]): string[] =>
   [...new Set(messages.map((m) => Date.parse(m.createdDateTime)).filter(Number.isFinite).map(seoulDate))].sort();
+
+/**
+ * The Seoul days of the given changed messages, each with its latest change, ordered by that change (oldest first). A
+ * run that reads only the first few days can then move the chat's mark to the last of them: a later day has a later
+ * change, so it stays after the mark.
+ */
+export function changedDaysByChange(messages: readonly GraphChatMessage[]): Array<{ day: string; changedAt: string }> {
+  const latest = new Map<string, string>();
+  for (const m of messages) {
+    const created = Date.parse(m.createdDateTime);
+    if (!Number.isFinite(created)) continue;
+    const day = seoulDate(created);
+    const at = m.lastModifiedDateTime ?? m.createdDateTime;
+    const prior = latest.get(day);
+    if (prior === undefined || Date.parse(at) > Date.parse(prior)) latest.set(day, at);
+  }
+  return [...latest].map(([day, changedAt]) => ({ day, changedAt })).sort((a, b) => Date.parse(a.changedAt) - Date.parse(b.changedAt));
+}
 
 /** Every message a chat holds for one Seoul day, newest page first. */
 export async function listDay(chatId: string, day: string, getPage: GetPage): Promise<GraphChatMessage[]> {

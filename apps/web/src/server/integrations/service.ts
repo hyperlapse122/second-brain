@@ -8,6 +8,8 @@ import { assertFullAccess, resolveWorkspace, type Access } from "../domain/acces
 import { decryptString, encryptString } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
 import { SigninRequiredError } from "./oauth.ts";
+import { D1_QUERY_LIMIT, queriesSpent } from "../db/query-budget.ts";
+import { QUERIES } from "./query-cost.ts";
 import { dueIntegrations } from "./due.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
@@ -174,6 +176,9 @@ async function runSync(id: string): Promise<SyncSummary & { error?: string }> {
   }
 }
 
+/** D1 queries kept out of the invocation's budget, for whatever the declared counts miss. */
+const SAFETY_MARGIN = 30;
+
 /**
  * Runs the due integrations one after another in this invocation. A separate invocation each (a Queue, a self-call,
  * `waitUntil`) would not reliably contain a crash: invocations of one Worker can share an isolate, and running out of
@@ -181,7 +186,29 @@ async function runSync(id: string): Promise<SyncSummary & { error?: string }> {
  */
 export async function syncDueIntegrations(limit = 5): Promise<number> {
   const rows = await dueIntegrations(db(), limit);
-  for (const { id } of rows) await runSync(id);
-  return rows.length;
+  // What the rows admitted so far may still spend, which the count of executed queries misses: a finished row's
+  // enrichment is still in flight, and a running row has not spent its worst case yet.
+  let committed = queriesSpent();
+  let ran = 0;
+  for (const { id, provider: name } of rows) {
+    let cost: number = QUERIES.run;
+    try {
+      cost += (await loadProvider(name)).maxQueries;
+    } catch {
+      // An unknown provider is a failed run, which `runSync` records on the row (and stamps it) like any other.
+    }
+    // D1 fails every query past its per-invocation limit, the write of a row's error status included. A row whose
+    // worst case does not fit is skipped, and a cheaper one after it may still run. A skipped row is not stamped, so
+    // it stays first in the due list for the next invocation.
+    const left = D1_QUERY_LIMIT - SAFETY_MARGIN - Math.max(queriesSpent(), committed);
+    if (left < cost) {
+      console.warn("integration skipped: not enough D1 queries left in this invocation", id, name, { left, needed: cost });
+      continue;
+    }
+    committed = Math.max(queriesSpent(), committed) + cost;
+    await runSync(id);
+    ran++;
+  }
+  return ran;
 }
 

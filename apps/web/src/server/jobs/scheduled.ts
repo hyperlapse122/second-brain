@@ -1,3 +1,4 @@
+import { withQueryBudget } from "../db/query-budget.ts";
 import { CRON } from "../../shared/cron.ts";
 import { enrichPending } from "../domain/enrich.ts";
 import { syncDueIntegrations } from "../integrations/service.ts";
@@ -13,7 +14,11 @@ async function step(name: string, job: () => Promise<unknown>): Promise<void> {
   }
 }
 
-export async function runScheduled(cron: string, at: number): Promise<void> {
+export function runScheduled(cron: string, at: number): Promise<void> {
+  return withQueryBudget(() => run(cron, at));
+}
+
+async function run(cron: string, at: number): Promise<void> {
   switch (cron) {
     case CRON.frequent:
       await step("reminders", () => sendDueReminders(at));

@@ -57,6 +57,11 @@ export interface MailSource {
 export type SourceContext = Pick<SyncContext, "integration" | "secret" | "config" | "patchSecret">;
 
 export interface Provider {
+  /**
+   * The most D1 queries one `sync` can spend, counted from its code (see `query-cost.ts`). The cron starts a row only
+   * when this and `QUERIES.run` still fit in the invocation's budget; `query-cost.test.ts` runs each provider at its worst.
+   */
+  maxQueries: number;
   parseConfig(raw: unknown): Record<string, unknown>;
   validate(secret: string, config: Record<string, unknown>): Promise<{ label: string }>;
   sync(ctx: SyncContext): Promise<SyncOutcome>;

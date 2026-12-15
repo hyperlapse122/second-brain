@@ -7,10 +7,17 @@ import { SigninRequiredError } from "./oauth.ts";
 import { IDS_PER_QUERY } from "./types.ts";
 
 const ai = vi.hoisted(() => ({ toMarkdown: async (files: Array<{ name: string }>) => files.map((f) => ({ name: f.name, format: "markdown", data: `# ${f.name}\n\n| item | cost |\n| --- | --- |\n| tools | 10 |` })) }));
-vi.mock("cloudflare:workers", () => ({ env: { AI: ai, GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "csecret", ENCRYPTION_KEY: "k" } }));
-vi.mock("../domain/notes.ts", () => ({ MAX_CONTENT_CHARS: 100_000 }));
+const database = vi.hoisted(() => ({ current: undefined as unknown }));
+vi.mock("cloudflare:workers", () => ({ env: { AI: ai, GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "csecret", ENCRYPTION_KEY: "k" }, waitUntil: () => undefined }));
+vi.mock("../db/client.ts", () => ({ db: () => database.current }));
+vi.mock("../domain/enrich.ts", () => ({ enrichNote: async () => undefined }));
 
-const { fingerprintOf, syncDrive, versionOf } = await import("./google.ts");
+const { fingerprintOf, provider, syncDrive, versionOf } = await import("./google.ts");
+const { Mirror } = await import("./mirror.ts");
+const { queriesSpent, withQueryBudget } = await import("../db/query-budget.ts");
+const { integrations, workspaces } = await import("../db/schema.ts");
+const { testDb } = await import("../db/test-sqlite.ts");
+const { QUERIES } = await import("./query-cost.ts");
 const { Selector } = await import("./google-selector.ts");
 const { DriveError } = await import("./google-drive.ts");
 const { NetworkError } = await import("./oauth.ts");
@@ -255,7 +262,7 @@ interface Store {
   cursor: Record<string, unknown>;
 }
 
-function context(store: Store, mirror: FakeMirror, sources: DriveSource[], { now = NOW, login = secret, email }: { now?: number; login?: string; email?: string } = {}): DriveContext {
+function context(store: Store, mirror: DriveMirror, sources: DriveSource[], { now = NOW, login = secret, email }: { now?: number; login?: string; email?: string } = {}): DriveContext {
   return {
     integration: { id: "int_1", workspaceId: "ws_1" } as Integration,
     secret: login,
@@ -271,7 +278,7 @@ function context(store: Store, mirror: FakeMirror, sources: DriveSource[], { now
 const noChanges: Pages["changes"] = { "100": { changes: [], newStartPageToken: "100" } };
 const exports = { "doc-roadmap-0000": "# Roadmap\n\nShip it.", "slides-kickoff-00": "Kickoff slides", "sheet-budget-0000": "xlsx-bytes", "doc-moved-in-0000": "Moved in text", "doc-nested-in-0000": "Nested text" };
 
-async function run(store: Store, mirror: FakeMirror, sources: DriveSource[], options?: Parameters<typeof context>[3]) {
+async function run(store: Store, mirror: DriveMirror, sources: DriveSource[], options?: Parameters<typeof context>[3]) {
   const outcome = await syncDrive(context(store, mirror, sources, options));
   store.cursor = outcome.cursor;
   return outcome;
@@ -1265,5 +1272,56 @@ describe("a lost sign-in", () => {
     const failed = await syncDrive(context({ cursor: {} }, fakeMirror(), SOURCES, { login: expired })).catch((e: unknown) => e);
 
     expect(failed).toBeInstanceOf(SigninRequiredError);
+  });
+});
+
+describe("D1 queries against the declared worst case", () => {
+  /** The real mirror on a real schema, which counts every statement the run sends to D1. */
+  async function realMirror() {
+    const store = testDb();
+    database.current = store.db;
+    await store.db.insert(workspaces).values({ id: "ws_1", slug: "w", name: "W" });
+    await store.db.insert(integrations).values({ id: "int_1", provider: "google", name: "Drive", workspaceId: "ws_1", secretEnc: "", status: "active", config: {}, cursor: {} });
+    return new Mirror({ id: "int_1", provider: "google", workspaceId: "ws_1", containerId: null });
+  }
+
+  /** What `job` spent, plus the enrichment each note it wrote schedules later in the same invocation. */
+  const spentBy = (job: () => Promise<{ created: number; updated: number }>) =>
+    withQueryBudget(async () => {
+      const outcome = await job();
+      return queriesSpent() + QUERIES.enrichment * (outcome.created + outcome.updated);
+    });
+
+  it("a run that reads the most files it may stays within maxQueries", async () => {
+    const world = newWorld();
+    world.files.clear();
+    for (let i = 0; i < 12; i++) addFile(world, sharedDoc(`shared-doc-${String(i).padStart(4, "0")}`));
+    drive({ changes: noChanges, exports: {} }, world);
+    const mirror = await realMirror();
+    const store: Store = { cursor: {} };
+
+    const spent = await spentBy(async () => {
+      const outcome = await run(store, mirror, [{ kind: "shared" }]);
+      expect(outcome.created).toBe(10);
+      return outcome;
+    });
+    expect(spent).toBeLessThanOrEqual(provider.maxQueries);
+  });
+
+  it("a run that removes the most files it may stays within maxQueries", async () => {
+    const feed: NonNullable<Pages["changes"]> = { ...noChanges };
+    drive({ changes: feed, exports }, newWorld());
+    const mirror = await realMirror();
+    const store: Store = { cursor: {} };
+    await run(store, mirror, SOURCES);
+    for (let i = 0; i < 20; i++) await mirror.upsert({ externalId: `stale-${i}`, version: "v", title: `Stale ${i}`, content: "x" }, NOW - 10_000);
+    feed["100"] = { changes: Array.from({ length: 20 }, (_, i) => ({ changeType: "file", fileId: `stale-${i}`, removed: true, time: at(i) })), newStartPageToken: "101" };
+
+    const spent = await spentBy(async () => {
+      const outcome = await run(store, mirror, SOURCES, { now: NOW + 1000 });
+      expect(outcome.removed).toBe(15);
+      return outcome;
+    });
+    expect(spent).toBeLessThanOrEqual(provider.maxQueries);
   });
 });

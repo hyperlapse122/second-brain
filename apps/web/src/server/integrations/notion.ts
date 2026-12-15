@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { blocksToMarkdown, pageTitle, type NotionBlock } from "./notion-blocks.ts";
+import { itemsAndRemovals, QUERIES } from "./query-cost.ts";
 import { MAX_ITEMS_PER_RUN, timeoutSignal, type Provider } from "./types.ts";
 
 const API = "https://api.notion.com/v1";
@@ -56,6 +57,9 @@ async function fetchBlocks(token: string, id: string, budget: { left: number }, 
 }
 
 export const provider: Provider = {
+  // `Mirror.all`, then the capped items and removals.
+  maxQueries: QUERIES.read + itemsAndRemovals(MAX_REMOVALS_PER_RUN),
+
   parseConfig: (raw) => z.object({}).passthrough().parse(raw ?? {}),
 
   async validate(token) {
@@ -86,8 +90,9 @@ export const provider: Provider = {
     let created = 0;
     let updated = 0;
     let removed = 0;
+    let written = 0;
     for (const page of seen.values()) {
-      if (created + updated >= MAX_ITEMS_PER_RUN) break;
+      if (written >= MAX_ITEMS_PER_RUN) break;
       if (known.get(page.id)?.version === page.last_edited_time) continue;
       const blocks = await fetchBlocks(secret, page.id, { left: BLOCK_REQUESTS_PER_PAGE });
       const title = pageTitle(page.properties) || "Untitled";
@@ -103,6 +108,8 @@ export const provider: Provider = {
         },
         now,
       );
+      // A tombstone costs queries too, so it counts toward the cap like a write.
+      written++;
       if (result === "created") created++;
       else if (result === "updated") updated++;
     }

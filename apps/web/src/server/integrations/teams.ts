@@ -6,7 +6,7 @@ import { decisionModel, llmSummarizer } from "./mail/context.ts";
 import { summarizeMail } from "./mail/summary.ts";
 import type { MirrorResult } from "./mirror.ts";
 import { itemProgress } from "./progress.ts";
-import { buildTeamsNote, changedDays, dayTranscript, listCandidates, listChanged, listDay, noteTags, noteTitle, readTeamsCursor, triageContext, type GetPage, type GraphChatMessage, type TeamsCursor } from "./teams-graph.ts";
+import { buildTeamsNote, changedDaysByChange, chatUrl, dayTranscript, listCandidates, listChanged, listDay, noteTags, noteTitle, readTeamsCursor, triageContext, type GetPage, type GraphChat, type GraphChatMessage, type TeamsCursor } from "./teams-graph.ts";
 import { triageChat } from "./teams-triage.ts";
 import { MAX_ITEMS_PER_RUN, type SyncContext, type SyncOutcome } from "./types.ts";
 
@@ -31,7 +31,28 @@ export async function syncChats({ config: rawConfig, secret, cursor: rawCursor, 
   const progress = itemProgress(rawCursor, saveCursor);
 
   let cursor: TeamsCursor = readTeamsCursor(rawCursor, now);
-  const { candidates, complete } = await listCandidates(cursor, getPage);
+  const walked = await listCandidates(cursor, getPage);
+  const { complete } = walked;
+  const candidates = [...walked.candidates];
+  const cut = new Set(cursor.cut ?? []);
+  // A chat cut short last run stays a candidate even when its marks have passed its newest message, and the walk may
+  // end before it. A chat that is gone (404) or refused has nothing left to read.
+  for (const id of cursor.cut ?? []) {
+    if (candidates.some((c) => c.chat.id === id)) continue;
+    try {
+      const chat = await client.json<GraphChat>(chatUrl(id));
+      if (chat) candidates.push({ chat, previewAt: Date.parse(chat.lastMessagePreview?.createdDateTime ?? "") || 0 });
+      else cut.delete(id);
+    } catch (error) {
+      if (!refusesChat(error)) throw error;
+      cut.delete(id);
+    }
+  }
+  candidates.sort((a, b) => a.previewAt - b.previewAt);
+  const withCut = (next: TeamsCursor): TeamsCursor => {
+    const { cut: _old, ...rest } = next;
+    return cut.size > 0 ? { ...rest, cut: [...cut] } : rest;
+  };
   if (!complete) console.error("teams sync: more active chats than one run walks; the oldest wait for a later run");
 
   const tally: Record<"created" | "updated" | "removed", number> = { created: 0, updated: 0, removed: 0 };
@@ -45,10 +66,14 @@ export async function syncChats({ config: rawConfig, secret, cursor: rawCursor, 
     }
     const mark = cursor.chats[chat.id] ?? cursor.since;
     let changedMessages: GraphChatMessage[] = [];
+    let cutMark: string | null = null;
     try {
       const changed = await listChanged(chat.id, mark, getPage);
       if (changed.truncated) console.error("teams sync: a chat changed more than one run reads; its oldest changes are not mirrored", chat.id);
-      for (const day of changedDays(changed.messages)) {
+      const changedDays = changedDaysByChange(changed.messages);
+      // The cap holds inside a chat too: a chat with more changed days than the run has left is read as far as it goes.
+      const todo = changedDays.slice(0, MAX_ITEMS_PER_RUN - days);
+      for (const { day } of todo) {
         days++;
         const externalId = `teams:${chat.id}:${day}`;
         const result = await progress.run({ ...cursor }, externalId, async (): Promise<MirrorResult | "removed" | null> => {
@@ -85,19 +110,35 @@ export async function syncChats({ config: rawConfig, secret, cursor: rawCursor, 
         if (result === "created" || result === "updated" || result === "removed") tally[result]++;
       }
       // Only a chat read to the end moves past its changes; a refusal halfway leaves the rest for the preview mark.
+      if (todo.length < changedDays.length) {
+        // The mark stops at the last day read, so the days left are listed again next run, and the run's `since` stays put.
+        // Graph's `gt` filter would drop an unread day whose change time equals the last read one, so only then does
+        // the mark step back a millisecond; stepping back always would re-read the last day and cost a slot every run.
+        const last = todo[todo.length - 1]!.changedAt;
+        const tied = Date.parse(changedDays[todo.length]!.changedAt) === Date.parse(last);
+        cutMark = tied ? new Date(Date.parse(last) - 1).toISOString() : last;
+        cut.add(chat.id);
+        handledAll = false;
+      } else if (changedDays.length > 0) {
+        // Every changed day was read. An empty answer (a lagging replica) proves nothing, so it leaves a cut chat cut, mark and all.
+        cut.delete(chat.id);
+      } else if (cut.has(chat.id)) {
+        cutMark = mark;
+      }
       changedMessages = changed.messages;
     } catch (error) {
       if (!refusesChat(error)) throw error;
+      cut.delete(chat.id);
       console.error("teams sync: Graph refuses to read a chat; skipping it", chat.id, error instanceof Error ? error.message : error);
     }
     // The preview time is in the mark too, so a chat whose changes read back empty still leaves the candidates.
-    const next = changedMessages.reduce((m, msg) => latestTime(m, msg.lastModifiedDateTime), latestTime(mark, new Date(previewAt).toISOString()));
-    cursor = { ...cursor, chats: { ...cursor.chats, [chat.id]: next } };
+    const next = cutMark ? latestTime(mark, cutMark) : changedMessages.reduce((m, msg) => latestTime(m, msg.lastModifiedDateTime), latestTime(mark, new Date(previewAt).toISOString()));
+    cursor = withCut({ ...cursor, chats: { ...cursor.chats, [chat.id]: next } });
   }
 
   if (handledAll && candidates.length > 0) {
     const since = new Date(Math.max(...candidates.map((c) => c.previewAt))).toISOString();
-    cursor = { since, chats: Object.fromEntries(Object.entries(cursor.chats).filter(([, mark]) => Date.parse(mark) > Date.parse(since))) };
+    cursor = withCut({ since, chats: Object.fromEntries(Object.entries(cursor.chats).filter(([id, mark]) => cut.has(id) || Date.parse(mark) > Date.parse(since))) });
   }
-  return { cursor: { ...cursor }, ...tally };
+  return { cursor: { ...withCut(cursor) }, ...tally };
 }

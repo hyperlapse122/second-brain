@@ -102,6 +102,7 @@ export async function syncCalendar(ctx: SyncContext, deps: { hasOutlookIcal: (wo
   let created = 0;
   let updated = 0;
   let removed = 0;
+  let written = 0;
 
   // A window cut short by the page cap would make every unread event look gone.
   if (complete) {
@@ -112,9 +113,11 @@ export async function syncCalendar(ctx: SyncContext, deps: { hasOutlookIcal: (wo
     }
   }
   for (const o of live) {
-    if (created + updated >= MAX_ITEMS_PER_RUN) break;
+    if (written >= MAX_ITEMS_PER_RUN) break;
     if (known.get(o.externalId)?.version === o.version) continue;
     const result = await mirror.upsert({ externalId: o.externalId, version: o.version, title: o.title, content: o.content, kind: "meeting", dueAt: o.startMs, tags: ["calendar"], externalUrl: o.url }, now);
+    // A tombstone costs queries too, so it counts toward the cap like a write.
+    written++;
     if (result === "created") created++;
     else if (result === "updated") updated++;
   }
