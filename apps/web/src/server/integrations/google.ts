@@ -246,7 +246,7 @@ async function scanListing(run: Run, listing: DriveListing, pageToken: string | 
   const page = await run.drive.listFiles(listing, pageToken, PAGE_SIZE).catch((error: unknown) => {
     if (pageToken && rejectsPageToken(error)) return "restart" as const;
     // Someone who can open a folder in a shared drive without being a member of the drive cannot list the drive's corpus.
-    if (notFound(error) && asOutsider) return "outsider" as const;
+    if (asOutsider && !pageToken && error instanceof DriveError && (error.status === 404 || (error.status === 403 && !endsRun(error)))) return "outsider" as const;
     // The folder or shared drive is gone or no longer shared: nothing to list, and the sweep asks Drive about each of its notes.
     if (notFound(error) && listing.kind !== "shared") return { files: [], nextPageToken: undefined };
     throw error;
@@ -312,22 +312,33 @@ async function stillSelected(run: Run, id: string): Promise<boolean> {
 async function retryFailedReads(run: Run, position: Record<string, unknown>): Promise<void> {
   if (run.readsLeft === 0) return;
   const failed = await run.ctx.mirror.versionsStartingWith(FAILED_MARK, run.readsLeft + run.failedNow.size);
+  const unsettled: string[] = [];
+  try {
+    await retryEach(run, failed, unsettled, position);
+  } finally {
+    // One Drive could not settle goes to the back of the line, so it cannot hold the others up.
+    if (unsettled.length) await run.ctx.mirror.touch(unsettled, run.ctx.now);
+  }
+}
+
+async function retryEach(run: Run, failed: Known, unsettled: string[], position: Record<string, unknown>): Promise<void> {
   for (const id of failed.keys()) {
     if (run.failedNow.has(id)) continue;
     if (run.readsLeft === 0) return;
     const file = await fetchFile(run, id);
     const match = file === undefined ? "unknown" : file ? await run.selector.matches(file) : "no";
-    // One Drive could not settle goes to the back of the line, so it cannot hold the others up.
-    if (match === "unknown") await run.ctx.mirror.touch([id], run.ctx.now);
+    if (match === "unknown") unsettled.push(id);
     else if ((match === "no" || !file ? await dropNote(run, id, failed) : await mirrorFile(run, file!, failed, position)) === "deferred") return;
   }
 }
 
-/** The retries are extra work: a failure there ends them, never the run whose feed work already succeeded. */
+/** The retries are extra work: any failure there but a lost sign-in ends them, never the run whose feed work already succeeded. */
 async function retryQuietly(run: Run, position: Record<string, unknown>): Promise<void> {
   try {
     await retryFailedReads(run, position);
   } catch (error) {
+    // A lost sign-in still reaches the row, so it shows what the owner must do.
+    if (error instanceof SigninRequiredError) throw error;
     console.error("drive retry of failed reads stopped", error instanceof Error ? error.message : error);
   }
 }
@@ -371,7 +382,8 @@ async function applyFileChange(run: Run, change: DriveChange, known: Known, posi
   return mirrorFile(run, file, known, position);
 }
 
-const changeKey = (change: DriveChange) => change.fileId ?? change.driveId ?? "";
+/** A shared drive's root folder has the drive's id, so the kind of change is part of the key. */
+const changeKey = (change: DriveChange) => `${change.changeType}:${change.fileId ?? change.driveId ?? ""}`;
 
 /**
  * Whether this very entry was applied before: Drive keeps one entry per file, so the same key at the same time is the
@@ -403,7 +415,8 @@ async function changesStep(run: Run, cursor: CursorIn<"changes">): Promise<Step>
   const todo = page.changes.filter((change) => !wasApplied(change, cursor.applied));
   const known = await run.ctx.mirror.versions(todo.flatMap((c) => (c.changeType === "file" && c.fileId ? [c.fileId] : [])));
   let rescan = cursor.rescan;
-  let applied = cursor.applied;
+  // Only entries still on this page can be skipped again, so the map never outgrows one page.
+  let applied: Applied | undefined = Object.fromEntries(page.changes.filter((c) => wasApplied(c, cursor.applied)).map((c) => [changeKey(c), c.time]));
   for (const change of todo) {
     const wanted = await rescanFor(run, change);
     // A change this run cannot place yet, or one past its budget, waits where it is; what came before it is done.

@@ -138,13 +138,15 @@ interface World {
   listFailure?: ReturnType<typeof failure>;
   /** Shared drives the owner can open folders of without being a member: their corpus answers 404, their folders list under `user`. */
   outsiderOf: Set<string>;
+  /** What a shared drive's corpus answers an outsider. */
+  outsiderStatus: 403 | 404;
 }
 
 function newWorld(): World {
   const files = new Map<string, Json>();
   const seed = [...fixture<{ files: Json[] }>("files-page-1").files, ...fixture<{ files: Json[] }>("files-page-2").files, ...fixture<Json[]>("folders")];
   for (const file of seed) files.set(file.id as string, file);
-  return { files, hidden: new Set(), pageLimit: 1000, rejectPageTokens: false, outsiderOf: new Set() };
+  return { files, hidden: new Set(), pageLimit: 1000, rejectPageTokens: false, outsiderOf: new Set(), outsiderStatus: 404 };
 }
 
 const DOC = "application/vnd.google-apps.document";
@@ -184,7 +186,10 @@ function drive(pages: Pages, world = newWorld()) {
       if (pages.offline === "list") throw new TypeError("fetch failed");
       listings.push({ q: q.get("q") ?? "", corpora: q.get("corpora"), driveId: q.get("driveId"), pageToken: q.get("pageToken") });
       if (world.listFailure) return Response.json(world.listFailure.__failure__, { status: world.listFailure.status });
-      if (q.get("corpora") === "drive" && world.outsiderOf.has(q.get("driveId")!)) return Response.json(failure(404, "notFound").__failure__, { status: 404 });
+      if (q.get("corpora") === "drive" && world.outsiderOf.has(q.get("driveId")!)) {
+        const status = world.outsiderStatus;
+        return Response.json(failure(status, status === 403 ? "teamDriveMembershipRequired" : "notFound").__failure__, { status });
+      }
       if (q.get("pageToken") && world.rejectPageTokens) return Response.json(failure(400, "invalid", "pageToken").__failure__, { status: 400 });
       return Response.json(partial(listPage(world, q), q.get("fields")));
     }
@@ -669,10 +674,11 @@ describe("a selected folder inside a shared drive", () => {
     expect(lookups).toEqual([FOLDER]);
   });
 
-  it("lists it as the owner's own when the owner may open the folder but is not a member of its drive", async () => {
+  it.each([404, 403] as const)("lists it as the owner's own when the owner may open the folder but is not a member of its drive (%i)", async (status) => {
     const world = newWorld();
     seed(world);
     world.outsiderOf.add(SHARED_DRIVE);
+    world.outsiderStatus = status;
     const { listings } = drive({ changes: noChanges, exports: { "sd-doc-top-000001": "Top text", "sd-doc-inner-0001": "Inner text" } }, world);
     const mirror = fakeMirror();
     const store: Store = { cursor: {} };
@@ -859,7 +865,7 @@ describe("removing many notes", () => {
     withStale(mirror, 20);
 
     expect(await run(store, mirror, SOURCES, { now: NOW + 1000 })).toMatchObject({ removed: 15 });
-    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "100", applied: expect.objectContaining({ "stale-0": at(0), "stale-14": at(14) }) });
+    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "100", applied: expect.objectContaining({ "file:stale-0": at(0), "file:stale-14": at(14) }) });
     expect(await run(store, mirror, SOURCES, { now: NOW + 2000 })).toMatchObject({ removed: 5 });
     expect(store.cursor).toEqual(followingFrom("101"));
   });
@@ -939,7 +945,7 @@ describe("walking a file's folders", () => {
     expect(first.removed).toBe(0);
     expect(mirror.notes.has("pdf-contract-0000")).toBe(true);
     expect(lookups).toHaveLength(100);
-    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "100", applied: expect.objectContaining({ "noise-0": at(0), "noise-49": at(49) }) });
+    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "100", applied: expect.objectContaining({ "file:noise-0": at(0), "file:noise-49": at(49) }) });
 
     await run(store, mirror, ROOT_ONLY, { now: NOW + 2000 });
 
@@ -1095,6 +1101,19 @@ describe("a file that cannot be read", () => {
 
       expect(outcome.cursor).toMatchObject({ phase: "changes" });
       expect(mirror.notes.get(ROADMAP)!.version).toMatch(/^failed:1:/);
+    });
+
+    it("still asks the owner to sign in again when the sign-in is lost during a retry", async () => {
+      const { world, mirror, store } = await failedRoadmap();
+      drive({ changes: noChanges, exports }, world);
+      const realFetch = globalThis.fetch;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) =>
+        new URL(String(input)).pathname === `/drive/v3/files/${ROADMAP}` ? new Response("{}", { status: 401 }) : realFetch(input, init),
+      );
+
+      const failed = await run(store, mirror, SOURCES, { now: NOW + 60_000 }).catch((e: unknown) => e);
+
+      expect(failed).toBeInstanceOf(SigninRequiredError);
     });
 
     it("sends a failed read Drive cannot settle to the back of the line, so the others still get their turn", async () => {
