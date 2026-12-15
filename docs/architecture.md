@@ -34,6 +34,27 @@ Building a Second Brain method:
     same thread. The Ask page lists recent conversations (newest 50, titled by the first question) and deletes one with
     its transcript. A pending approval does not survive: the stored turn drops its unanswered tool call (a transcript
     that still ends that way shows 중단됨), and a reply still streaming is not rejoined. MCP `ask` is ephemeral.
+  - **Dreaming.** The nightly cron (`30 18 * * *` UTC, 03:30 KST) looks for fixes and queues them in
+    `dream_proposals`. It changes no note: the owner applies, dismisses, or reverts each proposal at `/dreams`
+    (`resolveDreamProposalFn`, MCP `resolve_proposal`). Three kinds exist. Each has one entry in the registry in
+    `server/domain/dreams/kinds.ts` that owns its apply and revert, so no other file switches on the kind.
+    - **merge** and **supersede** come from the inferred `relates_to` and `duplicate_of` links with weight 0.85 or more.
+      Per night, at most 10 pairs go to the smart model, one call each, with each note cut to 6,000 characters. A
+      verdict of `duplicate` proposes merging into the older note (the model writes the merged text; the other note
+      goes to the trash and a `supersedes` link joins them). `supersedes` proposes deprecating the outdated note and
+      linking the pair. `distinct` stores nothing. The cursor (`settings` row `dream_cursor`, a link's creation time
+      plus its key, since one enrichment writes all its links in the same millisecond) moves past every link handled,
+      so a pair is judged once and a backlog drains over nights. A link whose reverse was created earlier is skipped.
+      A failing model call stops the run with the cursor before that pair. Mail, mirrors, and reviews never reach the
+      model, because a merge writes model text into a note.
+    - **retag** needs no model. Tags that differ only in `-`, `_`, or spaces are grouped, and the most used spelling
+      wins (ties: shortest, then alphabetical). A group that would rewrite more than 100 notes is skipped. Apply reads
+      the notes at that moment.
+    - **Queue.** `unique(workspace_id, key)` makes the pass idempotent: a rerun or a crash never duplicates a row, and
+      a dismissed proposal is never proposed again. `basis` holds the note versions the proposal read; apply marks
+      the row `stale` and changes nothing when any differs. `applied` holds the versions apply wrote; revert uses
+      `undoNote` and refuses when a note changed since. A status moves only by a conditional update, so applying twice
+      does nothing the second time. One push, "정리 제안 N건", goes out only on nights that queued something.
 - **Weekly Review.** A cron job writes a review note for each active workspace. The review covers:
   - inbox items to process
   - overdue and upcoming tasks
@@ -316,6 +337,8 @@ notes(id, workspace_id → workspaces, container_id → containers NULL = inbox,
       version, created_at, updated_at, deleted_at NULL = live)
 notes_fts(title, content, summary)  — FTS5 trigram, external content = notes, kept by triggers
 note_versions(id, note_id, version, title, content, tags, status, container_id, reason, actor, created_at)
+dream_proposals(id, workspace_id → workspaces, key, change JSON: merge|supersede|retag, reason, basis JSON, applied JSON | NULL,
+                status: pending|applied|dismissed|reverted|stale, created_at, resolved_at) UNIQUE(workspace_id, key)
 links(source_id, target_id, type: relates_to|supersedes|duplicate_of|part_of|follows, provenance: explicit|inferred,
       weight, created_at) PK(source_id, target_id, type)
 access_tokens(id, name, token_hash UNIQUE, workspace_ids JSON | NULL = all, default_workspace_id,
