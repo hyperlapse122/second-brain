@@ -31,10 +31,14 @@ describe("m365 config", () => {
 });
 
 describe("one Microsoft sign-in", () => {
-  it("asks consent for the mailbox, the Teams chats, the Outlook calendar, Azure RMS, and the MIP sync service in one authorize request", () => {
+  it("asks consent for the mailbox, the Teams chats, the Outlook calendar, linked files, Azure RMS, and the MIP sync service in one authorize request", () => {
     expect(M365_SCOPES.login.split(" ")).toEqual(
-      expect.arrayContaining(["offline_access", "Mail.Read", "Chat.Read", "Calendars.Read", "https://aadrm.com/user_impersonation", "https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read"]),
+      expect.arrayContaining(["offline_access", "Mail.Read", "Chat.Read", "Calendars.Read", "Files.Read.All", "https://aadrm.com/user_impersonation", "https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read"]),
     );
+  });
+
+  it("keeps file access out of what redeem and refresh require, so a login from before it still syncs", () => {
+    for (const scope of [M365_SCOPES.redeem, M365_SCOPES.graph]) expect(scope).not.toContain("Files.Read");
   });
 
   it("redeems and refreshes for Graph alone, with both mail and chat permissions", () => {
@@ -133,6 +137,14 @@ describe("M365Tokens", () => {
     const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 5000, fetchImpl });
     expect(await tokens.graph()).toBe("aW");
     expect(s.read().tokens?.refreshToken).toBe("rW");
+  });
+
+  it("does not refresh a valid token only because it lacks file access", async () => {
+    const s = store({ tokens: { ...stale, expiresAt: 10_000_000, scope: "User.Read Mail.Read Chat.Read openid profile email" } });
+    const fetchImpl = tokenReply({});
+    const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 5000, fetchImpl });
+    expect(await tokens.graph()).toBe("a1");
+    expect(fetchImpl).not.toHaveBeenCalled();
   });
 
   it("widens a login from before mail and chats shared a row with a refresh, without a new sign-in", async () => {

@@ -57,12 +57,18 @@ const GRAPH_SCOPES = "User.Read Mail.Read Chat.Read";
 const CALENDAR_SCOPE = "Calendars.Read";
 
 /**
- * One authorize request asks consent for everything the row reads: Graph (mail, chats, and the calendar), Azure RMS,
- * and the MIP sync service.
+ * Read access to the OneDrive and SharePoint files notes link to. Only the authorize consent asks for it: a login from
+ * before it existed keeps syncing without it, and a read of a linked file tells the owner to sign in again.
+ */
+export const FILE_SCOPE = "Files.Read.All";
+
+/**
+ * One authorize request asks consent for everything the row reads: Graph (mail, chats, the calendar, and linked files),
+ * Azure RMS, and the MIP sync service.
  */
 export const M365_SCOPES = {
   /** What the authorize request asks consent for. */
-  login: `openid profile offline_access ${GRAPH_SCOPES} ${CALENDAR_SCOPE} https://aadrm.com/user_impersonation https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read`,
+  login: `openid profile offline_access ${GRAPH_SCOPES} ${CALENDAR_SCOPE} ${FILE_SCOPE} https://aadrm.com/user_impersonation https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read`,
   /**
    * What the code redemption asks for. Entra refuses a token request whose scopes span several resources, so it names
    * Graph alone; the consent the authorize step granted for other resources stays on the refresh token.
@@ -140,6 +146,11 @@ export class M365Tokens {
 
   constructor(private readonly deps: M365TokenDeps) {
     this.secret = deps.secret;
+  }
+
+  /** The scopes the stored access token was granted; empty when no token is stored. */
+  get grantedScope(): string {
+    return this.secret.tokens?.scope ?? "";
   }
 
   /**

@@ -24,4 +24,40 @@ describe("htmlToText", () => {
   it("strips tags and decodes common entities", () => {
     expect(htmlToText("<style>p{}</style><p>Hi &amp; bye</p><p>Line<br>two</p>")).toBe("Hi & bye\nLine\ntwo");
   });
+
+  const SHARE = "https://contoso.sharepoint.com/:w:/s/team/Eabc?e=xyz&d=1";
+
+  it("keeps the target of a link whose text is a file name", () => {
+    expect(htmlToText(`<p>See <a href="${SHARE.replace("&", "&amp;")}">budget.docx</a> today</p>`)).toBe(`See budget.docx (${SHARE}) today`);
+  });
+
+  it("keeps the target behind a button, with markup inside the link", () => {
+    expect(htmlToText(`<a class="btn" href='${SHARE}'><span>Open</span></a>`)).toBe(`Open (${SHARE})`);
+  });
+
+  it("leaves the text alone when it already is the URL", () => {
+    expect(htmlToText(`<a href="${SHARE}">${SHARE}</a>`)).toBe(SHARE);
+    expect(htmlToText(`<a href="https://example.com/a">example.com/a</a>`)).toBe("example.com/a");
+  });
+
+  it("writes the URL alone for a link with no visible text", () => {
+    expect(htmlToText(`<a href="${SHARE}"><img src="x.png"></a>`)).toBe(SHARE);
+  });
+
+  it("shows the real target of a Safe Links wrapper", () => {
+    const wrapped = `https://nam12.safelinks.protection.outlook.com/?url=${encodeURIComponent(SHARE)}&amp;data=05%7C02&amp;reserved=0`;
+    expect(htmlToText(`<a href="${wrapped}">budget.docx</a>`)).toBe(`budget.docx (${SHARE})`);
+  });
+
+  it("reads href, not an attribute that ends in href", () => {
+    expect(htmlToText(`<a data-href="https://tracker.example/x" href="${SHARE}">budget.docx</a>`)).toBe(`budget.docx (${SHARE})`);
+  });
+
+  it("decodes a numeric ampersand inside a link", () => {
+    expect(htmlToText(`<a href="${SHARE.replace("&", "&#38;")}">budget.docx</a>`)).toBe(`budget.docx (${SHARE})`);
+  });
+
+  it.each(["mailto:ann@example.com", "tel:+8210", "javascript:void(0)", "#top"])("does not add %s", (href) => {
+    expect(htmlToText(`<a href="${href}">Contact</a>`)).toBe("Contact");
+  });
 });

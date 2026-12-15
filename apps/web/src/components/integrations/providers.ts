@@ -40,7 +40,7 @@ export const PROVIDERS: Record<IntegrationProvider, ProviderSpec> = {
     label: "Microsoft 365",
     description: "한 번 로그인하면 Outlook 메일, Teams 채팅, 일정을 함께 가져와요.",
     icon: BriefcaseBusinessIcon,
-    credential: { kind: "m365", reads: "메일 (Mail.Read), Teams 채팅 (Chat.Read), 일정 (Calendars.Read)" },
+    credential: { kind: "m365", reads: "메일 (Mail.Read), Teams 채팅 (Chat.Read), 일정 (Calendars.Read), 링크된 파일 (Files.Read.All)" },
   },
 };
 

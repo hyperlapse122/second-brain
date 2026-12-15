@@ -45,7 +45,7 @@ Building a Second Brain method:
   - **Email over IMAP.** Logs in with an app password over `cloudflare:sockets`.
   - **Microsoft 365.** One integration per workspace, and one sign-in that feeds every Microsoft source the row
     reads: Outlook mail, Teams chats, and the Outlook calendar. The authorize request asks consent for Graph (`Mail.Read`,
-    `Chat.Read`, `Calendars.Read`),
+    `Chat.Read`, `Calendars.Read`, `Files.Read.All`),
     Azure RMS, and the MIP sync service at once. Each source keeps its own cursor under its key (`cursor.mail`,
     `cursor.chat`, `cursor.calendar`), mail and chats their own policy (`config.mail`, `config.chat`), and each writes
     notes under its own `source` (`m365` for mail, `teams` for chats, `outlook-calendar` for events). One run syncs all
@@ -59,7 +59,10 @@ Building a Second Brain method:
     required, single-use `oauth_state`) redeems the code, reads `/me` for the UPN, and stores the tokens, AES-GCM
     encrypted in `secret_enc`. Every token write is a compare-and-swap (`integrations/secret.ts`), so a cron sync and a
     dashboard sync refreshing together cannot erase each other. A refresh that fails with `invalid_grant` sets the row
-    back to `signin`, and scheduled syncs skip it until the owner signs in again.
+    back to `signin`, and scheduled syncs skip it until the owner signs in again. `Files.Read.All` lets Ask and the
+    MCP `read_linked_file` tool read a OneDrive or SharePoint file a note links to, on demand and never mirrored (add
+    it to the Entra app's API permissions). Only the authorize request asks for it, so a login from before it keeps
+    syncing and a file read tells its owner to sign in again.
   - **Teams chats (part of Microsoft 365).** Read through the same sign-in as mail, with delegated `Chat.Read` (add it
     to the Entra app's API permissions). One note per chat per Seoul day (`teams:<chatId>:<YYYY-MM-DD>`), holding a
     summary and a capped transcript; a day is rebuilt when a message in it is added, edited, or deleted. The cursor is
