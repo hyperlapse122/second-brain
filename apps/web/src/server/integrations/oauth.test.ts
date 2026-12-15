@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bearerCall, SigninRequiredError } from "./oauth.ts";
+import { bearerCall, NetworkError, postTokenForm, SigninRequiredError } from "./oauth.ts";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -51,5 +51,21 @@ describe("bearerCall", () => {
     await bearerCall(getToken, "https://api.example/x", { headers: { prefer: "x" } }, { fail, provider: "Example" });
     expect(seen[0]!.get("prefer")).toBe("x");
     expect(seen[0]!.get("authorization")).toBe("Bearer stale");
+  });
+});
+
+describe("a request that gets no answer", () => {
+  it("is a NetworkError of the API call, whatever the fetch threw", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("fetch failed"))));
+    const failed = await bearerCall(getToken, "https://api.example/x", {}, { fail, provider: "Example" }).catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(NetworkError);
+    expect(failed).toMatchObject({ during: "api", cause: expect.any(TypeError) });
+  });
+
+  it("is a NetworkError of the token request when the token endpoint cannot be reached", async () => {
+    const offline = (async () => Promise.reject(new DOMException("timed out", "TimeoutError"))) as unknown as typeof fetch;
+    const failed = await postTokenForm({ url: "https://auth.example/token", label: "Example", signinErrors: new Set() }, {}, offline).catch((e: unknown) => e);
+    expect(failed).toBeInstanceOf(NetworkError);
+    expect(failed).toMatchObject({ during: "token" });
   });
 });

@@ -8,7 +8,7 @@ import { googleConfigSchema, type GoogleConfig } from "./google-config.ts";
 import { driveKind, readDriveContent, type DriveContent, type DriveKind } from "./google-content.ts";
 import { DriveClient, DriveError, FOLDER_MIME, type DriveChange, type DriveFile } from "./google-drive.ts";
 import type { Mirror, MirrorItem } from "./mirror.ts";
-import { parseOAuthSecret, SigninRequiredError } from "./oauth.ts";
+import { NetworkError, parseOAuthSecret, SigninRequiredError } from "./oauth.ts";
 import { itemProgress } from "./progress.ts";
 import { IDS_PER_QUERY, MAX_ITEMS_PER_RUN, type Provider, type SyncContext, type SyncOutcome } from "./types.ts";
 
@@ -144,14 +144,30 @@ const KIND_LABEL: Record<DriveKind, string> = { doc: "문서", sheet: "스프레
 /** A note's version: a rename changes it as much as an edit does, so both refresh the note. */
 export const versionOf = (file: DriveFile) => `${file.modifiedTime}|${file.name}`;
 
-export function noteFor(file: DriveFile, kind: DriveKind, content: DriveContent): MirrorItem {
+/** Reads of one file version that may fail before the sync stops trying; the placeholder it then keeps stands until the file changes. */
+const MAX_READ_ATTEMPTS = 3;
+const FAILED_PREFIX = /^failed:(\d+):/;
+
+/** How many reads of this version of a file already failed, from the version its note is stored under. */
+const failedAttempts = (stored: string | undefined, real: string): number => {
+  const marked = stored ? FAILED_PREFIX.exec(stored) : null;
+  return marked && stored!.slice(marked[0].length) === real ? Number(marked[1]) : 0;
+};
+
+/**
+ * The version a note is stored under after a failed read: the real version marked with the attempt count, so the next
+ * pass sees a mismatch and reads again. The last allowed attempt stores the real version, which ends the retries.
+ */
+const failedVersion = (real: string, attempts: number): string => (attempts >= MAX_READ_ATTEMPTS ? real : `failed:${attempts}:${real}`);
+
+export function noteFor(file: DriveFile, kind: DriveKind, content: DriveContent, version = versionOf(file)): MirrorItem {
   const owner = file.owners.map((o) => o.displayName ?? o.emailAddress).filter(Boolean).join(", ");
   const header = [`- 종류: ${KIND_LABEL[kind]}`, owner ? `- 소유자: ${owner}` : "", file.modifiedTime ? `- 수정: ${file.modifiedTime}` : "", file.webViewLink ? `- 링크: ${file.webViewLink}` : ""].filter(Boolean).join("\n");
   const body = ("text" in content ? content.text : content.skipped).replaceAll("\u0000", "").trim();
   const room = MAX_CONTENT_CHARS - header.length - 100;
   return {
     externalId: file.id,
-    version: versionOf(file),
+    version,
     title: file.name.trim() || "(이름 없음)",
     kind: "reference",
     content: `${header}\n\n${body.length > room ? `${body.slice(0, room)}\n\n…(이하 생략)` : body}`.trim(),
@@ -161,14 +177,23 @@ export function noteFor(file: DriveFile, kind: DriveKind, content: DriveContent)
 }
 
 /**
- * Whether an error says this run cannot go on: the sign-in is lost, Drive is unwell or unwilling for now, or the network
- * failed or timed out. One file being unreadable is none of these, so the run skips that file and goes on.
+ * Whether a failed read says this run cannot go on: the sign-in is lost, a token request failed, or Drive is unwell or
+ * unwilling for now. Anything else (a refusal of this one file, a timeout, a dropped connection, a conversion that
+ * threw) is the file's failure, and the run goes on with the next file.
  */
-const abortsRun = (error: unknown) =>
+const endsRun = (error: unknown) =>
   error instanceof SigninRequiredError ||
-  error instanceof TypeError ||
-  (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) ||
+  (error instanceof NetworkError && error.during === "token") ||
   (error instanceof DriveError && (error.status === 429 || error.status >= 500 || (error.status === 403 && /rateLimit|quota/i.test(error.reason ?? ""))));
+
+const TIMED_OUT = "건너뜀 (시간 초과)";
+const UNREADABLE = "건너뜀 (읽기 실패)";
+
+/** Why one file could not be read, as the note says it. */
+const failureNote = (error: unknown): string => {
+  const cause = error instanceof NetworkError ? error.cause : error;
+  return cause instanceof DOMException && (cause.name === "TimeoutError" || cause.name === "AbortError") ? TIMED_OUT : UNREADABLE;
+};
 
 /** Whether Drive no longer accepts a page token it issued, so the only way back in step is to list everything again. */
 const rejectsPageToken = (error: unknown) => error instanceof DriveError && (error.status === 404 || error.status === 410 || (error.status === 400 && error.location === "pageToken"));
@@ -194,30 +219,34 @@ type Known = ReadonlyMap<string, string>;
 
 /**
  * Brings one selected file's note up to date. `deferred` means this run's read budget is spent, so the caller stops
- * and keeps its place: the files before this one then cost only a version check next time.
+ * and keeps its place: the files before this one then cost only a version check next time. A file whose read fails
+ * still gets a note, saying why, and the next pass tries again, up to `MAX_READ_ATTEMPTS` times for one version.
  */
 async function mirrorFile(run: Run, file: DriveFile, known: Known, position: Record<string, unknown>): Promise<"done" | "deferred"> {
   const { ctx, tally } = run;
   const kind = driveKind(file.mimeType);
-  if (!kind || known.get(file.id) === versionOf(file)) return "done";
+  const real = versionOf(file);
+  if (!kind || known.get(file.id) === real) return "done";
   if (run.readsLeft === 0) return "deferred";
   run.readsLeft--;
-  try {
-    const result = await run.progress.run(position, file.id, async () => {
-      const content = await readDriveContent(file, run.drive, env.AI);
-      if (!content) return "gone" as const;
-      return ctx.mirror.upsert(noteFor(file, kind, content), ctx.now);
-    });
-    if (result === "gone") {
-      tally.removed += (await ctx.mirror.remove(file.id)) ? 1 : 0;
-      return "done";
+  const attempts = failedAttempts(known.get(file.id), real);
+  const result = await run.progress.run(position, file.id, async () => {
+    let content: DriveContent | null;
+    let version = real;
+    try {
+      content = await readDriveContent(file, run.drive, env.AI);
+    } catch (error) {
+      if (endsRun(error)) throw error;
+      console.error("drive file unreadable", file.id, error instanceof Error ? error.message : error);
+      content = { skipped: failureNote(error) };
+      version = failedVersion(real, attempts + 1);
     }
-    if (result === "created") tally.created++;
-    if (result === "updated") tally.updated++;
-  } catch (error) {
-    if (abortsRun(error)) throw error;
-    console.error("drive file skipped", file.id, error instanceof Error ? error.message : error);
-  }
+    if (!content) return "gone" as const;
+    return ctx.mirror.upsert(noteFor(file, kind, content, version), ctx.now);
+  });
+  if (result === "gone") tally.removed += (await ctx.mirror.remove(file.id)) ? 1 : 0;
+  else if (result === "created") tally.created++;
+  else if (result === "updated") tally.updated++;
   return "done";
 }
 

@@ -11,6 +11,17 @@ export class SigninRequiredError extends Error {
   }
 }
 
+/** A request that never got an answer: the connection failed or timed out. */
+export class NetworkError extends Error {
+  constructor(
+    cause: unknown,
+    /** Whether the request was a call to the provider's API or a token request; a failing token request says nothing about one file. */
+    readonly during: "api" | "token",
+  ) {
+    super(`Network error: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+  }
+}
+
 /** The error for a row that has no usable login, naming the provider the owner signs in to. */
 export const notSignedIn = (provider: string) => new SigninRequiredError(`${provider} 로그인이 필요합니다. 설정 → 연결에서 로그인하세요.`);
 
@@ -55,6 +66,8 @@ export async function postTokenForm(endpoint: TokenEndpoint, form: Record<string
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(form),
     signal: AbortSignal.timeout(20_000),
+  }).catch((error: unknown) => {
+    throw new NetworkError(error, "token");
   });
   const json = (await response.json().catch(() => ({}))) as Partial<TokenResponse> & { error?: string; error_description?: string };
   if (!response.ok || typeof json.access_token !== "string") {
@@ -108,12 +121,18 @@ interface BearerOptions {
 /**
  * One call with a bearer token. A 401 means the access token went stale early, so the token is refreshed once
  * (`getToken(true)`) and the call repeated; a second 401 asks the owner to sign in again. With `nullOn404` a missing
- * resource is the answer `null`, not an error. A body the caller will not read is cancelled.
+ * resource is the answer `null`, not an error. A body the caller will not read is cancelled. A connection that fails or
+ * times out is a `NetworkError`.
  */
 export async function bearerCall(getToken: (force: boolean) => Promise<string>, url: string | URL, init: RequestInit, options: BearerOptions & { nullOn404: true }): Promise<Response | null>;
 export async function bearerCall(getToken: (force: boolean) => Promise<string>, url: string | URL, init: RequestInit, options: BearerOptions & { nullOn404?: false }): Promise<Response>;
 export async function bearerCall(getToken: (force: boolean) => Promise<string>, url: string | URL, init: RequestInit, options: BearerOptions & { nullOn404?: boolean }): Promise<Response | null> {
-  const send = async (force: boolean) => fetch(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${await getToken(force)}` }, signal: timeoutSignal() });
+  const send = async (force: boolean) => {
+    const authorization = `Bearer ${await getToken(force)}`;
+    return fetch(url, { ...init, headers: { ...init.headers, authorization }, signal: timeoutSignal() }).catch((error: unknown) => {
+      throw new NetworkError(error, "api");
+    });
+  };
   let response = await send(false);
   if (response.status === 401) {
     await response.body?.cancel();

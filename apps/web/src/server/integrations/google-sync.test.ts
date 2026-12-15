@@ -12,6 +12,7 @@ vi.mock("../domain/notes.ts", () => ({ MAX_CONTENT_CHARS: 100_000 }));
 
 const { fingerprintOf, Selector, syncDrive } = await import("./google.ts");
 const { DriveError } = await import("./google-drive.ts");
+const { NetworkError } = await import("./oauth.ts");
 type DriveContext = import("./google.ts").DriveContext;
 type DriveMirror = import("./google.ts").DriveMirror;
 
@@ -23,6 +24,10 @@ const FAILS = "__fails__";
 /** An export the network drops, which says nothing about the file. */
 const OFFLINE = "__offline__";
 const TIMES_OUT = "__times_out__";
+/** An export whose body stream dies half-way with a plain error. */
+const BODY_BREAKS = "__body_breaks__";
+/** An export Drive answers with a rate limit. */
+const THROTTLED = "__throttled__";
 const NOW = Date.parse("2026-12-02T00:00:00Z");
 const TEAM = "team-folder-00001";
 const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: NOW + 3_600_000 * 24 * 365, scope: "x" } });
@@ -71,6 +76,8 @@ interface Pages {
   changes?: Record<string, Json | ReturnType<typeof failure>>;
   exports?: Record<string, string>;
   parents?: Record<string, Json>;
+  /** The network drops the call to the token endpoint, or to files.list. */
+  offline?: "token" | "list";
 }
 
 /** A Drive that answers from recorded JSON, and counts what it was asked to read. */
@@ -81,9 +88,11 @@ function drive(pages: Pages) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input));
     const q = url.searchParams;
+    if (url.host === "oauth2.googleapis.com" && pages.offline === "token") throw new TypeError("fetch failed");
     if (url.host === "oauth2.googleapis.com") return Response.json(fixture("token-invalid-grant"), { status: 400 });
     if (url.pathname === "/drive/v3/changes/startPageToken") return Response.json(fixture("start-page-token"));
     if (url.pathname === "/drive/v3/files") {
+      if (pages.offline === "list") throw new TypeError("fetch failed");
       listings.push(q);
       const page = pages.files?.[q.get("pageToken") ?? ""];
       if (isFailure(page)) return Response.json(page.__failure__, { status: page.status });
@@ -104,6 +113,8 @@ function drive(pages: Pages) {
       const body = pages.exports?.[exported[1]!];
       if (body === OFFLINE) throw new TypeError("fetch failed");
       if (body === TIMES_OUT) throw new DOMException("The operation timed out", "TimeoutError");
+      if (body === BODY_BREAKS) return new Response(new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) }));
+      if (body === THROTTLED) return Response.json(failure(429, "rateLimitExceeded").__failure__, { status: 429 });
       return body === FAILS ? Response.json(failure(400, "badRequest").__failure__, { status: 400 }) : new Response(body ?? "");
     }
     const one = /^\/drive\/v3\/files\/([^/]+)$/.exec(url.pathname);
@@ -414,22 +425,109 @@ describe("removing many notes", () => {
 });
 
 describe("a file that cannot be read", () => {
+  const ROADMAP = "doc-roadmap-0000";
+  const REAL = "2026-12-01T09:00:00.000Z|Roadmap";
+
+  /** One more import of the same listing, as a later pass over the file would be. */
+  async function again(store: Store, mirror: FakeMirror, served: Record<string, string>, minutes: number) {
+    const state = drive({ files: listing(), changes: noChanges, exports: served });
+    store.cursor = {};
+    await run(store, mirror, SOURCES, { now: NOW + minutes * 60_000 });
+    return state.reads;
+  }
+
   it.each([
-    ["a dropped connection", OFFLINE, TypeError],
-    ["a timeout", TIMES_OUT, DOMException],
-  ])("stops the run on %s instead of skipping the file for good", async (_name, body, type) => {
-    drive({ files: listing(), changes: noChanges, exports: { ...exports, "doc-roadmap-0000": body } });
+    ["a timeout", TIMES_OUT, "시간 초과"],
+    ["a dropped connection", OFFLINE, "읽기 실패"],
+    ["a refusal of this file alone", FAILS, "읽기 실패"],
+  ])("keeps a placeholder saying why after %s, retries on the next passes, and gives up after three attempts", async (_name, body, reason) => {
+    const mirror = fakeMirror();
+    const store: Store = { cursor: {} };
+    const broken = { ...exports, [ROADMAP]: body };
+    drive({ files: listing(), changes: noChanges, exports: broken });
+
+    const first = await run(store, mirror, SOURCES);
+
+    expect(first).toMatchObject({ created: 4 });
+    expect(titles(mirror)).toEqual(IMPORTED);
+    expect(mirror.notes.get(ROADMAP)!.content).toContain(`건너뜀 (${reason})`);
+    expect(mirror.notes.get(ROADMAP)!.version).toBe(`failed:1:${REAL}`);
+    expect(store.cursor).toEqual(followingFrom("100"));
+
+    expect(await again(store, mirror, broken, 1)).toEqual([ROADMAP]);
+    expect(mirror.notes.get(ROADMAP)!.version).toBe(`failed:2:${REAL}`);
+    expect(await again(store, mirror, broken, 2)).toEqual([ROADMAP]);
+    expect(mirror.notes.get(ROADMAP)!.version).toBe(REAL);
+
+    expect(await again(store, mirror, broken, 3)).toEqual([]);
+    expect(mirror.notes.get(ROADMAP)!.content).toContain(`건너뜀 (${reason})`);
+  });
+
+  it("replaces the placeholder with the file's text once a later read works", async () => {
+    const mirror = fakeMirror();
+    const store: Store = { cursor: {} };
+    drive({ files: listing(), changes: noChanges, exports: { ...exports, [ROADMAP]: TIMES_OUT } });
+    await run(store, mirror, SOURCES);
+
+    expect(await again(store, mirror, exports, 1)).toEqual([ROADMAP]);
+
+    expect(mirror.notes.get(ROADMAP)).toMatchObject({ version: REAL });
+    expect(mirror.notes.get(ROADMAP)!.content).toContain("Ship it.");
+  });
+
+  it("tries a file again from the start once it changes after Drive gave up on it", async () => {
+    const mirror = fakeMirror();
+    const store: Store = { cursor: {} };
+    const broken = { ...exports, [ROADMAP]: FAILS };
+    drive({ files: listing(), changes: noChanges, exports: broken });
+    await run(store, mirror, SOURCES);
+    await again(store, mirror, broken, 1);
+    await again(store, mirror, broken, 2);
+    expect(mirror.notes.get(ROADMAP)!.version).toBe(REAL);
+
+    const page = fixture<{ files: Array<{ id: string; modifiedTime: string }> }>("files-page-1");
+    page.files.find((f) => f.id === ROADMAP)!.modifiedTime = "2026-12-04T09:00:00.000Z";
+    const state = drive({ files: { ...listing(), "": page }, changes: noChanges, exports: broken });
+    store.cursor = {};
+    await run(store, mirror, SOURCES, { now: NOW + 180_000 });
+
+    expect(state.reads).toEqual([ROADMAP]);
+    expect(mirror.notes.get(ROADMAP)!.version).toBe(`failed:1:2026-12-04T09:00:00.000Z|Roadmap`);
+  });
+
+  it("goes on with the other files when one file's body breaks off with a plain TypeError", async () => {
+    drive({ files: listing(), changes: noChanges, exports: { ...exports, "sheet-budget-0000": BODY_BREAKS } });
     const mirror = fakeMirror();
     const store: Store = { cursor: {} };
 
-    const failed = await syncDrive(context(store, mirror, SOURCES)).catch((e: unknown) => e);
+    expect(await run(store, mirror, SOURCES)).toMatchObject({ created: 4 });
 
-    expect(failed).toBeInstanceOf(type);
-    expect(mirror.notes.has("doc-roadmap-0000")).toBe(false);
+    expect(mirror.notes.get("sheet-budget-0000")!.content).toContain("건너뜀 (읽기 실패)");
+    expect(mirror.notes.get(ROADMAP)!.content).toContain("Ship it.");
+    expect(store.cursor).toEqual(followingFrom("100"));
+  });
 
-    drive({ files: listing(), changes: noChanges, exports });
-    await run(store, mirror, SOURCES, { now: NOW + 1000 });
-    expect(titles(mirror)).toEqual(IMPORTED);
+  it("stops the run, and writes no placeholder, when Drive rate-limits a read", async () => {
+    drive({ files: listing(), changes: noChanges, exports: { ...exports, [ROADMAP]: THROTTLED } });
+    const mirror = fakeMirror();
+
+    const failed = await syncDrive(context({ cursor: {} }, mirror, SOURCES)).catch((e: unknown) => e);
+
+    expect(failed).toBeInstanceOf(DriveError);
+    expect(mirror.notes.has(ROADMAP)).toBe(false);
+  });
+
+  it.each([
+    ["a dropped connection", "list", "api"],
+    ["a dropped connection to the token endpoint", "token", "token"],
+  ] as const)("stops the run on %s outside a file read", async (_name, offline, during) => {
+    drive({ files: listing(), changes: noChanges, exports, offline });
+    const expired = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: offline === "token" ? 0 : NOW + 3_600_000 * 24 * 365, scope: "x" } });
+
+    const failed = await syncDrive(context({ cursor: {} }, fakeMirror(), SOURCES, { login: expired })).catch((e: unknown) => e);
+
+    expect(failed).toBeInstanceOf(NetworkError);
+    expect((failed as InstanceType<typeof NetworkError>).during).toBe(during);
   });
 });
 
