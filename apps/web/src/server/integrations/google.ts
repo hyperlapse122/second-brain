@@ -93,7 +93,6 @@ export class Selector {
   private parentsOf(folderId: string): Promise<string[]> {
     let known = this.parents.get(folderId);
     if (!known) {
-      // A folder the account cannot read has no known ancestors, so nothing under it can be shown to match.
       known = this.drive.getFile(folderId, "id,parents").then(
         (folder) => folder?.parents ?? [],
         (error: unknown) => {
@@ -217,7 +216,7 @@ async function importStep(run: Run, config: GoogleConfig, cursor: CursorIn<"impo
     if (cursor.pageToken && rejectsPageToken(error)) return null;
     throw error;
   });
-  // Drive keeps a page token for hours, not forever; a listing that runs over several cron runs can outlive it.
+  // Drive rejected the saved page token; a listing that spans several cron runs can outlive one.
   if (!page) return { stop: {} };
   const files: DriveFile[] = [];
   for (const file of page.files) if (driveKind(file.mimeType) && (await run.selector.matches(file))) files.push(file);
