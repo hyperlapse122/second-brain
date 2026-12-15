@@ -50,9 +50,13 @@ Building a Second Brain method:
     `cursor.chat`, `cursor.calendar`), mail and chats their own policy (`config.mail`, `config.chat`), and each writes
     notes under its own `source` (`m365` for mail, `teams` for chats, `outlook-calendar` for events). One run syncs all
     three; a source that fails does not hold back the others, and the run
-    then reports the first error, a lost sign-in first. A login stored before mail and chats shared a row lacks a
-    scope; the first Graph call refreshes it with the wider scope, which works without a new sign-in when the account
-    already consented to it, and otherwise sets the row to `signin`. Mail is polled from the Graph inbox oldest-first
+    then reports a lost sign-in first, else every failed source's error. A refresh names no source's scope
+    (`User.Read offline_access`): Entra v2 access tokens carry every Graph scope the account consented to. Before a
+    source runs, the sync checks the token's granted scope against the one the source declares (`Mail.Read`,
+    `Chat.Read`, `Calendars.Read`). A source whose scope is missing, for example `Calendars.Read` on a login from before
+    it was asked for, is skipped with an error naming it (메일, Teams 채팅, 일정) that says to sign in again, while the
+    others keep syncing. A Graph 403 from a source reads the same way. A token is never refreshed only because a scope
+    is missing. Only a dead refresh token (`invalid_grant`) sets the row to `signin`. Mail is polled from the Graph inbox oldest-first
     from a cursor of (newest `receivedDateTime`, ids handled at that stamp). It is an Entra **public client** with PKCE and no client
     secret, so `tenantId` and `clientId` are plain config and a row can be inserted straight into D1 with
     `secret_enc = ''` and status `signin`. The owner presses 로그인; `/api/integration-oauth/callback` (owner session

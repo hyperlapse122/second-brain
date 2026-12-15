@@ -37,12 +37,14 @@ describe("one Microsoft sign-in", () => {
     );
   });
 
-  it("redeems and refreshes for Graph alone, with mail and chat permissions and without the login-only calendar and file scopes", () => {
-    for (const scope of [M365_SCOPES.redeem, M365_SCOPES.graph]) {
-      expect(scope.split(" ")).toEqual(expect.arrayContaining(["Mail.Read", "Chat.Read"]));
-      expect(scope).not.toMatch(/:\/\//);
-      expect(scope).not.toMatch(/Calendars|Files/);
-    }
+  it("redeems for Graph alone, with mail and chat permissions and without the login-only calendar and file scopes", () => {
+    expect(M365_SCOPES.redeem.split(" ")).toEqual(expect.arrayContaining(["Mail.Read", "Chat.Read"]));
+    expect(M365_SCOPES.redeem).not.toMatch(/:\/\//);
+    expect(M365_SCOPES.redeem).not.toMatch(/Calendars|Files/);
+  });
+
+  it("refreshes without naming any part's scope, so a part without consent cannot fail the refresh", () => {
+    expect(M365_SCOPES.graph.split(" ")).toEqual(["User.Read", "offline_access"]);
   });
 
   it("keeps a mail policy and a chat policy on the one row", () => {
@@ -52,8 +54,8 @@ describe("one Microsoft sign-in", () => {
   });
 
   it("compares scopes without case, the Graph resource prefix, or the OpenID scopes", () => {
-    expect(coversScopes("https://graph.microsoft.com/mail.read chat.read User.Read", M365_SCOPES.graph)).toBe(true);
-    expect(coversScopes("openid profile User.Read Mail.Read email", M365_SCOPES.graph)).toBe(false);
+    expect(coversScopes("https://graph.microsoft.com/mail.read chat.read User.Read", "Mail.Read Chat.Read")).toBe(true);
+    expect(coversScopes("openid profile User.Read Mail.Read email", "Mail.Read Chat.Read")).toBe(false);
   });
 });
 
@@ -120,7 +122,7 @@ describe("M365Tokens", () => {
     const fetchImpl = tokenReply({ access_token: "a2", refresh_token: "r2", expires_in: 3600 });
     const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 5000, fetchImpl });
     expect(await tokens.graph()).toBe("a2");
-    expect(s.read()).toEqual({ tokens: { refreshToken: "r2", accessToken: "a2", expiresAt: 5000 + 3_600_000, scope: M365_SCOPES.graph }, pending: { verifier: "v", redirectUri: "u" } });
+    expect(s.read()).toEqual({ tokens: { refreshToken: "r2", accessToken: "a2", expiresAt: 5000 + 3_600_000, scope: GRANTED }, pending: { verifier: "v", redirectUri: "u" } });
   });
 
   it("adopts the tokens another run saved first instead of overwriting them", async () => {
@@ -135,31 +137,29 @@ describe("M365Tokens", () => {
     expect(s.read().tokens?.refreshToken).toBe("rW");
   });
 
-  it("widens a login from before mail and chats shared a row with a refresh, without a new sign-in", async () => {
+  it("never refreshes a valid token because a part's scope is missing", async () => {
+    const fetchImpl = tokenReply({});
     const s = store({ tokens: { ...stale, expiresAt: 10_000_000, scope: "openid profile User.Read Mail.Read" } });
-    const fetchImpl = tokenReply({ access_token: "a2", expires_in: 3600, scope: GRANTED });
+    const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 5000, fetchImpl });
+    expect(await tokens.graph()).toBe("a1");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("refreshes a stale token with no part scope and stores what Entra granted, even when that is narrow", async () => {
+    const s = store({ tokens: { ...stale, scope: "User.Read Mail.Read" } });
+    const fetchImpl = tokenReply({ access_token: "a2", expires_in: 3600, scope: "User.Read Mail.Read" });
     const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 5000, fetchImpl });
     expect(await tokens.graph()).toBe("a2");
-    expect(s.read().tokens).toMatchObject({ refreshToken: "r1", accessToken: "a2", scope: GRANTED });
+    expect(new URLSearchParams(vi.mocked(fetchImpl).mock.calls[0]![1]!.body as string).get("scope")).toBe("User.Read offline_access");
+    expect(s.read().tokens).toMatchObject({ accessToken: "a2", scope: "User.Read Mail.Read" });
+    expect(tokens.grantedScope).toBe("User.Read Mail.Read");
   });
 
-  it("asks to sign in when a refresh cannot widen the login because the account never consented", async () => {
-    const s = store({ tokens: { ...stale, expiresAt: 10_000_000, scope: "User.Read Mail.Read" } });
-    const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 5000, fetchImpl: tokenReply({ access_token: "a2", expires_in: 3600, scope: "User.Read Mail.Read" }) });
-    await expect(tokens.graph()).rejects.toBeInstanceOf(SigninRequiredError);
-    const refused = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 5000, fetchImpl: tokenReply({ error: "invalid_grant", error_description: "AADSTS65001: consent" }, 400) });
-    await expect(refused.graph()).rejects.toBeInstanceOf(SigninRequiredError);
-  });
-
-  it("leaves a narrower token another run stored to the next refresh instead of asking to sign in", async () => {
-    const s = store({ tokens: { ...stale, expiresAt: 10_000_000, scope: "User.Read Mail.Read" } });
-    const fetchImpl = vi.fn(async () => {
-      // A run still asking for the narrower scope stores its token while this one's wider refresh is in flight.
-      await s.patch(() => serializeM365Secret({ tokens: { refreshToken: "rW", accessToken: "aW", expiresAt: 9e12, scope: "User.Read Mail.Read" } }));
-      return new Response(JSON.stringify({ access_token: "aL", expires_in: 3600, scope: GRANTED }));
-    }) as unknown as typeof fetch;
-    const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 5000, fetchImpl });
-    expect(await tokens.graph()).toBe("aW");
+  it("keeps the stored scope when a refresh reply names none", async () => {
+    const s = store({ tokens: { ...stale, scope: "User.Read Mail.Read" } });
+    const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 5000, fetchImpl: tokenReply({ access_token: "a2", expires_in: 3600 }) });
+    await tokens.graph();
+    expect(tokens.grantedScope).toBe("User.Read Mail.Read");
   });
 
   it("asks to sign in when there are no tokens or the refresh is refused", async () => {

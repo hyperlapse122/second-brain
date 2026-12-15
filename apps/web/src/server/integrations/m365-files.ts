@@ -46,7 +46,7 @@ export interface FileReader {
   graph: GraphClient;
   converter?: MarkdownConverter | undefined;
   mip: MipResolver;
-  /** Whether the stored sign-in was granted file access. Read after Graph refuses, so a refresh that widened the scope counts. */
+  /** Whether the stored sign-in was granted file access. Read after Graph refuses, so the scope of a refresh that just ran counts. */
   grantsFiles: () => boolean;
 }
 
