@@ -156,6 +156,25 @@ export class Mirror {
       .where(and(eq(integrationItems.integrationId, this.integration.id), eq(integrationItems.externalId, externalId)));
   }
 
+  /** Records that the source still lists this item, without touching its note. */
+  async touch(externalId: string, now = Date.now()): Promise<void> {
+    await db()
+      .update(integrationItems)
+      .set({ checkedAt: now })
+      .where(and(eq(integrationItems.integrationId, this.integration.id), eq(integrationItems.externalId, externalId)));
+  }
+
+  /** Removes every item that has not been touched since `since`: what a full listing no longer shows. Returns how many went. */
+  async sweepUnseen(since: number): Promise<number> {
+    const stale = await db()
+      .select({ externalId: integrationItems.externalId })
+      .from(integrationItems)
+      .where(and(eq(integrationItems.integrationId, this.integration.id), or(isNull(integrationItems.checkedAt), lt(integrationItems.checkedAt, since))));
+    let removed = 0;
+    for (const { externalId } of stale) if (await this.remove(externalId)) removed++;
+    return removed;
+  }
+
   async remove(externalId: string): Promise<boolean> {
     const existing = await this.find(externalId);
     if (!existing) return false;
