@@ -29,13 +29,6 @@ function KindIcon({ item }: { item: MentionItem }) {
 export function MentionMenu({ mention, placement = "below" }: { mention: UseMentionResult; placement?: "above" | "below" }) {
   if (!mention.open) return null;
   const { groups, activeIndex, activeOptionId, listboxId } = mention;
-  // Rows are numbered across the groups, so one index addresses the whole list.
-  let offset = 0;
-  const sections = groups.map((group) => {
-    const first = offset;
-    offset += group.items.length;
-    return { group, first };
-  });
 
   return (
     <div
@@ -44,34 +37,35 @@ export function MentionMenu({ mention, placement = "below" }: { mention: UseMent
         placement === "above" ? "bottom-full mb-1" : "top-full mt-1",
       )}
     >
-      {sections.length === 0 ? (
+      {groups.length === 0 ? (
         <p role="status" className="px-3 py-3 text-center text-xs text-muted-foreground">
           찾는 항목이 없어요
         </p>
       ) : (
         <div role="listbox" id={listboxId} aria-label="멘션 후보" className="max-h-64 overflow-y-auto overscroll-contain p-1">
-          {sections.map(({ group, first }) => (
+          {groups.map((group) => (
             <div key={group.kind} role="group" aria-label={GROUP_LABEL[group.kind]} className="[&:not(:first-child)]:mt-1">
               <div aria-hidden="true" className="px-2 pt-1 pb-0.5 text-[0.6875rem] font-medium text-muted-foreground">
                 {GROUP_LABEL[group.kind]}
               </div>
-              {group.items.map((item, index) => {
-                const optionId = mentionOptionId(listboxId, first + index);
+              {group.rows.map(({ item, index }) => {
+                const optionId = mentionOptionId(listboxId, index);
+                const active = index === activeIndex;
                 return (
                   <div
                     key={`${item.kind}:${item.id}`}
                     id={optionId}
                     role="option"
-                    aria-selected={activeIndex === first + index}
+                    aria-selected={active}
                     onMouseDown={(event) => event.preventDefault()}
-                    onMouseEnter={() => mention.setActiveIndex(first + index)}
+                    onMouseEnter={() => mention.setActiveIndex(index)}
                     onClick={() => mention.pick(item)}
                     ref={(node) => {
                       if (node && optionId === activeOptionId) revealRow(node);
                     }}
                     className={cn(
                       "flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm",
-                      activeIndex === first + index && "bg-accent text-accent-foreground",
+                      active && "bg-accent text-accent-foreground",
                     )}
                   >
                     <KindIcon item={item} />

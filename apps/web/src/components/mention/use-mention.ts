@@ -6,17 +6,12 @@ import {
   groupMentionItems,
   mentionKeyAction,
   mentionOptionId,
+  type MentionGroup,
   type MentionItem,
-  type MentionKind,
   type MentionRange,
 } from "@/lib/mention";
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
-
-export interface MentionGroup {
-  kind: MentionKind;
-  items: MentionItem[];
-}
 
 export interface UseMentionOptions {
   inputRef: RefObject<Field | null>;
@@ -116,7 +111,7 @@ export function useMention({ inputRef, items, pending = false, onValueChange, on
 
   const shown = range !== null && range.start !== dismissedStart;
   const groups = useMemo(() => (range ? groupMentionItems(items, range.query) : []), [items, range]);
-  const rows = useMemo(() => groups.flatMap((group) => group.items), [groups]);
+  const rows = useMemo(() => groups.flatMap((group) => group.rows), [groups]);
   const activeIndexInRows = rows.length === 0 ? -1 : Math.min(activeIndex, rows.length - 1);
   const listed = shown && rows.length > 0;
   const open = shown && (listed || !pending);
@@ -173,7 +168,7 @@ export function useMention({ inputRef, items, pending = false, onValueChange, on
           setActiveIndex(rows.length - 1);
           return;
         case "pick":
-          pick(rows[activeIndexInRows]!);
+          pick(rows[activeIndexInRows]!.item);
           return;
         case "dismiss":
           // A form around the field may close on Escape too, and the menu is the nearer thing to close.

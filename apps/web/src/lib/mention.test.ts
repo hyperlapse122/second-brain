@@ -16,7 +16,7 @@ const note = (label: string): MentionItem => ({ kind: "note", id: label, label, 
 
 /** The labels of one kind, in menu order, so a test reads like the menu. */
 const labelsOf = (groups: ReturnType<typeof groupMentionItems>, kind?: MentionItem["kind"]) =>
-  groups.filter((g) => !kind || g.kind === kind).flatMap((g) => g.items.map((i) => i.label));
+  groups.filter((g) => !kind || g.kind === kind).flatMap((g) => g.rows.map((row) => row.item.label));
 
 describe("findMention", () => {
   it("opens at the start of the field", () => {
@@ -140,8 +140,19 @@ describe("groupMentionItems", () => {
     ];
     const groups = groupMentionItems(items, "프로");
     expect(groups.map((g) => g.kind)).toEqual(["workspace", "container", "note"]);
-    expect(groups.find((g) => g.kind === "container")?.items).toHaveLength(6);
-    expect(groups.find((g) => g.kind === "container")?.items[0]?.label).toBe("프로 컨테이너");
+    expect(groups.find((g) => g.kind === "container")?.rows).toHaveLength(6);
+    expect(groups.find((g) => g.kind === "container")?.rows[0]?.item.label).toBe("프로 컨테이너");
+  });
+
+  it("numbers the rows across the groups, in menu order", () => {
+    const items = [note("프로 노트"), container("프로 A"), container("프로 B"), workspace("프로 W")];
+    const groups = groupMentionItems(items, "프로");
+    expect(groups.flatMap((g) => g.rows.map((row) => [row.index, row.item.label]))).toEqual([
+      [0, "프로 W"],
+      [1, "프로 A"],
+      [2, "프로 B"],
+      [3, "프로 노트"],
+    ]);
   });
 
   it("drops groups nothing matched and every item no query matched", () => {

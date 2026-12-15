@@ -34,7 +34,6 @@ export interface MentionRange {
 
 export const MAX_MENTION_QUERY = 40;
 
-/** Rows are numbered across every group, so one index addresses the whole menu. */
 export function mentionOptionId(listboxId: string, index: number): string {
   return `${listboxId}-option-${index}`;
 }
@@ -127,16 +126,23 @@ export function applyMentionPick(text: string, range: MentionRange, insert: stri
   return { text: before + insert + gap + after, caret: before.length + insert.length + gap.length };
 }
 
+/** A listed candidate with its place in the whole menu: rows are numbered across every group, so one index addresses them all. */
+export interface MentionRow {
+  item: MentionItem;
+  index: number;
+}
+
+export interface MentionGroup {
+  kind: MentionKind;
+  rows: MentionRow[];
+}
+
 /**
  * Workspaces and containers that match, best first inside each kind, at most `perGroup` per kind, in
  * workspace-container-note order. Notes arrive already matched, by title or content on the server, so they keep their
  * order and only the cap applies.
  */
-export function groupMentionItems(
-  items: readonly MentionItem[],
-  query: string,
-  perGroup = 6,
-): Array<{ kind: MentionKind; items: MentionItem[] }> {
+export function groupMentionItems(items: readonly MentionItem[], query: string, perGroup = 6): MentionGroup[] {
   const normalized = normalize(query);
   const initialsQuery = INITIALS_ONLY.test(normalized);
   const ranked = items
@@ -144,10 +150,11 @@ export function groupMentionItems(
     .filter((row) => row.rank >= 0)
     .sort((a, b) => a.rank - b.rank || a.index - b.index);
 
-  const groups: Array<{ kind: MentionKind; items: MentionItem[] }> = [];
+  const groups: MentionGroup[] = [];
+  let index = 0;
   for (const kind of GROUP_ORDER) {
     const inKind = ranked.filter((row) => row.item.kind === kind).slice(0, perGroup);
-    if (inKind.length > 0) groups.push({ kind, items: inKind.map((row) => row.item) });
+    if (inKind.length > 0) groups.push({ kind, rows: inKind.map((row) => ({ item: row.item, index: index++ })) });
   }
   return groups;
 }
