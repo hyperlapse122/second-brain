@@ -699,6 +699,30 @@ describe("the weekly import", () => {
   });
 });
 
+describe("an import that takes longer than a week", () => {
+  it("counts the week from when the import finished, so it does not start another at once", async () => {
+    const world = newWorld();
+    world.files.clear();
+    for (let i = 0; i < 12; i++) addFile(world, sharedDoc(`shared-doc-${String(i).padStart(4, "0")}`));
+    const { listings, calls } = drive({ changes: noChanges, exports: {} }, world);
+    const mirror = fakeMirror();
+    const store: Store = { cursor: {} };
+    const shared: DriveSource[] = [{ kind: "shared" }];
+
+    await run(store, mirror, shared, { now: NOW });
+    expect(store.cursor).toMatchObject({ phase: "import" });
+    await run(store, mirror, shared, { now: NOW + 8 * DAY });
+    expect(store.cursor).toMatchObject({ phase: "changes", lastFullImportAt: NOW + 8 * DAY });
+    const starts = calls.startPageToken;
+    listings.length = 0;
+
+    await run(store, mirror, shared, { now: NOW + 9 * DAY });
+
+    expect(listings).toEqual([]);
+    expect(calls.startPageToken).toBe(starts);
+  });
+});
+
 describe("changing the selectors or the account", () => {
   it("re-imports without reading unchanged files and sweeps what is no longer selected", async () => {
     const { mirror, store, reads } = await imported({});

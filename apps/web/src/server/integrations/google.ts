@@ -49,7 +49,7 @@ const REIMPORT_AFTER_MS = 7 * 86_400_000;
  * it follows the feed from the token it took before listing (`changes`), so a file that changed during the import is
  * applied once the import ends. A change to a folder the selectors cover adds a listing of that folder to `rescan`,
  * which is read before more changes are, and a shared drive the row selected does the same. `lastFullImportAt` is when
- * the last import began; after a week the sync imports again.
+ * the last import finished; a week after that the sync imports again.
  */
 const fingerprint = z.string();
 const listings = z.array(driveListingSchema);
@@ -330,7 +330,7 @@ async function sweepStep(run: Run, cursor: CursorIn<"sweep">): Promise<Step> {
   if (kept.length) await run.ctx.mirror.touch(kept, run.ctx.now);
   run.removalsLeft -= batch.length;
   if (unseen.length > batch.length) return { stop: cursor };
-  return { next: { phase: "changes", fingerprint: cursor.fingerprint, pageToken: cursor.startPageToken, rescan: [], lastFullImportAt: cursor.startedAt } };
+  return { next: { phase: "changes", fingerprint: cursor.fingerprint, pageToken: cursor.startPageToken, rescan: [], lastFullImportAt: run.ctx.now } };
 }
 
 /** What one change adds to the listings still to read: nothing for a file, the folder for a covered folder, the drive for a selected one. */

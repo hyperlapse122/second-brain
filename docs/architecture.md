@@ -92,7 +92,7 @@ Building a Second Brain method:
     listing of that folder to the cursor's `rescan` queue, which is read, subfolders included, before the feed goes on;
     a rescan mirrors files and never sweeps. A `drive` change rescans that drive only when the row selected it and it
     still exists. A page token that `changes.list` no longer accepts (404, 410, or a 400 that blames `pageToken`)
-    starts a new import. Once a week (`lastFullImportAt`) the sync also starts a new import from a fresh start token.
+    starts a new import. A week after an import finishes (`lastFullImportAt`, set when its sweep ends) the sync starts a new import from a fresh start token.
     Per page the sync reads the mirrored versions in one query and marks an import page's files seen in one write; the
     per-run D1 and subrequest arithmetic is in the doc comment above `MAX_PAGES_PER_RUN` in
     `server/integrations/google.ts`. Notes are `reference` notes with source `google`, tags `drive` and
