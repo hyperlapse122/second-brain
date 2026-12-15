@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { CornerDownLeftIcon } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { MentionMenu } from "@/components/mention/mention-menu";
 import { useMention } from "@/components/mention/use-mention";
-import { useMentionNotes } from "@/components/mention/use-mention-notes";
+import { useMentionCandidates } from "@/components/mention/use-mention-candidates";
 import { SimpleSelect } from "@/components/simple-select";
 import { WsDot } from "@/components/ws-dot";
 import { Button } from "@/components/ui/button";
@@ -11,13 +11,12 @@ import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
 import { CONTAINER_KIND_LABEL } from "@/lib/labels";
 import { mentionLink, type MentionItem } from "@/lib/mention";
-import { containerMentionItems, workspaceMentionItems } from "@/lib/mention-candidates";
 import { containersQuery } from "@/lib/queries";
 import { useCapture } from "@/lib/use-capture";
 import { useWorkspaceScope } from "@/lib/workspace";
 
 export function CaptureBox() {
-  const { workspaces, wsById, current } = useWorkspaceScope();
+  const { workspaces, current } = useWorkspaceScope();
   const active = workspaces.filter((w) => w.status === "active");
   const fallback = current ?? active.find((w) => w.id === "ws_personal") ?? active[0];
   const [workspaceId, setWorkspaceId] = useState<string | null>(null);
@@ -29,20 +28,10 @@ export function CaptureBox() {
   const containers = useQuery({ ...containersQuery({ workspace: wsId ?? undefined, status: "active" }), enabled: Boolean(wsId) });
 
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const allContainers = useQuery(containersQuery({ status: "active" }));
-  const noteMentions = useMentionNotes();
-  const mentionItems = useMemo(
-    () => [
-      ...workspaceMentionItems(workspaces),
-      ...containerMentionItems((allContainers.data ?? []).filter((c) => wsById.get(c.workspaceId)?.status === "active"), wsById),
-      ...noteMentions.items,
-    ],
-    [workspaces, allContainers.data, wsById, noteMentions.items],
-  );
+  const candidates = useMentionCandidates();
   const mention = useMention({
     inputRef: textarea,
-    items: mentionItems,
-    pending: noteMentions.pending,
+    ...candidates,
     onValueChange: setContent,
     // A workspace or a container says where the note goes, so it sets the selects and leaves no text behind.
     onPick: (item: MentionItem) => {
@@ -51,7 +40,6 @@ export function CaptureBox() {
       setContainerId(item.kind === "container" ? item.id : null);
       return null;
     },
-    onQueryChange: noteMentions.onQueryChange,
     onKeyDown: (e) => {
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();

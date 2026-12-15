@@ -1,12 +1,12 @@
 import { fetchServerSentEvents, useChat, type UIMessage } from "@tanstack/ai-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpIcon, BookmarkPlusIcon, FileTextIcon, SearchIcon, SquareIcon } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { NoteMarkdown } from "@/components/markdown";
 import { MentionMenu } from "@/components/mention/mention-menu";
 import { useMention } from "@/components/mention/use-mention";
-import { useMentionNotes } from "@/components/mention/use-mention-notes";
+import { useMentionCandidates } from "@/components/mention/use-mention-candidates";
 import { WsDot } from "@/components/ws-dot";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -23,8 +23,6 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import { mentionLink } from "@/lib/mention";
-import { containerMentionItems, workspaceMentionItems } from "@/lib/mention-candidates";
-import { containersQuery } from "@/lib/queries";
 import { useCapture } from "@/lib/use-capture";
 import { useWorkspaceScope } from "@/lib/workspace";
 import { splitMentionLinks, withoutMentionLinks } from "@/shared/mention-links";
@@ -45,7 +43,7 @@ export function AskChat({
   initialQuestion?: string;
   onInitialAsked?: () => void;
 }) {
-  const { current, slug, workspaces, wsById } = useWorkspaceScope();
+  const { current, slug, workspaces } = useWorkspaceScope();
   const { messages, sendMessage, isLoading, isHydrating, error, stop, interrupts, resuming } = useChat({
     connection: fetchServerSentEvents("/api/chat"),
     threadId,
@@ -57,8 +55,6 @@ export function AskChat({
   const sentInitial = useRef(false);
   const queryClient = useQueryClient();
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const allContainers = useQuery(containersQuery({ status: "active" }));
-  const noteMentions = useMentionNotes();
 
   useEffect(() => {
     // Asking before the hydrate lands would post the question into an empty transcript, and a deep link into a
@@ -87,22 +83,13 @@ export function AskChat({
     setInput("");
   }
 
-  const mentionItems = useMemo(
-    () => [
-      ...workspaceMentionItems(workspaces),
-      ...containerMentionItems((allContainers.data ?? []).filter((c) => wsById.get(c.workspaceId)?.status === "active"), wsById),
-      ...noteMentions.items,
-    ],
-    [workspaces, allContainers.data, wsById, noteMentions.items],
-  );
+  const candidates = useMentionCandidates();
   // The pick stays in the question as a link, so the model and a later reload both see what was meant.
   const mention = useMention({
     inputRef: textarea,
-    items: mentionItems,
-    pending: noteMentions.pending,
+    ...candidates,
     onValueChange: setInput,
     onPick: mentionLink,
-    onQueryChange: noteMentions.onQueryChange,
     onKeyDown: (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
         e.preventDefault();

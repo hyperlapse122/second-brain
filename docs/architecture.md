@@ -92,26 +92,21 @@ Building a Second Brain method:
       progress with no action buttons. Apply inserts its
       `supersedes` link with `note = 'dream'` and leaves a link that already exists alone, so revert deletes only links
       the dream created. One push, "정리 제안 N건", goes out only on nights that queued something.
-- **Mentions.** Four dashboard inputs open an `@` menu: the capture box, the inbox instruction box, the note body
-  editor, and the Ask question. The trigger is `@` at the start of the field or after whitespace or `([{`, so
-  `a@b.com` never opens it. The query runs to the caret, may hold spaces, and ends at a newline or after 40
-  characters. Escape closes the menu and keeps the typed text, and no key reaches the menu while an IME composes
-  (`mentionKeyAction`). The menu is a WAI-ARIA combobox with the focus staying in the field, and it lists workspaces,
-  PARA containers, and notes. The target's type sets the meaning in every input: a workspace or container means
-  *where* (a destination, or in Ask a search scope) and a note means *relates to*. Only the timing differs.
-  The capture box sets its workspace and container selects and drops the token, and a note pick writes
-  `[title](/notes/<id>)`. The inbox box offers the note's own workspace only: a container pick writes the container's
-  name into the instruction, and when that name is all the instruction says, the note moves directly with no model
-  call; a note pick links the two notes at once. The note editor offers notes only. Ask writes
-  `[title](/notes/<id>)`, `[name](/para/<id>)`, or `[name](/?ws=<slug>)` into the question, so the transcript keeps
-  them; the user bubble shows those three shapes as links, and Ask's `recall` tool takes optional `container` and
-  `workspace` inputs from them (the page's workspace scope still wins). A body link becomes a one-way `relates_to`
-  link from the note being written to the target, but only in `captureNoteFn` and `updateNoteFn` (the dashboard), on
-  save, and for ids new to the body. Taking a link out of the body never unlinks, and a target that no longer exists is
-  skipped. An unknown name stays plain text, since the menu never creates anything. Notes come from
-  `listMentionNotesFn`, a `LIKE` on title and content in the caller's read scope that avoids recall's embedding call
-  on each keystroke. MCP is untouched: `parity.ts` lists the function as dashboard-only, and `captureNote` and
-  `updateNote` in the domain layer do not read body links.
+- **Mentions.** The capture box, the inbox instruction box, the note body editor, and the Ask question open an `@`
+  menu of workspaces, PARA containers, and notes. It opens only at the start of the field or after whitespace or
+  `([{`, so `a@b.com` never does. The query runs to the caret (spaces allowed, at most 40 characters, no newline).
+  Escape closes it and keeps the text, and no key reaches it while an IME composes. It is a WAI-ARIA combobox: focus
+  stays in the field, and Enter or Tab picks. A target's type sets its meaning in every input: a workspace or
+  container is *where* (a destination, or an Ask search scope) and a note is *relates to*. Inputs differ only in timing.
+  The capture box sets its selects and drops the token. The inbox box offers its own workspace only: a container
+  name goes into the instruction, and an instruction that is only that name moves the note without a model call; a
+  note pick links at once. The editor offers notes and writes `[title](/notes/<id>)`. Ask also writes
+  `[name](/para/<id>)` and `[name](/?ws=<slug>)`, which its `recall` tool reads as `container` and `workspace` (the
+  page's workspace scope still wins). A note link in a body becomes a one-way `relates_to` from the note being
+  written, on save, only in `captureNoteFn` and `updateNoteFn`; removing the link never unlinks. The menu never
+  creates anything, so an unknown name stays text. Notes come from `listMentionNotesFn`, a `LIKE` on title and content
+  that avoids recall's embedding on each keystroke. MCP is untouched, and the domain `captureNote` and `updateNote`
+  ignore body links.
 
 - **Weekly Review.** A cron job writes a review note for each active workspace. The review covers:
   - inbox items to process
