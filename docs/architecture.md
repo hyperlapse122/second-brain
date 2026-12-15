@@ -36,7 +36,7 @@ Building a Second Brain method:
     that still ends that way shows 중단됨), and a reply still streaming is not rejoined. MCP `ask` is ephemeral.
   - **Dreaming.** The nightly cron (`30 18 * * *` UTC, 03:30 KST) looks for fixes and queues them in
     `dream_proposals`. It changes no note: the owner applies, dismisses, or reverts each proposal at `/dreams`
-    (`resolveDreamProposalFn`, MCP `resolve_proposal`). Three kinds exist. Each has one entry in the registry in
+    (`resolveDreamProposalFn`, MCP `resolve_proposal`). Five kinds exist. Each has one entry in the registry in
     `server/domain/dreams/kinds.ts` that owns its apply and revert, so no other file switches on the kind.
     - **merge** and **supersede** come from the inferred `relates_to` and `duplicate_of` links with weight 0.85 or more.
       Per night, at most 10 pairs go to the smart model, one call each, with each note cut to 6,000 characters. A
@@ -53,6 +53,20 @@ Building a Second Brain method:
       wins (ties: shortest, then alphabetical). A group that would rewrite more than 100 notes is skipped, and so are
       mirror, mail, and review notes, whose sync resets their tags. Apply reads the notes at that moment. The phase
       stops when the night's D1 query budget runs low, checked before each workspace's queries, and finishes the next night.
+    - **archive** and **move** need no model either; they run per active workspace, ahead of the pairs. A rule cites
+      facts the owner can check, and a wrong "done" verdict from a model costs more than a dismissed proposal. Archive
+      proposes `status = archived` for an active `project` whose deadline passed more than 7 days ago, or whose latest
+      activity (the newest edit of a live note in it, else its creation) is older than 30 days, twice the weekly
+      review's quiet mark so the review flags a project first. Move proposes filing an inbox note (no container, not a
+      review, mirrors included) created 14 or more days ago into the active container of the same workspace that enrich's
+      `suggestion` names with `type: existing`. It only re-proposes enrich's own suggestion after the owner left it
+      waiting, so it never disagrees, and a suggested new container is left alone. At most 20 moves are stored per
+      workspace per night, oldest first. Keys are `archive:<containerId>` and `move:<noteId>:<containerId>`. A
+      container has no snapshots: `containers.version` is bumped by every `updateContainer`, `basis` and `applied`
+      hold container versions beside note versions, and that is all the history a revert needs. Archive applies in one
+      guarded batch (the container update at its basis version, then the record into `applied`), and reverts in one
+      batch (the update at the applied version, then dropping it from `applied`), so a revert cut short never leaves a
+      restored container listed. A move applies as a note write like accepting a suggestion and reverts with `undoNote`.
     - **Queue.** `unique(workspace_id, key)` makes the pass idempotent: a rerun or a crash never duplicates a row, and
       a dismissed proposal is never proposed again, while a `stale` one is replaced by the new proposal under a new id,
       so a client holding the old id cannot apply content it never saw. `basis` holds the note versions the proposal
@@ -350,7 +364,7 @@ OAuth clients, grants, sessions, passkeys, and tokens live in D1 tables owned by
 ```
 workspaces(id, slug UNIQUE, name, kind: personal|work|client|other, status: active|archived, color, created_at)
 containers(id, workspace_id → workspaces, kind: project|area|resource, name, description,
-           outcome, deadline_at, status: active|archived, created_at, updated_at)
+           outcome, deadline_at, status: active|archived, version, created_at, updated_at)
 notes(id, workspace_id → workspaces, container_id → containers NULL = inbox,
       title, content, kind: note|idea|decision|preference|fact|task|reference|journal|review|output,
       status: canonical|draft|deprecated, tags JSON, source, client,
@@ -359,8 +373,9 @@ notes(id, workspace_id → workspaces, container_id → containers NULL = inbox,
       version, created_at, updated_at, deleted_at NULL = live)
 notes_fts(title, content, summary)  — FTS5 trigram, external content = notes, kept by triggers
 note_versions(id, note_id, version, title, content, tags, status, container_id, reason, actor, created_at)
-dream_proposals(id, workspace_id → workspaces, key, change JSON: merge|supersede|retag, reason, basis JSON, applied JSON | NULL,
+dream_proposals(id, workspace_id → workspaces, key, change JSON: merge|supersede|retag|archive|move, reason, basis JSON, applied JSON | NULL,
                 status: pending|applying|applied|reverting|dismissed|reverted|stale, created_at, resolved_at = decision or claim time) UNIQUE(workspace_id, key)
+dream_pairs(low_id, high_id, low_version, high_version, checked_at) PK(low_id, high_id)  — note versions a candidate pair was last looked at
 links(source_id, target_id, type: relates_to|supersedes|duplicate_of|part_of|follows, provenance: explicit|inferred,
       weight, created_at) PK(source_id, target_id, type)
 access_tokens(id, name, token_hash UNIQUE, workspace_ids JSON | NULL = all, default_workspace_id,

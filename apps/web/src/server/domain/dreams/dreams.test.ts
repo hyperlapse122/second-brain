@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { dreamPairs, dreamProposals, events, links, noteVersions, notes, workspaces, type Note } from "../../db/schema.ts";
+import { containers, dreamPairs, dreamProposals, events, links, noteVersions, notes, workspaces, type Note } from "../../db/schema.ts";
 import { D1_QUERY_LIMIT, queriesSpent, withQueryBudget } from "../../db/query-budget.ts";
 import { testDb } from "../../db/test-sqlite.ts";
 import { accessFromGrant, ownerAccess } from "../access.ts";
@@ -42,6 +42,7 @@ const { MAX_JUDGMENTS } = await import("./pairs.ts");
 const { listDreams, resolveDream } = await import("./proposals.ts");
 const { undoNote } = await import("../history.ts");
 const { brief } = await import("../brief.ts");
+const { updateContainer } = await import("../organize.ts");
 const { MAX_RETAG_NOTES } = await import("./kinds.ts");
 
 const owner = ownerAccess("web");
@@ -396,7 +397,7 @@ describe("retag", () => {
       await runDreams();
       return queriesSpent();
     });
-    expect(quiet).toBeLessThan(10);
+    expect(quiet).toBeLessThan(12);
   });
 
   const copies = (count: number, tags: string[]) => Array.from({ length: count }, () => tags);
@@ -721,6 +722,208 @@ describe("applying and reverting", () => {
       expect((await noteOf("t1")).version).toBe(1);
       await expect(resolveDream(owner, row.id, "apply")).rejects.toThrow("dismissed");
     });
+  });
+});
+
+describe("container proposals", () => {
+  const DAY = 86_400_000;
+  const ago = (days: number) => Date.now() - days * DAY;
+  const addContainer = (id: string, over: Partial<typeof containers.$inferInsert> = {}) =>
+    db().insert(containers).values({ id, workspaceId: "ws_1", kind: "project", name: `name ${id}`, createdAt: ago(1), updatedAt: ago(1), ...over });
+  const containerOf = (id: string) => db().select().from(containers).where(eq(containers.id, id)).get();
+  const first = async () => (await proposals())[0]!;
+
+  describe("archive", () => {
+    it("proposes archiving a project whose deadline passed more than a week ago, and says how long", async () => {
+      await addContainer("pj1", { deadlineAt: ago(8), createdAt: ago(9) });
+      await addNote("n1", { containerId: "pj1", updatedAt: Date.now() });
+      await addContainer("pj2", { deadlineAt: ago(6), createdAt: ago(9) });
+
+      expect((await runDreams()).created).toBe(1);
+      expect(await first()).toMatchObject({
+        key: "archive:pj1",
+        status: "pending",
+        change: { kind: "archive", containerId: "pj1" },
+        reason: "마감일이 8일 지났어요. 보관하자고 제안해요.",
+        basis: { pj1: 1 },
+      });
+    });
+
+    it("proposes archiving a project nothing touched for a month, by its notes or else its creation", async () => {
+      await addContainer("pj1", { createdAt: ago(31) });
+      await addContainer("pj2", { createdAt: ago(90) });
+      await addNote("n2", { containerId: "pj2", updatedAt: ago(40) });
+      await addNote("n3", { containerId: "pj2", updatedAt: ago(35), deletedAt: ago(1) });
+      await addContainer("pj3", { createdAt: ago(90) });
+      await addNote("n4", { containerId: "pj3", updatedAt: ago(5) });
+      await addContainer("pj4", { createdAt: ago(29) });
+
+      await runDreams();
+      const byKey = Object.fromEntries((await proposals()).map((p) => [p.key, p.reason]));
+      expect(byKey).toEqual({
+        "archive:pj1": "31일째 움직임이 없어요. 보관하자고 제안해요.",
+        "archive:pj2": "40일째 움직임이 없어요. 보관하자고 제안해요.",
+      });
+    });
+
+    it("leaves areas, resources, archived projects, and other workspaces' active ones alone", async () => {
+      await addContainer("ar1", { kind: "area", createdAt: ago(90) });
+      await addContainer("rs1", { kind: "resource", createdAt: ago(90) });
+      await addContainer("pj1", { status: "archived", createdAt: ago(90) });
+      await db().update(workspaces).set({ status: "archived" }).where(eq(workspaces.id, "ws_1"));
+      await addContainer("pj2", { createdAt: ago(90) });
+
+      expect((await runDreams()).created).toBe(0);
+    });
+
+    it("is idempotent, and a dismissed proposal is not proposed again", async () => {
+      await addContainer("pj1", { createdAt: ago(90) });
+
+      expect((await runDreams()).created).toBe(1);
+      expect((await runDreams()).created).toBe(0);
+      await resolveDream(owner, (await first()).id, "dismiss");
+      expect((await runDreams()).created).toBe(0);
+    });
+
+    it("archives the project on apply and restores it on revert", async () => {
+      await addContainer("pj1", { createdAt: ago(90) });
+      await runDreams();
+      const row = await first();
+
+      const done = await resolveDream(owner, row.id, "apply");
+      expect(done).toMatchObject({ status: "applied", applied: { pj1: 2 } });
+      expect(await containerOf("pj1")).toMatchObject({ status: "archived", version: 2 });
+
+      const reverted = await resolveDream(owner, row.id, "revert");
+      expect(reverted).toMatchObject({ status: "reverted", applied: {} });
+      expect(await containerOf("pj1")).toMatchObject({ status: "active", version: 3 });
+    });
+
+    it("goes stale when the container was edited since the proposal, and changes nothing", async () => {
+      await addContainer("pj1", { createdAt: ago(90) });
+      await runDreams();
+      await updateContainer(owner, "pj1", { name: "renamed" });
+
+      await expect(resolveDream(owner, (await first()).id, "apply")).rejects.toThrow("stale");
+      expect(await containerOf("pj1")).toMatchObject({ status: "active", name: "renamed" });
+      expect((await first()).status).toBe("stale");
+    });
+
+    it("refuses to revert once the container was edited after, and keeps it archived", async () => {
+      await addContainer("pj1", { createdAt: ago(90) });
+      await runDreams();
+      const row = await first();
+      await resolveDream(owner, row.id, "apply");
+      await updateContainer(owner, "pj1", { outcome: "shipped" });
+
+      await expect(resolveDream(owner, row.id, "revert")).rejects.toThrow("would undo that edit");
+      expect(await containerOf("pj1")).toMatchObject({ status: "archived", outcome: "shipped" });
+      expect((await first()).status).toBe("applied");
+    });
+  });
+
+  describe("move", () => {
+    const suggest = (containerId: string) => ({ type: "existing", containerId }) as const;
+    const waiting = (id: string, containerId: string, over: Partial<typeof notes.$inferInsert> = {}) =>
+      addNote(id, { createdAt: ago(15), suggestion: suggest(containerId), ...over });
+
+    beforeEach(async () => {
+      await addContainer("ar1", { kind: "area" });
+    });
+
+    it("proposes filing a note into the container its suggestion names after two weeks in the inbox", async () => {
+      await waiting("n1", "ar1");
+
+      expect((await runDreams()).created).toBe(1);
+      expect(await first()).toMatchObject({
+        key: "move:n1:ar1",
+        change: { kind: "move", noteId: "n1", containerId: "ar1" },
+        reason: "15일째 인박스에 있어요. 분류 제안대로 「name ar1」 컨테이너로 옮기자고 제안해요.",
+        basis: { n1: 1, ar1: 1 },
+      });
+    });
+
+    it("leaves out young notes, new-container suggestions, filed notes, reviews, trashed notes, and unusable targets", async () => {
+      await db().insert(workspaces).values({ id: "ws_2", slug: "v", name: "V" });
+      await addContainer("ar2", { kind: "area", status: "archived" });
+      await addContainer("ar3", { kind: "area", workspaceId: "ws_2" });
+      await waiting("n1", "ar1", { createdAt: ago(13) });
+      await waiting("n2", "ar1", { suggestion: { type: "new", container: { kind: "project", name: "X", description: "", outcome: "" } } });
+      await waiting("n3", "ar1", { containerId: "ar1" });
+      await waiting("n4", "ar1", { kind: "review" });
+      await waiting("n5", "ar1", { deletedAt: 1 });
+      await waiting("n6", "ar2");
+      await waiting("n7", "ar3");
+      await waiting("n8", "ar_gone");
+      await addNote("n9", { createdAt: ago(40) });
+
+      expect((await runDreams()).created).toBe(0);
+    });
+
+    it("includes mirrored notes, and proposes each note once", async () => {
+      await waiting("n1", "ar1", { source: "m365" });
+
+      expect((await runDreams()).created).toBe(1);
+      expect((await runDreams()).created).toBe(0);
+    });
+
+    it("stores at most twenty a night, oldest first", async () => {
+      for (let i = 1; i <= 25; i++) await waiting(`n${i}`, "ar1", { createdAt: ago(100 - i) });
+
+      expect((await runDreams()).created).toBe(20);
+      expect((await proposals()).map((p) => p.key)).not.toContain("move:n25:ar1");
+      expect((await runDreams()).created).toBe(5);
+    });
+
+    it("files the note on apply, clearing its suggestion, and puts it back in the inbox on revert", async () => {
+      await waiting("n1", "ar1");
+      await runDreams();
+      const row = await first();
+
+      const done = await resolveDream(owner, row.id, "apply");
+      expect(done.applied).toEqual({ n1: 2 });
+      expect(await noteOf("n1")).toMatchObject({ containerId: "ar1", suggestion: null });
+
+      await resolveDream(owner, row.id, "revert");
+      expect(await noteOf("n1")).toMatchObject({ containerId: null });
+    });
+
+    it("goes stale when the target container changed, and changes nothing", async () => {
+      await waiting("n1", "ar1");
+      await runDreams();
+      await updateContainer(owner, "ar1", { description: "changed" });
+
+      await expect(resolveDream(owner, (await first()).id, "apply")).rejects.toThrow("stale");
+      expect((await noteOf("n1")).containerId).toBeNull();
+    });
+
+    it("goes stale when the target container was archived", async () => {
+      await waiting("n1", "ar1");
+      await runDreams();
+      await updateContainer(owner, "ar1", { status: "archived" });
+
+      await expect(resolveDream(owner, (await first()).id, "apply")).rejects.toThrow("stale");
+    });
+
+    it("goes stale when the note was edited since", async () => {
+      await waiting("n1", "ar1");
+      await runDreams();
+      await db().update(notes).set({ version: 2 }).where(eq(notes.id, "n1"));
+
+      await expect(resolveDream(owner, (await first()).id, "apply")).rejects.toThrow("stale");
+    });
+  });
+
+  it("names the containers in the queue, and not those the client cannot read", async () => {
+    await db().insert(workspaces).values({ id: "ws_2", slug: "v", name: "V" });
+    await addContainer("pj1", { name: "출시 준비", createdAt: ago(90) });
+    await addContainer("pj2", { name: "비공개", workspaceId: "ws_2", createdAt: ago(90) });
+    await runDreams();
+
+    const views = await listDreams(owner, { status: "pending" });
+    expect(Object.fromEntries(views.flatMap((v) => Object.entries(v.titles)))).toEqual({ pj1: "출시 준비", pj2: "비공개" });
+    const limited = accessFromGrant({ workspaceIds: ["ws_1"], defaultWorkspaceId: "ws_1" }, { actor: "t", channel: "mcp", client: "", canWrite: false });
+    expect((await listDreams(limited)).flatMap((v) => Object.values(v.titles))).toEqual(["출시 준비"]);
   });
 });
 

@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import { hasLlm } from "../../ai/llm.ts";
 import { db } from "../../db/client.ts";
 import { workspaces } from "../../db/schema.ts";
+import { runContainers } from "./containers.ts";
 import { runPairs } from "./pairs.ts";
 import { settleStuckDreams } from "./proposals.ts";
 import { runRetags } from "./retag.ts";
@@ -17,7 +18,7 @@ export async function runDreams(): Promise<DreamRun> {
   await settleStuckDreams();
   const active = await db().select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.status, "active"));
   let created = 0;
-  for (const { id } of active) created += await runRetags(id);
+  for (const { id } of active) created += (await runRetags(id)) + (await runContainers(id));
   if (!hasLlm()) return { created, judged: 0 };
   const pairs = await runPairs(new Set(active.map((w) => w.id)));
   return { created: created + pairs.created, judged: pairs.judged };

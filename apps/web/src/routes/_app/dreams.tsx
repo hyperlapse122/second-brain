@@ -29,7 +29,7 @@ export const Route = createFileRoute("/_app/dreams")({
 
 type Proposal = Awaited<ReturnType<typeof listDreamProposalsFn>>[number];
 
-const KIND_LABEL = { merge: "중복 합치기", supersede: "최신 노트로 대체", retag: "태그 표기 통일" } as const;
+const KIND_LABEL = { merge: "중복 합치기", supersede: "최신 노트로 대체", retag: "태그 표기 통일", archive: "프로젝트 보관", move: "인박스 정리" } as const;
 
 const DONE = {
   apply: "적용했어요",
@@ -54,7 +54,7 @@ function DreamsPage() {
 
   return (
     <>
-      <PageHeader title="정리 제안" description="밤사이 찾은 중복, 모순, 태그 표기예요. 적용하기 전에는 아무것도 바뀌지 않아요" />
+      <PageHeader title="정리 제안" description="밤사이 찾은 중복, 모순, 태그 표기, 보관할 프로젝트, 인박스에 머문 노트예요. 적용하기 전에는 아무것도 바뀌지 않아요" />
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-12 px-4 py-6 md:px-6 lg:py-10">
         {pending.length === 0 ? (
           <Empty className="py-16">
@@ -63,7 +63,7 @@ function DreamsPage() {
                 <MoonStarIcon className="size-5" />
               </span>
               <EmptyTitle>기다리는 제안이 없어요</EmptyTitle>
-              <EmptyDescription>매일 새벽 3시 30분에 겹치거나 어긋난 기록을 찾아봐요. 찾으면 알림으로 알려 드려요.</EmptyDescription>
+              <EmptyDescription>매일 새벽 3시 30분에 겹치거나 어긋난 기록과 오래 머문 프로젝트를 찾아봐요. 찾으면 알림으로 알려 드려요.</EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
@@ -79,6 +79,14 @@ function DreamsPage() {
         ) : null}
       </div>
     </>
+  );
+}
+
+function ContainerLink({ id, titles }: { id: string; titles: Proposal["titles"] }) {
+  return (
+    <Link to="/para/$containerId" params={{ containerId: id }} className="font-medium underline-offset-2 hover:underline">
+      {titles[id] ?? id}
+    </Link>
   );
 }
 
@@ -151,6 +159,24 @@ function Preview({ proposal }: { proposal: Proposal }) {
       </p>
     );
   }
+  if (change.kind === "archive") {
+    return (
+      <p className="text-sm">
+        <ContainerLink id={change.containerId} titles={titles} />
+        <span className="text-muted-foreground"> 프로젝트를 보관해요. 되돌리면 다시 진행 중이 돼요.</span>
+      </p>
+    );
+  }
+  if (change.kind === "move") {
+    return (
+      <p className="text-sm">
+        <NoteLink id={change.noteId} titles={titles} />
+        <span className="text-muted-foreground"> 노트를 </span>
+        <ContainerLink id={change.containerId} titles={titles} />
+        <span className="text-muted-foreground"> 컨테이너로 옮겨요.</span>
+      </p>
+    );
+  }
   return (
     <p className="flex flex-wrap items-center gap-1.5 text-sm">
       {change.from.map((t) => (
@@ -209,7 +235,7 @@ function ProposalCard({
             </Button>
           </>
         ) : !proposal.revertible ? (
-          <span className="text-xs text-muted-foreground">휴지통에서 영구 삭제된 노트가 있어 되돌릴 수 없어요</span>
+          <span className="text-xs text-muted-foreground">휴지통에서 영구 삭제된 노트나 없어진 컨테이너가 있어 되돌릴 수 없어요</span>
         ) : (
           <Button size="sm" variant="outline" disabled={busy} onClick={() => onResolve("revert")}>
             {busy ? <Spinner data-icon="inline-start" /> : null}

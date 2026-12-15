@@ -20,7 +20,7 @@ import {
   type NoteKind,
   type NoteStatus,
 } from "../../shared/enums.ts";
-import type { DreamChange, NoteVersions } from "../../shared/dream.ts";
+import type { DreamChange, Versions } from "../../shared/dream.ts";
 
 /**
  * D1 schema. The FTS5 index (`notes_fts`) and its sync triggers live in hand-written SQL in
@@ -67,6 +67,8 @@ export const containers = sqliteTable(
     outcome: text("outcome").notNull().default(""),
     deadlineAt: timestamp("deadline_at"),
     status: text("status", { enum: LIFECYCLE_STATUSES }).notNull().default("active"),
+    /** Bumped by every edit, so a dream proposal can tell the container changed since it read it. */
+    version: integer("version").notNull().default(1),
     createdAt: timestamp("created_at").notNull().default(now),
     updatedAt: timestamp("updated_at").notNull().default(now),
   },
@@ -178,8 +180,8 @@ export const dreamProposals = sqliteTable(
     key: text("key").notNull(),
     change: text("change", { mode: "json" }).$type<DreamChange>().notNull(),
     reason: text("reason").notNull(),
-    basis: text("basis", { mode: "json" }).$type<NoteVersions>().notNull().default(sql`'{}'`),
-    applied: text("applied", { mode: "json" }).$type<NoteVersions | null>(),
+    basis: text("basis", { mode: "json" }).$type<Versions>().notNull().default(sql`'{}'`),
+    applied: text("applied", { mode: "json" }).$type<Versions | null>(),
     status: text("status", { enum: DREAM_STATUSES }).notNull().default("pending"),
     createdAt: timestamp("created_at").notNull().default(now),
     resolvedAt: timestamp("resolved_at"),
