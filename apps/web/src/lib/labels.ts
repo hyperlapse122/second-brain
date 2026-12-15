@@ -87,6 +87,9 @@ const SOURCE_LABEL: Record<string, string> = {
   notion: "Notion",
   ical: "캘린더",
   imap: "메일",
+  m365: "메일",
+  teams: "Teams",
+  "outlook-calendar": "캘린더",
 };
 
 export function sourceName(source: string): string {

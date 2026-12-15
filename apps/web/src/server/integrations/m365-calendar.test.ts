@@ -3,7 +3,8 @@ import type { Integration } from "../db/schema.ts";
 import type { Mirror, MirrorItem } from "./mirror.ts";
 import type { SyncContext, SyncOutcome } from "./types.ts";
 
-vi.mock("./outlook-ical-feed.ts", () => ({ hasOutlookIcalFeed: async () => false }));
+const ical = vi.hoisted(() => ({ present: false }));
+vi.mock("./outlook-ical-feed.ts", () => ({ hasOutlookIcalFeed: async () => ical.present }));
 vi.mock("./mail/context.ts", () => ({ mailContext: () => ({}) }));
 vi.mock("./teams.ts", () => ({ syncChats: async (): Promise<SyncOutcome> => ({ cursor: {}, created: 0, updated: 0, removed: 0 }) }));
 
@@ -31,13 +32,19 @@ const event = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-function graph(events: unknown[]) {
-  const calls: { url: string; headers: Record<string, string> }[] = [];
+/** Graph's calendarView in pages: `pages[n]` is page n+1, linked to the next one; a `forever` list links every page to another. */
+function graph(pages: unknown[][], forever = false) {
+  const calls: string[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      calls.push({ url: String(input), headers: (init?.headers ?? {}) as Record<string, string> });
-      return Response.json({ value: String(input).includes("/calendarView") ? events : [] });
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (!url.includes("/calendarView")) return Response.json({ value: [] });
+      const n = Number(new URL(url).searchParams.get("page") ?? 1);
+      const value = forever ? pages[0]!.map((e) => ({ ...(e as object), id: `E${n}` })) : (pages[n - 1] ?? []);
+      const more = forever || n < pages.length;
+      return Response.json({ value, ...(more ? { "@odata.nextLink": `https://graph.microsoft.com/v1.0/me/calendarView?page=${n + 1}` } : {}) });
     }),
   );
   return calls;
@@ -63,7 +70,7 @@ function memoryMirror(known: Record<string, string> = {}) {
   return { mirror: mirror as unknown as Mirror, notes, upserts };
 }
 
-const context = (mirror: Mirror, cursor: Record<string, unknown> = {}): SyncContext => ({
+const context = (mirror: Mirror, cursor: Record<string, unknown> = {}, saveCursor: SyncContext["saveCursor"] = async () => {}): SyncContext => ({
   integration: { id: "int_1", workspaceId: "ws_1" } as Integration,
   secret,
   config,
@@ -71,16 +78,19 @@ const context = (mirror: Mirror, cursor: Record<string, unknown> = {}): SyncCont
   mirror,
   now: NOW,
   patchSecret: async () => secret,
-  saveCursor: async () => {},
+  saveCursor,
 });
 
 const mine = { hasOutlookIcal: async () => false };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  ical.present = false;
+});
 
 describe("outlook calendar part", () => {
   it("mirrors an event as a meeting note and keeps its position under cursor.calendar", async () => {
-    graph([event()]);
+    graph([[event()]]);
     const { mirror, upserts } = memoryMirror();
     const outcome = await provider.sync({ ...context(mirror, { calendar: { syncedAt: 1 } }), mirror });
 
@@ -91,17 +101,36 @@ describe("outlook calendar part", () => {
     expect(upserts[0]!.content).toContain("https://teams.microsoft.com/l/meetup-join/x");
   });
 
-  it("asks Graph for UTC times and reads recurring occurrences through calendarView", async () => {
-    const calls = graph([]);
-    await syncCalendar(context(memoryMirror().mirror), mine);
-    expect(calls[0]!.url).toContain("/me/calendarView?");
-    expect(calls[0]!.headers.Prefer).toBe('outlook.timezone="UTC"');
+  it("makes one note per occurrence of a recurring event", async () => {
+    const nextDay = "2026-12-06T01:00:00.0000000";
+    graph([[event({ id: "SERIES" }), event({ id: "SERIES", start: { dateTime: nextDay, timeZone: "UTC" } })]]);
+    const { mirror, notes } = memoryMirror();
+    expect(await syncCalendar(context(mirror), mine)).toMatchObject({ created: 2 });
+    expect([...notes.keys()].sort()).toEqual([`outlook:SERIES|${START_MS}`, `outlook:SERIES|${Date.parse("2026-12-06T01:00:00Z")}`]);
+  });
+
+  it("follows @odata.nextLink across pages", async () => {
+    graph([[event({ id: "A" })], [event({ id: "B" })], [event({ id: "C" })]]);
+    const { mirror, notes } = memoryMirror();
+    expect(await syncCalendar(context(mirror), mine)).toMatchObject({ created: 3 });
+    expect([...notes.keys()].sort()).toEqual(["A", "B", "C"].map((id) => `outlook:${id}|${START_MS}`));
+  });
+
+  it("keeps known upcoming notes when the page cap cuts the window short", async () => {
+    const calls = graph([[event()]], true);
+    const unseen = `outlook:UNSEEN|${NOW + 5 * 86_400_000}`;
+    const { mirror, notes } = memoryMirror({ [unseen]: "ck" });
+    const outcome = await syncCalendar(context(mirror), mine);
+    expect(outcome.removed).toBe(0);
+    expect(notes.has(unseen)).toBe(true);
+    expect(outcome.created).toBeGreaterThan(0);
+    expect(calls.length).toBeLessThan(50);
   });
 
   it("updates the note when an event's changeKey changes", async () => {
     const id = `outlook:E1|${START_MS}`;
     const { mirror, notes, upserts } = memoryMirror({ [id]: "ck1" });
-    graph([event({ changeKey: "ck2", subject: "Standup (moved to Room 5)" })]);
+    graph([[event({ changeKey: "ck2", subject: "Standup (moved to Room 5)" })]]);
 
     expect(await syncCalendar(context(mirror), mine)).toMatchObject({ created: 0, updated: 1, removed: 0 });
     expect(notes.get(id)).toBe("ck2");
@@ -110,7 +139,7 @@ describe("outlook calendar part", () => {
 
   it("leaves an unchanged event alone", async () => {
     const { mirror, upserts } = memoryMirror({ [`outlook:E1|${START_MS}`]: "ck1" });
-    graph([event()]);
+    graph([[event()]]);
     expect(await syncCalendar(context(mirror), mine)).toMatchObject({ created: 0, updated: 0, removed: 0 });
     expect(upserts).toEqual([]);
   });
@@ -118,12 +147,12 @@ describe("outlook calendar part", () => {
   it("removes a cancelled upcoming event and never creates one", async () => {
     const id = `outlook:E1|${START_MS}`;
     const known = memoryMirror({ [id]: "ck1" });
-    graph([event({ isCancelled: true })]);
+    graph([[event({ isCancelled: true })]]);
     expect(await syncCalendar(context(known.mirror), mine)).toMatchObject({ created: 0, removed: 1 });
     expect(known.notes.has(id)).toBe(false);
 
     const empty = memoryMirror();
-    graph([event({ isCancelled: true })]);
+    graph([[event({ isCancelled: true })]]);
     expect(await syncCalendar(context(empty.mirror), mine)).toMatchObject({ created: 0, removed: 0 });
     expect(empty.upserts).toEqual([]);
   });
@@ -131,26 +160,31 @@ describe("outlook calendar part", () => {
   it("keeps the note of a past event that has left the window", async () => {
     const past = `outlook:OLD|${NOW - 86_400_000}`;
     const { mirror, notes } = memoryMirror({ [past]: "ck" });
-    graph([]);
+    graph([[]]);
     await syncCalendar(context(mirror), mine);
     expect(notes.has(past)).toBe(true);
   });
 });
 
 describe("outlook calendar next to an Outlook iCal row", () => {
-  it("skips the sync, touches neither Graph nor notes, and says why in the cursor", async () => {
-    const calls = graph([event()]);
+  it("refuses with the reason, and touches neither Graph nor notes", async () => {
+    const calls = graph([[event()]]);
     const { mirror, upserts } = memoryMirror();
-    const log = vi.spyOn(console, "error").mockImplementation(() => {});
-
-    const first = await syncCalendar(context(mirror), { hasOutlookIcal: async () => true });
-    expect(first).toEqual({ cursor: { syncedAt: NOW, skipped: "ical" }, created: 0, updated: 0, removed: 0 });
+    await expect(syncCalendar(context(mirror), { hasOutlookIcal: async () => true })).rejects.toThrow(/iCal/);
     expect(calls).toEqual([]);
     expect(upserts).toEqual([]);
-    expect(log).toHaveBeenCalledTimes(1);
+  });
 
-    await syncCalendar(context(mirror, first.cursor), { hasOutlookIcal: async () => true });
-    expect(log).toHaveBeenCalledTimes(1);
-    log.mockRestore();
+  it("fails the Microsoft 365 run with that reason while chats still sync and the calendar position stays put", async () => {
+    ical.present = true;
+    graph([[event()]]);
+    const store = { cursor: { calendar: { syncedAt: 1 } } as Record<string, unknown> };
+    const { mirror, upserts } = memoryMirror();
+
+    await expect(provider.sync(context(mirror, store.cursor, async (cursor) => void (store.cursor = cursor)))).rejects.toThrow(/iCal/);
+    expect(store.cursor.calendar).toEqual({ syncedAt: 1 });
+    expect(store.cursor.chat).toEqual({});
+    expect(store.cursor.mail).toBeDefined();
+    expect(upserts).toEqual([]);
   });
 });

@@ -21,7 +21,12 @@ export async function hasOutlookIcalFeed(workspaceId: string): Promise<boolean> 
     .from(integrations)
     .where(and(eq(integrations.workspaceId, workspaceId), eq(integrations.provider, "ical"), ne(integrations.status, "paused")));
   for (const { secretEnc } of rows) {
-    if (secretEnc && isOutlookFeed(await decryptString(env.ENCRYPTION_KEY, secretEnc))) return true;
+    if (!secretEnc) continue;
+    try {
+      if (isOutlookFeed(await decryptString(env.ENCRYPTION_KEY, secretEnc))) return true;
+    } catch (error) {
+      console.error("outlook ical check: skipped a feed row that does not decrypt", error);
+    }
   }
   return false;
 }

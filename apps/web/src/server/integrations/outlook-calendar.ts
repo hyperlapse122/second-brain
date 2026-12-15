@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GraphClient } from "./graph-client.ts";
+import { IMMUTABLE_IDS } from "./m365-graph.ts";
 import { m365ConfigSchema, M365Tokens, parseM365Secret } from "./m365-auth.ts";
 import { hasOutlookIcalFeed } from "./outlook-ical-feed.ts";
 import { MAX_ITEMS_PER_RUN, type SyncContext, type SyncOutcome } from "./types.ts";
@@ -82,18 +83,17 @@ async function readWindow(client: GraphClient, from: number, to: number): Promis
 
 /**
  * The calendar half of a Microsoft 365 row's sync: events in a window around now, one note per occurrence. A
- * cancelled event counts as gone. A workspace that already mirrors an Outlook calendar through an iCal row is skipped
- * until that row is removed, so no event lands in two notes.
+ * cancelled event counts as gone. A workspace that already mirrors an Outlook calendar through an iCal row fails with
+ * a message saying so until that row is removed, so no event lands in two notes.
  */
 export async function syncCalendar(ctx: SyncContext, deps: { hasOutlookIcal: (workspaceId: string) => Promise<boolean> } = { hasOutlookIcal: hasOutlookIcalFeed }): Promise<SyncOutcome> {
   const { integration, config: rawConfig, secret, mirror, now, patchSecret } = ctx;
   if (await deps.hasOutlookIcal(integration.workspaceId)) {
-    if (ctx.cursor.skipped !== "ical") console.error("outlook calendar sync skipped: this workspace already mirrors an Outlook calendar through an iCal feed; remove that iCal integration to use the Microsoft 365 calendar");
-    return { cursor: { syncedAt: now, skipped: "ical" }, created: 0, updated: 0, removed: 0 };
+    throw new Error("이 워크스페이스는 이미 iCal 연동으로 Outlook 캘린더를 가져오고 있어요. 같은 일정이 노트 두 개로 생기지 않도록 Microsoft 365 캘린더는 그 iCal 연동을 삭제할 때까지 보류됩니다. iCal 연동을 삭제해도 이미 만들어진 iCal 노트는 그대로 남아요.");
   }
 
   const config = m365ConfigSchema.parse(rawConfig);
-  const client = new GraphClient(new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, now: () => Date.now() }), { Prefer: 'outlook.timezone="UTC"' });
+  const client = new GraphClient(new M365Tokens({ config, secret: parseM365Secret(secret), patch: patchSecret, now: () => Date.now() }), { Prefer: `outlook.timezone="UTC", ${IMMUTABLE_IDS.prefer}` });
   const { events, complete } = await readWindow(client, now - LOOKBACK_DAYS * DAY, now + LOOKAHEAD_DAYS * DAY);
   const live = events.filter((e) => !e.isCancelled).map(occurrenceOf);
   const liveIds = new Set(live.map((o) => o.externalId));
