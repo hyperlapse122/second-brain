@@ -9,13 +9,15 @@ import { decryptString, encryptString } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
 import { applyMailPolicyPatch, readMailPolicy, type MailPolicy, type MailPolicyPatch } from "./mail/policy.ts";
 import { SigninRequiredError } from "./m365-auth.ts";
+import { googleConfigSchema, type DrivePatch } from "./google-auth.ts";
+import type { DriveSource } from "../../shared/drive.ts";
 import { dueIntegrations } from "./due.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
 import { patchIntegrationSecret } from "./secret.ts";
 import { applyChatPolicyPatch, readChatPolicy, type ChatPolicy, type ChatPolicyPatch } from "./teams-triage.ts";
 import type { MailSource, SourceContext } from "./types.ts";
-import { hasChatPolicy, isMailSource } from "../../shared/enums.ts";
+import { hasChatPolicy, hasDriveSources, isMailSource } from "../../shared/enums.ts";
 
 export type IntegrationView = Omit<Integration, "secretEnc" | "cursor" | "config" | "oauthState"> & {
   config: Record<string, string | number | boolean | null>;
@@ -23,15 +25,18 @@ export type IntegrationView = Omit<Integration, "secretEnc" | "cursor" | "config
   mail: MailPolicy | null;
   /** The Teams chat policy of a Microsoft 365 integration; null for other sources. */
   chat: ChatPolicy | null;
+  /** Which Drive files a Google integration mirrors; null for other sources. */
+  drive: { sources: DriveSource[] } | null;
 };
 
 const view = ({ secretEnc: _secret, cursor: _cursor, oauthState: _state, config, ...rest }: Integration): IntegrationView => {
-  const { mail: _mail, chat: _chat, ...plain } = config;
+  const { mail: _mail, chat: _chat, sources: _sources, ...plain } = config;
   return {
     ...rest,
     config: plain as IntegrationView["config"],
     mail: isMailSource(rest.provider) ? readMailPolicy(config) : null,
     chat: hasChatPolicy(rest.provider) ? readChatPolicy(config) : null,
+    drive: hasDriveSources(rest.provider) ? { sources: googleConfigSchema.parse(config).sources } : null,
   };
 };
 
@@ -85,6 +90,8 @@ export interface IntegrationPatch {
   name?: string;
   mail?: MailPolicyPatch;
   chat?: ChatPolicyPatch;
+  /** New Drive selectors. The sync starts over, so files outside them are removed and new ones imported. */
+  drive?: DrivePatch;
 }
 
 export async function updateIntegration(access: Access, id: string, patch: IntegrationPatch): Promise<IntegrationView> {
@@ -95,15 +102,18 @@ export async function updateIntegration(access: Access, id: string, patch: Integ
   if (patch.name !== undefined && !name) throw invalid("The name cannot be empty");
   if (patch.mail && !isMailSource(row.provider)) throw invalid(`${row.provider} has no mail policy`);
   if (patch.chat && !hasChatPolicy(row.provider)) throw invalid(`${row.provider} has no chat policy`);
+  if (patch.drive && !hasDriveSources(row.provider)) throw invalid(`${row.provider} has no Drive sources`);
   const mail = patch.mail ? applyMailPolicyPatch(readMailPolicy(row.config), patch.mail) : null;
   const chat = patch.chat ? applyChatPolicyPatch(readChatPolicy(row.config), patch.chat) : null;
-  const policies = [mail && (["$.mail", mail] as const), chat && (["$.chat", chat] as const)].filter((p) => p !== null);
+  const policies = [mail ? (["$.mail", mail] as const) : null, chat ? (["$.chat", chat] as const) : null, patch.drive ? (["$.sources", patch.drive.sources] as const) : null].filter((p) => p !== null);
   const config = setConfigPathsInPlace(policies);
   const updated = await db()
     .update(integrations)
     .set({
       ...(name ? { name } : {}),
       ...(policies.length > 0 ? { config } : {}),
+      // A new selection is applied by listing everything again; unchanged files cost no export and the sweep removes the rest.
+      ...(patch.drive ? { cursor: {} } : {}),
     })
     .where(eq(integrations.id, id))
     .returning()

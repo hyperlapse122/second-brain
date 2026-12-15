@@ -1,0 +1,8 @@
+{
+  "kind": "drive#changeList",
+  "newStartPageToken": "102",
+  "changes": [
+    { "kind": "drive#change", "changeType": "file", "fileId": "sheet-budget-0000", "removed": true },
+    { "kind": "drive#change", "changeType": "file", "fileId": "slides-kickoff-00", "removed": false, "file": { "id": "slides-kickoff-00", "name": "Kickoff", "mimeType": "application/vnd.google-apps.presentation", "modifiedTime": "2026-12-01T13:00:00.000Z", "parents": ["team-sub-folder-1"], "ownedByMe": true, "trashed": true } }
+  ]
+}

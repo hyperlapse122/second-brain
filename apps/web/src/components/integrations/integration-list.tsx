@@ -7,6 +7,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { deleteIntegrationFn, listIntegrationsFn, pauseIntegrationFn, startIntegrationLoginFn, syncIntegrationFn } from "@/server/fns/integrations";
 import { needsSignin } from "@/shared/enums";
 import { ChatSettings } from "./chat-settings";
+import { DriveSettings } from "./drive-settings";
 import { MailSettings } from "./mail-settings";
 import { PROVIDERS } from "./providers";
 
@@ -67,6 +68,7 @@ export function IntegrationList({ workspaceId }: { workspaceId: string }) {
                 </Alert>
               ) : null}
               {item.mail ? <MailSettings key={item.id} item={{ id: item.id, name: item.name, mail: item.mail }} /> : null}
+              {item.drive ? <DriveSettings key={item.id} item={{ id: item.id, drive: item.drive }} /> : null}
               {item.chat ? <ChatSettings key={item.id} item={{ id: item.id, name: item.name, chat: item.chat }} /> : null}
               <div className="flex flex-wrap gap-2">
                 {needsSignin(item.provider) ? (

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { INTEGRATION_PROVIDERS, needsSignin } from "../../shared/enums.ts";
 import { credentialPayload, EMPTY_CREDENTIALS, PROVIDERS } from "./providers.ts";
 
-const values = { secret: "s3cret", host: "imap.example.com", username: "me@example.com", tenantId: "contoso", clientId: "app-id" };
+const values = { secret: "s3cret", host: "imap.example.com", username: "me@example.com", tenantId: "contoso", clientId: "app-id", sources: [{ kind: "folder" as const, id: "1aBcDeFgHiJkLm" }] };
 
 describe("provider registry", () => {
   it("describes every provider the server accepts", () => {
@@ -11,7 +11,7 @@ describe("provider registry", () => {
 
   it("signs in through OAuth exactly for the providers the server treats as needing a sign-in", () => {
     for (const provider of INTEGRATION_PROVIDERS) {
-      expect(["m365"].includes(PROVIDERS[provider].credential.kind)).toBe(needsSignin(provider));
+      expect(["m365", "google"].includes(PROVIDERS[provider].credential.kind)).toBe(needsSignin(provider));
     }
   });
 });
@@ -27,6 +27,14 @@ describe("credentialPayload", () => {
 
   it("sends no secret for Microsoft sign-in, even if one was typed before switching provider", () => {
     expect(credentialPayload(PROVIDERS.m365.credential, values)).toEqual({ secret: "", config: { tenantId: "contoso", clientId: "app-id" } });
+  });
+
+  it("sends the chosen Drive selectors and no secret for Google", () => {
+    expect(credentialPayload(PROVIDERS.google.credential, values)).toEqual({ secret: "", config: { sources: [{ kind: "folder", id: "1aBcDeFgHiJkLm" }] } });
+  });
+
+  it("starts Google on files shared with the owner", () => {
+    expect(EMPTY_CREDENTIALS.sources).toEqual([{ kind: "shared" }]);
   });
 
   it("starts IMAP on Gmail's server", () => {

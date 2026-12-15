@@ -1,6 +1,7 @@
 import { useId } from "react";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { DriveSourcesEditor } from "./drive-sources-editor";
 import type { CredentialSpec, CredentialValues } from "./providers";
 
 /** The inputs for one credential kind. Adding a kind to `CredentialSpec` fails to compile here until it has its fields. */
@@ -51,6 +52,13 @@ export function CredentialFields({ spec, values, onChange }: { spec: CredentialS
           <p className="text-sm text-muted-foreground">
             비밀 값은 필요 없어요. Entra 앱은 공용 클라이언트(PKCE)로 등록하세요. 연결한 뒤 목록에서 로그인하면 읽기 시작해요. 읽는 범위: {spec.reads}.
           </p>
+        </>
+      );
+    case "google":
+      return (
+        <>
+          <DriveSourcesEditor value={values.sources} onChange={(sources) => onChange({ sources })} />
+          <p className="text-sm text-muted-foreground">비밀 값은 필요 없어요. 연결한 뒤 목록에서 로그인하면 Drive 읽기 전용 권한으로 가져오기 시작해요.</p>
         </>
       );
   }

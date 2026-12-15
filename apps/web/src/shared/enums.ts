@@ -35,17 +35,19 @@ export type LinkType = (typeof LINK_TYPES)[number];
 
 export const LINK_PROVENANCES = ["explicit", "inferred"] as const;
 
-export const INTEGRATION_PROVIDERS = ["notion", "ical", "imap", "m365"] as const;
+export const INTEGRATION_PROVIDERS = ["notion", "ical", "imap", "m365", "google"] as const;
 export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
 /** Every note `source` an integration writes. A Microsoft 365 row writes `m365` for mail and `teams` for chats. */
 export const INTEGRATION_NOTE_SOURCES = [...INTEGRATION_PROVIDERS, "teams"] as const;
 /** The providers whose rows have no secret to hand over: the owner signs in through OAuth, and the row starts as `signin`. */
-export const SIGNIN_PROVIDERS = ["m365"] as const satisfies readonly IntegrationProvider[];
+export const SIGNIN_PROVIDERS = ["m365", "google"] as const satisfies readonly IntegrationProvider[];
 export type SigninProvider = (typeof SIGNIN_PROVIDERS)[number];
 export const needsSignin = (provider: string): provider is SigninProvider => (SIGNIN_PROVIDERS as readonly string[]).includes(provider);
 /** The providers whose rows carry a Teams chat policy. */
 const CHAT_PROVIDERS = ["m365"] as const satisfies readonly IntegrationProvider[];
 export const hasChatPolicy = (provider: string): boolean => (CHAT_PROVIDERS as readonly string[]).includes(provider);
+/** The providers whose rows carry Drive selectors: which files they mirror. */
+export const hasDriveSources = (provider: string): boolean => provider === "google";
 /** The providers whose notes stand for a mail in a mailbox: they store a summary and read the original back. */
 export const MAIL_PROVIDERS = ["imap", "m365"] as const satisfies readonly IntegrationProvider[];
 /** Whether a note's `source` is a mailbox, so its content is a summary of an email. A Teams note's source is `teams`. */

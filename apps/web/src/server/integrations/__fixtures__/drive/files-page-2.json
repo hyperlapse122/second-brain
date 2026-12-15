@@ -1,0 +1,8 @@
+{
+  "kind": "drive#fileList",
+  "files": [
+    { "id": "pdf-contract-0000", "name": "contract.pdf", "mimeType": "application/pdf", "size": "52000", "modifiedTime": "2026-12-01T12:00:00.000Z", "parents": ["team-sub-folder-1"], "ownedByMe": true, "trashed": false, "webViewLink": "https://drive.google.com/file/d/pdf-contract-0000/view" },
+    { "id": "slides-kickoff-00", "name": "Kickoff", "mimeType": "application/vnd.google-apps.presentation", "modifiedTime": "2026-12-01T13:00:00.000Z", "parents": ["team-sub-folder-1"], "ownedByMe": true, "trashed": false },
+    { "id": "form-survey-00000", "name": "Survey", "mimeType": "application/vnd.google-apps.form", "modifiedTime": "2026-12-01T14:00:00.000Z", "parents": ["team-sub-folder-1"], "ownedByMe": true, "trashed": false }
+  ]
+}

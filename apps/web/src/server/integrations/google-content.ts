@@ -8,6 +8,9 @@ export type DriveKind = "doc" | "sheet" | "slides" | "file";
 
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const NOT_CONVERTIBLE = "건너뜀 (지원하지 않는 형식)";
+const NOT_DOWNLOADABLE = "건너뜀 (다운로드가 제한됨)";
+/** Reasons Drive refuses to hand over one file's bytes, as against refusing the request (a rate limit, a lost sign-in). */
+const REFUSALS: Record<string, string> = { exportSizeLimitExceeded: TOO_LARGE, cannotDownloadFile: NOT_DOWNLOADABLE, fileNotDownloadable: NOT_DOWNLOADABLE };
 
 /** How each Google-native type is read. Spreadsheets go out as xlsx because CSV carries only the first sheet. */
 const NATIVE: Record<string, { kind: DriveKind; export: string; as: "text" | "convert" }> = {
@@ -41,15 +44,19 @@ async function convert(name: string, mimeType: string, bytes: Uint8Array<ArrayBu
  * skipped reason; the sync never throws on one file's size.
  */
 export async function readDriveContent(file: DriveFile, drive: DriveReader, converter: MarkdownConverter | undefined): Promise<DriveContent | null> {
+  try {
+    return await read(file, drive, converter);
+  } catch (error) {
+    const refusal = error instanceof DriveError && error.status === 403 ? REFUSALS[error.reason ?? ""] : undefined;
+    if (refusal) return { skipped: refusal };
+    throw error;
+  }
+}
+
+async function read(file: DriveFile, drive: DriveReader, converter: MarkdownConverter | undefined): Promise<DriveContent | null> {
   const native = NATIVE[file.mimeType];
   if (native) {
-    let response: Response | null;
-    try {
-      response = await drive.export(file.id, native.export);
-    } catch (error) {
-      if (error instanceof DriveError && error.reason === "exportSizeLimitExceeded") return { skipped: TOO_LARGE };
-      throw error;
-    }
+    const response = await drive.export(file.id, native.export);
     if (!response) return null;
     const bytes = await readCapped(response, MAX_ATTACHMENT_BYTES);
     if (!bytes) return { skipped: TOO_LARGE };

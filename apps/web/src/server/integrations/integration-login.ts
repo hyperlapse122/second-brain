@@ -21,6 +21,10 @@ const flows: Record<SigninProvider, () => Promise<LoginFlow>> = {
     const { startM365Login, finishM365Login } = await import("./m365-login.ts");
     return { start: startM365Login, finish: finishM365Login };
   },
+  google: async () => {
+    const { startGoogleLogin, finishGoogleLogin } = await import("./google-login.ts");
+    return { start: startGoogleLogin, finish: finishGoogleLogin };
+  },
 };
 
 const assertManage = (access: Access) => assertFullAccess(access, "manage integrations");

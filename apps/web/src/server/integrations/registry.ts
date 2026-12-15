@@ -8,6 +8,7 @@ const loaders: Record<ProviderName, () => Promise<{ provider: Provider }>> = {
   ical: () => import("./ical.ts"),
   imap: () => import("./imap.ts"),
   m365: () => import("./m365.ts"),
+  google: () => import("./google.ts"),
 };
 
 export async function loadProvider(name: ProviderName): Promise<Provider> {
