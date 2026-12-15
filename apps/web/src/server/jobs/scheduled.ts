@@ -1,3 +1,4 @@
+import { resetQueryBudget } from "../db/query-budget.ts";
 import { CRON } from "../../shared/cron.ts";
 import { enrichPending } from "../domain/enrich.ts";
 import { syncDueIntegrations } from "../integrations/service.ts";
@@ -14,6 +15,7 @@ async function step(name: string, job: () => Promise<unknown>): Promise<void> {
 }
 
 export async function runScheduled(cron: string, at: number): Promise<void> {
+  resetQueryBudget();
   switch (cron) {
     case CRON.frequent:
       await step("reminders", () => sendDueReminders(at));

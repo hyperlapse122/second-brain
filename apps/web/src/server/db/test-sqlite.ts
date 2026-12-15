@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { drizzle } from "drizzle-orm/sqlite-proxy";
+import { countQuery } from "./query-budget.ts";
 import * as schema from "./schema.ts";
 
 const migrations = new URL("../../../migrations/", import.meta.url);
@@ -15,6 +16,7 @@ export function testDb() {
   for (const file of readdirSync(migrations).filter((f) => f.endsWith(".sql")).sort()) sqlite.exec(readFileSync(new URL(file, migrations), "utf8"));
   const db = drizzle(
     async (query, params, method) => {
+      countQuery();
       const statement = sqlite.prepare(query);
       statement.setReturnArrays(true);
       if (method === "run") {

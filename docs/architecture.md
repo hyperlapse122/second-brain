@@ -192,6 +192,9 @@ Building a Second Brain method:
     - **Progress.** Before the heavy work on a message, the sync stores its position plus the message id and attempt
       count in `cursor`. A run that dies inside a message (out of memory) is retried once and then skips it, and
       every run stamps `last_attempt_at` first, so the cron's due list puts an integration whose run died last.
+    - **Query budget.** D1 allows 1,000 queries per invocation. `db()` counts each statement from the start of the cron
+      invocation, and `syncDueIntegrations` starts no row once fewer than 400 remain (a row's worst run is about 270
+      for Drive and 360 for mail), so a row's error-status write always has room. Rows left over stay due for the next cron.
     - **MIP.** Protected files (`.pfile` wrappers, encrypted Office, IRM PDFs) and protected mail (`.rpmsg`) are found by
       a pure detector. The `MipDecryptor` Durable Object fronts a Cloudflare Container (`apps/mip`, .NET and the MIP
       File SDK) with no secrets and no public route; each request sends the file as raw bytes with an RMS access token
