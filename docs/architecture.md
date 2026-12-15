@@ -105,7 +105,9 @@ Building a Second Brain method:
   page's workspace scope still wins). `shared/mention-links.ts` holds the one grammar that writes and reads these
   links; an image `![alt](…)` with the same href is a picture, so it is neither shown as a mention nor made a relation.
   A note link in a body becomes a one-way `relates_to` from the note being
-  written, on save, only in `captureNoteFn` and `updateNoteFn`; removing the link never unlinks. The menu never
+  written, on save, only in `captureNoteFn` and `updateNoteFn` (through `linkMentionedNotes` in the domain layer);
+  removing the link never unlinks. Linking runs after the write and is best-effort: a trashed target is skipped, a
+  failure is logged with `console.error`, and the save never rejects because of it. The menu never
   creates anything, so an unknown name stays text. Notes come from `listMentionNotesFn`, a `LIKE` on title and content
   that avoids recall's embedding on each keystroke. MCP is untouched, and the domain `captureNote` and `updateNote`
   ignore body links.

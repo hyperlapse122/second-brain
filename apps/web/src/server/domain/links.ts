@@ -2,6 +2,7 @@ import { and, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { links, type LinkType } from "../db/schema.ts";
 import { assertCanWrite, type Access } from "./access.ts";
+import { noteRefIds } from "../../shared/mention-links.ts";
 import { invalid } from "./errors.ts";
 import { eventStatement, loadNote } from "./notes.ts";
 
@@ -25,6 +26,25 @@ export async function linkNotes(access: Access, sourceId: string, targetId: stri
     keepExisting ? insert.onConflictDoNothing({ target }) : insert.onConflictDoUpdate({ target, set: { provenance: "explicit", weight: 1, note } }),
     eventStatement(access, a, "linked", { targetId: b.id, type }),
   ]);
+}
+
+/**
+ * A `[title](/notes/<id>)` link in a body the dashboard wrote becomes a `relates_to` link from this note, once the
+ * note itself is saved. The MCP tools do not call this, and taking a link out of a body never unlinks. It is
+ * best-effort: a target in the trash is skipped, a failure is logged, and nothing rejects, since the body is already
+ * written. `alreadyMentioned` are the ids the body held before this save.
+ */
+export async function linkMentionedNotes(access: Access, sourceId: string, content: string, alreadyMentioned: readonly string[] = []): Promise<void> {
+  const targets = noteRefIds(content).filter((id) => id !== sourceId && !alreadyMentioned.includes(id));
+  const results = await Promise.allSettled(
+    targets.map(async (targetId) => {
+      if ((await loadNote(access, targetId)).deletedAt !== null) return;
+      await linkNotes(access, sourceId, targetId, "relates_to", "", { keepExisting: true });
+    }),
+  );
+  results.forEach((result, index) => {
+    if (result.status === "rejected") console.error("mention link failed", sourceId, targets[index], result.reason);
+  });
 }
 
 /** Removes the links between two notes in either direction. With `note`, only those links that carry it, so a dream can leave the owner's own link alone. */

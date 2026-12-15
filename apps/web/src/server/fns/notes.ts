@@ -1,10 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { LINK_TYPES, NOTE_KINDS, NOTE_STATUSES } from "../db/schema.ts";
-import type { Access } from "../domain/access.ts";
-import { DomainError } from "../domain/errors.ts";
 import { noteHistory, undoNote } from "../domain/history.ts";
-import { linkNotes, unlinkNotes } from "../domain/links.ts";
+import { linkMentionedNotes, linkNotes, unlinkNotes } from "../domain/links.ts";
 import { findNotesForMention } from "../domain/mention.ts";
 import {
   MAX_CONTENT_CHARS,
@@ -54,21 +52,6 @@ export const getNoteFn = createServerFn({ method: "GET" })
   .validator(z.object({ id }))
   .middleware([ownerOnly])
   .handler(({ context, data }) => getNoteDetail(context.access, data.id));
-
-/**
- * A `[title](/notes/<id>)` link in a body that the dashboard wrote becomes a `relates_to` link from this note. The MCP
- * tools do not do this, and taking a link out of the body never unlinks. A mentioned note that is gone is skipped.
- */
-async function linkMentionedNotes(access: Access, sourceId: string, content: string, alreadyMentioned: readonly string[] = []) {
-  const targets = noteRefIds(content).filter((id) => id !== sourceId && !alreadyMentioned.includes(id));
-  await Promise.all(
-    targets.map((targetId) =>
-      linkNotes(access, sourceId, targetId, "relates_to", "", { keepExisting: true }).catch((error: unknown) => {
-        if (!(error instanceof DomainError && error.code === "not_found")) throw error;
-      }),
-    ),
-  );
-}
 
 export const captureNoteFn = createServerFn({ method: "POST" })
   .validator(
