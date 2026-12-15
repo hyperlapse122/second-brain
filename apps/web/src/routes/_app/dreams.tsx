@@ -1,6 +1,7 @@
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { MoonStarIcon } from "lucide-react";
+import { useState } from "react";
 import { PageHeader } from "@/components/page-header";
 import { WsDot } from "@/components/ws-dot";
 import { Badge } from "@/components/ui/badge";
@@ -8,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
 import { formatRelative } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { dreamsQuery, noteKeys } from "@/lib/queries";
 import { useBrainMutation } from "@/lib/use-brain-mutation";
 import { useWorkspaceScope } from "@/lib/workspace";
@@ -84,6 +86,25 @@ function NoteLink({ id, titles }: { id: string; titles: Proposal["titles"] }) {
   );
 }
 
+const COLLAPSED_CHARS = 400;
+const COLLAPSED_LINES = 6;
+
+/** The merged text replaces the kept note, so the owner can open all of it before applying. */
+function MergedText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > COLLAPSED_CHARS || text.split("\n").length > COLLAPSED_LINES;
+  return (
+    <>
+      <p className={cn("whitespace-pre-wrap text-[0.8125rem] text-muted-foreground", long && !open && "line-clamp-6")}>{text}</p>
+      {long ? (
+        <Button size="xs" variant="ghost" className="self-start" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? "접기" : "전체 보기"}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 function Preview({ proposal }: { proposal: Proposal }) {
   const { change, titles } = proposal;
   if (change.kind === "merge") {
@@ -102,7 +123,7 @@ function Preview({ proposal }: { proposal: Proposal }) {
         </p>
         <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/40 p-3">
           <span className="font-medium">{change.title || "제목 없음"}</span>
-          <p className="line-clamp-6 whitespace-pre-wrap text-[0.8125rem] text-muted-foreground">{change.content}</p>
+          <MergedText text={change.content} />
           {change.tags.length > 0 ? (
             <div className="flex flex-wrap gap-1 pt-1">
               {change.tags.map((t) => (

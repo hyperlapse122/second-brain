@@ -45,7 +45,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { dreamsQuery } from "@/lib/queries";
+import { briefQuery } from "@/lib/queries";
 import { useWorkspaceScope } from "@/lib/workspace";
 import { logout } from "@/server/fns/session";
 import { openCommandPalette } from "./command-palette";
@@ -75,8 +75,8 @@ export function AppSidebar() {
   const { workspaces, current } = useWorkspaceScope();
   const location = useRouterState({ select: (s) => ({ pathname: s.location.pathname, search: s.location.search as Record<string, unknown> }) });
   const inboxCount = (current ? [current] : workspaces).reduce((sum, w) => sum + w.inboxCount, 0);
-  const { data: pendingDreams } = useQuery(dreamsQuery(current?.slug, "pending"));
-  const counts: Record<string, number> = { "/inbox": inboxCount, "/dreams": pendingDreams?.length ?? 0 };
+  const { data: brief } = useQuery(briefQuery(current?.slug));
+  const counts: Record<string, number> = { "/inbox": inboxCount, "/dreams": brief?.dreams.pending ?? 0 };
   const { setOpenMobile } = useSidebar();
 
   const renderItems = (items: NavItem[]) =>
