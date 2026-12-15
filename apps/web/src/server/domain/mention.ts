@@ -1,8 +1,8 @@
-import { and, desc, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, inArray, isNull } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { notes, type Note } from "../db/schema.ts";
 import { readScope, type Access } from "./access.ts";
-import { containsPattern } from "./like.ts";
+import { titleOrContentContains } from "./like.ts";
 
 /**
  * Notes for the dashboard's `@` menu. A plain `LIKE` on title and content, because the menu asks on every keystroke and
@@ -16,7 +16,6 @@ export async function findNotesForMention(
   const scope = await readScope(access, workspace);
   if (scope.length === 0) return [];
   const term = query.trim();
-  const pattern = containsPattern(term);
   return db()
     .select()
     .from(notes)
@@ -24,7 +23,7 @@ export async function findNotesForMention(
       and(
         inArray(notes.workspaceId, scope),
         isNull(notes.deletedAt),
-        term ? or(sql`${notes.title} LIKE ${pattern} ESCAPE '\\'`, sql`${notes.content} LIKE ${pattern} ESCAPE '\\'`) : undefined,
+        term ? titleOrContentContains(term) : undefined,
       ),
     )
     .orderBy(desc(notes.updatedAt))

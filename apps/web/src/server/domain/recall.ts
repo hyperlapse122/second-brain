@@ -3,7 +3,7 @@ import { embed, rerank } from "../ai/embed.ts";
 import { db } from "../db/client.ts";
 import { links, notes, type Note } from "../db/schema.ts";
 import type { Access } from "./access.ts";
-import { containsPattern } from "./like.ts";
+import { titleOrContentContains } from "./like.ts";
 import { compileNoteFilter, type NoteFilter } from "./notes.ts";
 import { searchVectors } from "./vectors.ts";
 
@@ -55,10 +55,7 @@ async function keywordSearch(query: string, filter: SQL): Promise<string[]> {
   // Trigrams cannot match one- or two-character terms (common in Korean); scan for those.
   const short = tokens.filter((t) => [...t].length < TRIGRAM_MIN);
   if (short.length > 0 && ids.length < CANDIDATES) {
-    const likes = short.map((t) => {
-      const pattern = containsPattern(t);
-      return or(sql`${notes.title} LIKE ${pattern} ESCAPE '\\'`, sql`${notes.content} LIKE ${pattern} ESCAPE '\\'`)!;
-    });
+    const likes = short.map(titleOrContentContains);
     const rows = await db()
       .select({ id: notes.id })
       .from(notes)
