@@ -73,7 +73,7 @@ A `container` argument takes a container id, an exact container name, or `inbox`
 | `list_integrations`, `sync_integration`, `set_integration_paused`, `delete_integration` | **owner** | Notion, iCal, IMAP, Microsoft 365, and Teams mirrors. `list_integrations` returns `mail` for mailboxes and `chat` for Teams, each the current policy. |
 | `create_integration` | **owner** | Connect a source. The credential travels in the tool arguments, so it lands in the conversation transcript. A Microsoft 365 row (`m365` or `teams`) takes no secret; the owner then signs in from the dashboard. |
 | `update_integration` | **owner** | Rename an integration and change a mailbox's `mail` policy (heuristic or Clef model, instructions, threshold, attachments) or a Teams row's `chat` policy (`triage.mode` model, heuristic, or all, with the same model, instructions, and threshold; `model` is the default and skips days that hold only small talk, and migration 0012 switched existing Teams rows to it). `chat` is rejected for other providers. |
-| `get_inbound_email`, `set_inbound_email` | **owner** | Inbound-email allowlist and destination. |
+| `get_inbound_email`, `set_inbound_email` | **owner** | Per-workspace inbound-email allowlist and container. |
 | `export_brain` | **owner** | Summary, or JSON in bounded chunks (optionally per workspace). |
 | `import_brain` | **owner** | Import export chunks in order; existing ids are skipped. |
 

@@ -189,8 +189,12 @@ A page with a strict Content-Security-Policy can block the request.
 
 ## Email capture
 
-When the deployment has an inbound address, mail sent to it becomes a note. Set the senders allowed to use it under
-Settings: exact addresses (`me@example.com`) or whole domains (`@example.com`). An empty list rejects all mail.
+When the deployment has an inbound address, mail sent to it becomes a note. Each workspace lists the senders whose mail
+lands in it, under Settings > the workspace > 연동: exact addresses (`me@example.com`) or whole domains (`@example.com`),
+plus the container the notes go to. A sender's mail goes to the workspace that lists it, and an exact address wins over a
+domain, so `me@company.com` can go to Personal while the rest of `@company.com` goes to a work workspace. One entry
+belongs to one workspace at a time. An archived workspace keeps its entries and refuses their mail until it is restored.
+Mail from a sender no workspace lists is rejected.
 
 The check uses the message's `From` address, and Cloudflare must have authenticated that address's domain: DMARC
 passes for it, or SPF or DKIM passes for a domain aligned with it. Other mail is rejected with a permanent SMTP error.

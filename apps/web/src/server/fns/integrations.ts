@@ -60,23 +60,24 @@ export const deleteIntegrationFn = createServerFn({ method: "POST" })
   });
 
 export const getInboundSettingsFn = createServerFn({ method: "GET" })
+  .validator(z.object({ workspaceId: z.string().min(1) }))
   .middleware([ownerOnly])
-  .handler(async ({ context }) => {
+  .handler(async ({ context, data }) => {
     const { env } = await import("cloudflare:workers");
     const { getInboundSettings } = await import("../integrations/settings.ts");
-    return { address: env.INBOUND_EMAIL, settings: await getInboundSettings(context.access) };
+    return { address: env.INBOUND_EMAIL, settings: await getInboundSettings(context.access, data.workspaceId) };
   });
 
 export const saveInboundSettingsFn = createServerFn({ method: "POST" })
   .validator(
     z.object({
+      workspaceId: z.string().min(1),
       allow: z.array(z.string()).max(50),
-      workspaceId: z.string().min(1).nullable(),
       containerId: z.string().min(1).nullable(),
     }),
   )
   .middleware([ownerOnly])
   .handler(async ({ context, data }) => {
     const { saveInboundSettings } = await import("../integrations/settings.ts");
-    return saveInboundSettings(context.access, { allow: data.allow, workspace: data.workspaceId, container: data.containerId });
+    return saveInboundSettings(context.access, { workspace: data.workspaceId, allow: data.allow, container: data.containerId });
   });
