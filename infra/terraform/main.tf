@@ -20,8 +20,16 @@ locals {
     ENCRYPTION_KEY     = random_id.encryption_key.b64_std
     ANTHROPIC_API_KEY  = var.anthropic_api_key
     VAPID_PRIVATE_KEY  = tls_private_key.vapid.private_key_pem_pkcs8
+
+    GOOGLE_CLIENT_ID           = var.google_client_id
+    GOOGLE_CLIENT_SECRET       = var.google_client_secret
+    GOOGLE_AGENT_CLIENT_ID     = var.google_agent_client_id
+    GOOGLE_AGENT_CLIENT_SECRET = var.google_agent_client_secret
   }
-  worker_secret_names = ["OWNER_PASSWORD", "BETTER_AUTH_SECRET", "ENCRYPTION_KEY", "ANTHROPIC_API_KEY", "VAPID_PRIVATE_KEY"]
+  worker_secret_names = [
+    "OWNER_PASSWORD", "BETTER_AUTH_SECRET", "ENCRYPTION_KEY", "ANTHROPIC_API_KEY", "VAPID_PRIVATE_KEY",
+    "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_AGENT_CLIENT_ID", "GOOGLE_AGENT_CLIENT_SECRET",
+  ]
 
   ci_variables = merge(
     {

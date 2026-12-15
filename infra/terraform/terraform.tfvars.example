@@ -10,3 +10,9 @@ owner_email       = "you@example.com"
 
 # Prefer the environment: export TF_VAR_anthropic_api_key=sk-ant-...
 # anthropic_api_key = "sk-ant-..."
+
+# Google OAuth clients, created in the console (see README, "Google OAuth clients"). Prefer a gitignored google.auto.tfvars.
+# google_client_id           = "...apps.googleusercontent.com"
+# google_client_secret       = "GOCSPX-..."
+# google_agent_client_id     = "...apps.googleusercontent.com"
+# google_agent_client_secret = "GOCSPX-..."

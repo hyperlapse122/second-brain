@@ -59,11 +59,18 @@ jobs:
           ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          GOOGLE_AGENT_CLIENT_ID: ${{ secrets.GOOGLE_AGENT_CLIENT_ID }}
+          GOOGLE_AGENT_CLIENT_SECRET: ${{ secrets.GOOGLE_AGENT_CLIENT_SECRET }}
         run: |
           umask 077
           secrets_file="$RUNNER_TEMP/worker-secrets.json"
           trap 'rm -f "$secrets_file"' EXIT
           jq -n '{OWNER_PASSWORD: env.OWNER_PASSWORD, BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
                   ENCRYPTION_KEY: env.ENCRYPTION_KEY, ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY,
-                  VAPID_PRIVATE_KEY: env.VAPID_PRIVATE_KEY}' > "$secrets_file"
+                  VAPID_PRIVATE_KEY: env.VAPID_PRIVATE_KEY,
+                  GOOGLE_CLIENT_ID: env.GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET: env.GOOGLE_CLIENT_SECRET,
+                  GOOGLE_AGENT_CLIENT_ID: env.GOOGLE_AGENT_CLIENT_ID,
+                  GOOGLE_AGENT_CLIENT_SECRET: env.GOOGLE_AGENT_CLIENT_SECRET}' > "$secrets_file"
           pnpm exec cf deploy --prebuilt --secrets-file "$secrets_file" --message "$GITHUB_SHA"

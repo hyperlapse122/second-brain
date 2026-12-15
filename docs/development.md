@@ -28,6 +28,7 @@ Create `apps/web/.dev.vars` (gitignored) with the Worker secrets:
 | `ENCRYPTION_KEY` | `openssl rand -base64 32` |
 | `ANTHROPIC_API_KEY` | an Anthropic API key; without it, classification, Ask, and reviews are off |
 | `VAPID_PRIVATE_KEY` | `openssl ecparam -name prime256v1 -genkey -noout \| openssl pkcs8 -topk8 -nocrypt`, quoted on one line with `\n` escapes |
+| `GOOGLE_AGENT_CLIENT_ID`, `GOOGLE_AGENT_CLIENT_SECRET` | optional; the agent client from `infra/terraform/README.md`, with `http://localhost:<port>/api/mcp-oauth/callback` added as a redirect URI. Without it, Google Workspace MCP servers cannot sign in |
 
 ## Owner account
 

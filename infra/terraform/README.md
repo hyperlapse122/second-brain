@@ -75,6 +75,34 @@ not already have one.
 | `owner_email` | | Dashboard sign-in email. Becomes the Worker's `OWNER_EMAIL` |
 | `owner_password` | `""` | Empty generates one |
 | `ci_api_token` | | Sensitive. Written by `infra/bootstrap.sh` |
+| `google_client_id`, `google_client_secret` | | Required. Google OAuth client that syncs Drive, Docs, and Sheets. See [Google OAuth clients](#google-oauth-clients) |
+| `google_agent_client_id`, `google_agent_client_secret` | | Required. Google OAuth client for Google Workspace MCP servers. See [Google OAuth clients](#google-oauth-clients) |
+
+## Google OAuth clients
+
+The Worker signs in to Google with two OAuth clients in the Google Cloud project `bamboo-analyst-517802-v6` (Second
+Brain), which personal mode setup created. Google's Workspace MCP servers reject a client that is not marked as an
+AI agent, and Google asks that an agent client serve nothing else, so the sync and the MCP servers use separate
+clients. Google offers no dynamic client registration and no API to create these clients, so create them in the
+console:
+
+1. Open [personal mode setup](https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp&clientType=web&isAgent=true&project=bamboo-analyst-517802-v6)
+   and create the agent client. Personal mode needs no consent screen or app verification, but only your own Google
+   account can sign in.
+   - Application type: **Web application**.
+   - Authorized redirect URI: `https://<hostname>/api/mcp-oauth/callback`.
+   - Keep **Use this client for an AI-powered agent** selected.
+2. In [Clients](https://console.cloud.google.com/auth/clients/create?project=bamboo-analyst-517802-v6), create the sync
+   client.
+   - Application type: **Web application**.
+   - Authorized redirect URI: `https://<hostname>/api/integration-oauth/callback`.
+   - Leave **Use this client for an AI-powered agent** cleared.
+3. Put the IDs and secrets in a gitignored `google.auto.tfvars`, then run `mise run infra:apply`.
+
+To add a Google Workspace MCP server, go to Settings → 도구 and choose OAuth with a server URL such as
+`https://drivemcp.googleapis.com/mcp/v1`, `https://docsmcp.googleapis.com/mcp/v1`, or
+`https://sheetsmcp.googleapis.com/mcp/v1`. With the scope left empty, the Worker asks only for the read-only
+scopes that the server lists.
 
 ## Inbound email (optional)
 

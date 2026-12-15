@@ -193,7 +193,7 @@ Client routes are code split automatically.
 | `BROWSER` | Browser Run | `fetch_page` for ingest and Ask (Quick Actions `markdown`) |
 | `MipDecryptor` | Durable Object + Container | MIP decryption (`apps/mip`, `standard-1`, sleeps after 5 minutes). Reached through `ctx.exports`, optional at runtime |
 | `APP_ORIGIN`, `OWNER_EMAIL`, `INBOUND_EMAIL` | text | Public origin, the owner's sign-in email, the inbound capture address |
-| secrets | | `OWNER_PASSWORD`, `BETTER_AUTH_SECRET`, `ENCRYPTION_KEY`, `ANTHROPIC_API_KEY`, `VAPID_PRIVATE_KEY` |
+| secrets | | `OWNER_PASSWORD`, `BETTER_AUTH_SECRET`, `ENCRYPTION_KEY`, `ANTHROPIC_API_KEY`, `VAPID_PRIVATE_KEY`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_AGENT_CLIENT_ID`, `GOOGLE_AGENT_CLIENT_SECRET` |
 
 OAuth clients, grants, sessions, passkeys, and tokens live in D1 tables owned by better-auth (`server/db/auth-schema.ts`).
 
