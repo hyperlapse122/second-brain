@@ -86,6 +86,37 @@ async function decryptFile(file: AttachmentInput, resolveMip: MipResolver): Prom
   }
 }
 
+type Converted = { markdown: string } | { note: string };
+
+/** Runs documents through `toMarkdown` in one batch; a batch that fails fails every file in it, and this never throws. */
+async function convertAll(files: ReadonlyArray<{ name: string; mimeType: string; bytes: Uint8Array<ArrayBuffer> }>, converter: MarkdownConverter | undefined): Promise<Converted[]> {
+  if (files.length === 0) return [];
+  if (!converter) return files.map(() => ({ note: "건너뜀 (변환할 수 없음)" }));
+  try {
+    const results = await converter.toMarkdown(files.map((f) => ({ name: f.name, blob: new Blob([f.bytes], { type: f.mimeType }) })));
+    return files.map((_, i) => {
+      const r = results[i];
+      return r && r.format !== "error" && r.data !== undefined ? { markdown: r.data } : { note: "건너뜀 (변환 실패)" };
+    });
+  } catch (error) {
+    console.error("attachment conversion failed", error instanceof Error ? error.message : error);
+    return files.map(() => ({ note: "건너뜀 (변환 실패)" }));
+  }
+}
+
+/**
+ * Reads one file whose bytes a source already holds: plain text as it is, a document through `toMarkdown`. It does no
+ * MIP decryption and applies no size or count cap, so the caller caps the bytes first. This never throws.
+ */
+export async function readOneFile(file: Pick<AttachmentInput, "name" | "mimeType" | "bytes">, converter: MarkdownConverter | undefined): Promise<AttachmentOutcome> {
+  const { name } = file;
+  const route = routeAttachment(name, file.mimeType);
+  if (route.via === "none") return { name, kind: "skipped", note: UNSUPPORTED };
+  if (route.via === "text") return { name, kind: "text", markdown: new TextDecoder().decode(file.bytes) };
+  const [result] = await convertAll([{ name, mimeType: route.mimeType, bytes: file.bytes }], converter);
+  return result && "markdown" in result ? { name, kind: "text", markdown: result.markdown } : { name, kind: "skipped", note: result?.note ?? UNSUPPORTED };
+}
+
 /**
  * Turns attachments into text: protected files are decrypted first, then plain text is read as it is and documents go
  * through `toMarkdown` in one batch. A file that cannot be read becomes a skipped entry; this never throws.
@@ -126,26 +157,10 @@ export async function readAttachments(files: readonly AttachmentInput[], deps: {
   }
 
   const pending = slots.filter((s) => s.convert);
-  if (pending.length) {
-    const failed = (note: string) => {
-      for (const s of pending) s.outcome = { name: s.name, kind: "skipped", note };
-    };
-    if (!deps.converter) failed("건너뜀 (변환할 수 없음)");
-    else {
-      try {
-        const results = await deps.converter.toMarkdown(pending.map((s) => ({ name: s.name, blob: new Blob([s.convert!.bytes], { type: s.convert!.mimeType }) })));
-        pending.forEach((s, i) => {
-          const r = results[i];
-          s.outcome =
-            r && r.format !== "error" && r.data !== undefined
-              ? { name: s.name, kind: "text", markdown: r.data, ...(s.mip ? { mip: s.mip } : {}) }
-              : { name: s.name, kind: "skipped", note: "건너뜀 (변환 실패)" };
-        });
-      } catch (error) {
-        console.error("attachment conversion failed", error instanceof Error ? error.message : error);
-        failed("건너뜀 (변환 실패)");
-      }
-    }
-  }
+  const converted = await convertAll(pending.map((s) => ({ name: s.name, mimeType: s.convert!.mimeType, bytes: s.convert!.bytes })), deps.converter);
+  pending.forEach((s, i) => {
+    const result = converted[i]!;
+    s.outcome = "markdown" in result ? { name: s.name, kind: "text", markdown: result.markdown, ...(s.mip ? { mip: s.mip } : {}) } : { name: s.name, kind: "skipped", note: result.note };
+  });
   return slots.map((s) => s.outcome!);
 }
