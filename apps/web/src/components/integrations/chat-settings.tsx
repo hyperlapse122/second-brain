@@ -18,9 +18,9 @@ export interface ChatSettingsItem {
 const COPY: TriageCopy<Mode> = {
   question: "어떤 채팅을 노트로 남길까요",
   modes: [
-    { value: "model", label: "분류 모델 — 잡담만 오간 날은 건너뜀" },
-    { value: "heuristic", label: "규칙 — 봇·앱 메시지만 있는 날은 건너뜀" },
-    { value: "all", label: "모두 — 메시지가 있는 날은 모두 노트로 남김" },
+    { value: "model", title: "분류 모델", description: "잡담만 오간 날은 건너뛰어요." },
+    { value: "heuristic", title: "규칙", description: "봇·앱 메시지만 있는 날은 건너뛰어요." },
+    { value: "all", title: "모두", description: "메시지가 있는 날은 모두 노트로 남겨요." },
   ],
   placeholder: "예: 회의 일정·결정·요청은 남기고 인사나 잡담만 있는 날은 버려 주세요.",
   fallbackNote:
