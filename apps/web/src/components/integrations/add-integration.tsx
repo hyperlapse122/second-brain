@@ -1,13 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftIcon } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SimpleSelect } from "@/components/simple-select";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldDescription, FieldGroup, FieldLabel, FieldTitle } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { RadioCards } from "@/components/ui/radio-cards";
 import { Spinner } from "@/components/ui/spinner";
 import { WsDot } from "@/components/ws-dot";
 import { containersQuery } from "@/lib/queries";
@@ -16,10 +15,6 @@ import { INTEGRATION_PROVIDERS, type IntegrationProvider } from "@/shared/enums"
 import { CredentialFields } from "./credential-fields";
 import { credentialPayload, EMPTY_CREDENTIALS, PROVIDERS, type CredentialValues } from "./providers";
 
-const PROVIDER_OPTIONS = INTEGRATION_PROVIDERS.map((value) => {
-  const { label, description, icon: Icon } = PROVIDERS[value];
-  return { value, title: label, description, icon: <Icon aria-hidden="true" /> };
-});
 
 /** Two steps in one card: pick where to import from, then fill in what that source needs. The workspace comes from the page. */
 export function AddIntegration({ workspace }: { workspace: { id: string; name: string; color: string } }) {
@@ -29,11 +24,19 @@ export function AddIntegration({ workspace }: { workspace: { id: string; name: s
   const [values, setValues] = useState<CredentialValues>(EMPTY_CREDENTIALS);
   const [containerId, setContainerId] = useState<string | null>(null);
   const containers = useQuery(containersQuery({ workspace: workspace.id, status: "active" }));
+  // Each step unmounts the other, so focus moves to the new step instead of falling to <body>. Not on first render.
+  const stepRef = useRef<HTMLDivElement>(null);
+  const stepChanged = useRef(false);
+  useEffect(() => {
+    if (!stepChanged.current) return;
+    (stepRef.current?.querySelector<HTMLElement>("input") ?? stepRef.current?.querySelector<HTMLElement>("button"))?.focus();
+  }, [provider]);
 
   const create = useMutation({
     mutationFn: (chosen: IntegrationProvider) =>
       createIntegrationFn({ data: { provider: chosen, name, workspace: workspace.id, container: containerId, ...credentialPayload(PROVIDERS[chosen].credential, values) } }),
     onSuccess: () => {
+      stepChanged.current = true;
       setProvider(null);
       setName("");
       setValues(EMPTY_CREDENTIALS);
@@ -44,6 +47,7 @@ export function AddIntegration({ workspace }: { workspace: { id: string; name: s
 
   const choose = (next: IntegrationProvider | null) => {
     create.reset();
+    stepChanged.current = true;
     // A secret typed for one source must not travel to another.
     setValues(EMPTY_CREDENTIALS);
     setProvider(next);
@@ -63,7 +67,7 @@ export function AddIntegration({ workspace }: { workspace: { id: string; name: s
         <CardTitle>연결 추가</CardTitle>
         <CardDescription>각 연결은 이 워크스페이스로만 들어가요. 연결하기 전에 자격 증명을 실제로 확인해요.</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent ref={stepRef}>
         {provider && spec && Icon ? (
           <form onSubmit={submit} className="grid gap-5">
             <div className="flex items-center gap-3 rounded-lg border bg-muted/40 p-3">
@@ -117,7 +121,26 @@ export function AddIntegration({ workspace }: { workspace: { id: string; name: s
         ) : (
           <div className="grid gap-3">
             <h3 className="text-sm font-medium">어디서 가져올까요?</h3>
-            <RadioCards label="어디서 가져올까요?" layout="tiles" value={null} onChange={choose} options={PROVIDER_OPTIONS} />
+            <ul aria-label="어디서 가져올까요?" className="grid gap-2 sm:grid-cols-2">
+              {INTEGRATION_PROVIDERS.map((value) => {
+                const { label, description, icon: TileIcon } = PROVIDERS[value];
+                return (
+                  <li key={value}>
+                    <button
+                      type="button"
+                      onClick={() => choose(value)}
+                      className="flex size-full gap-3 rounded-lg border bg-card p-3 text-left transition-colors outline-none hover:bg-muted/50 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    >
+                      <TileIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                      <span className="grid min-w-0 gap-0.5">
+                        <span className="text-sm font-medium">{label}</span>
+                        <span className="text-sm leading-snug text-muted-foreground">{description}</span>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
             {create.isSuccess ? <p className="text-sm text-muted-foreground">연결했어요. 위 목록에서 확인하세요.</p> : null}
           </div>
         )}

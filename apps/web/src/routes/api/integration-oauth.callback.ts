@@ -17,12 +17,12 @@ export const Route = createFileRoute("/api/integration-oauth/callback")({
         const [{ finishM365Login, workspaceSlugForOAuthState }, { ownerAccess }] = await Promise.all([import("@/server/integrations/m365-login"), import("@/server/domain/access")]);
         const access = ownerAccess("web", "integration-oauth");
         // Read before finishM365Login claims the state, so every failure below can still land on its own workspace.
-        const workspaceSlug = state ? await workspaceSlugForOAuthState(access, state) : null;
+        const workspaceSlug = state ? await workspaceSlugForOAuthState(access, state).catch(() => null) : null;
         if (query.get("error")) return back(request, workspaceSlug, { oauth: query.get("error") === "access_denied" ? "denied" : "failed" });
         if (!state || !code) return back(request, workspaceSlug, { oauth: "failed" });
         try {
           const done = await finishM365Login(access, { state, code });
-          return done ? back(request, done.workspaceSlug, { oauth: "connected", integration: done.name }) : back(request, null, { oauth: "stale" });
+          return back(request, workspaceSlug, done ? { oauth: "connected", integration: done.name } : { oauth: "stale" });
         } catch {
           return back(request, workspaceSlug, { oauth: "failed" });
         }

@@ -44,7 +44,7 @@ export function SettingsNav() {
           <ul className="flex gap-1 md:flex-col">
             {GLOBAL_LINKS.map((link) => (
               <li key={link.to}>
-                <Link to={link.to} activeOptions={{ exact: true }} className={itemClass}>
+                <Link to={link.to} activeOptions={{ exact: true, includeSearch: false }} className={itemClass}>
                   {link.label}
                 </Link>
               </li>

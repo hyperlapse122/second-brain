@@ -55,9 +55,9 @@ export async function workspaceSlugForOAuthState(access: Access, state: string):
 
 /**
  * The OAuth callback: trades the code for tokens (no client secret; the PKCE verifier proves the request), reads the
- * account's UPN from `/me`, and activates the row. Returns the row's name and its workspace slug, or null when the state matches no login in progress.
+ * account's UPN from `/me`, and activates the row. Returns null when the state matches no login in progress.
  */
-export async function finishM365Login(access: Access, input: { state: string; code: string }): Promise<{ name: string; workspaceSlug: string } | null> {
+export async function finishM365Login(access: Access, input: { state: string; code: string }): Promise<{ name: string } | null> {
   assertManage(access);
   // One statement claims the state, so a duplicated callback cannot redeem the same code twice.
   const row = await db().update(integrations).set({ oauthState: null }).where(eq(integrations.oauthState, input.state)).returning().get();
@@ -88,9 +88,7 @@ export async function finishM365Login(access: Access, input: { state: string; co
         ...(config.upn && config.upn !== upn ? { cursor: {} } : {}),
       })
       .where(eq(integrations.id, row.id));
-    const workspace = await db().select({ slug: workspaces.slug }).from(workspaces).where(eq(workspaces.id, row.workspaceId)).get();
-    if (!workspace) throw notFound(`Workspace ${row.workspaceId}`);
-    return { name: row.name, workspaceSlug: workspace.slug };
+    return { name: row.name };
   } catch (error) {
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 300);
     // The callback page shows only a fixed code, so the reason has to be on the row.

@@ -10,26 +10,24 @@ export interface RadioCardOption<T extends string> {
 
 /**
  * A single choice shown as cards. Each card is a native radio under its label, so arrow keys, focus and form
- * semantics come from the browser. `list` stacks full-width rows; `tiles` goes two columns from the `sm` breakpoint.
+ * semantics come from the browser.
  */
 export function RadioCards<T extends string>({
   label,
   value,
   onChange,
   options,
-  layout = "list",
   className,
 }: {
   label: string;
   value: T | null;
   onChange: (value: T) => void;
   options: ReadonlyArray<RadioCardOption<T>>;
-  layout?: "list" | "tiles";
   className?: string;
 }) {
   const name = useId();
   return (
-    <div role="radiogroup" aria-label={label} className={cn("grid gap-2", layout === "tiles" && "sm:grid-cols-2", className)}>
+    <div role="radiogroup" aria-label={label} className={cn("grid gap-2", className)}>
       {options.map((option) => (
         <label
           key={option.value}

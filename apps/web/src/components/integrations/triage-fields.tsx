@@ -36,7 +36,7 @@ export function TriageFields<Mode extends string>({ value, onChange, copy }: { v
         <>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field>
-              <FieldLabel>모델</FieldLabel>
+              <FieldTitle>모델</FieldTitle>
               <SimpleSelect value={value.model} onChange={(model) => model && set({ model })} options={MODEL_OPTIONS} placeholder="모델 고르기" ariaLabel="모델" size="default" className="w-full" />
             </Field>
             <Field>
