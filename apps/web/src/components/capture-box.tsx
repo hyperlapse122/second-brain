@@ -1,15 +1,20 @@
 import { useQuery } from "@tanstack/react-query";
 import { CornerDownLeftIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { MentionMenu } from "@/components/mention/mention-menu";
+import { useMention } from "@/components/mention/use-mention";
+import { useMentionCandidates } from "@/components/mention/use-mention-candidates";
 import { SimpleSelect } from "@/components/simple-select";
 import { WsDot } from "@/components/ws-dot";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
 import { Spinner } from "@/components/ui/spinner";
 import { CONTAINER_KIND_LABEL } from "@/lib/labels";
+import type { MentionItem } from "@/lib/mention";
 import { containersQuery } from "@/lib/queries";
 import { useCapture } from "@/lib/use-capture";
 import { useWorkspaceScope } from "@/lib/workspace";
+import { mentionLink } from "@/shared/mention-links";
 
 export function CaptureBox() {
   const { workspaces, current } = useWorkspaceScope();
@@ -22,6 +27,27 @@ export function CaptureBox() {
   const wsId = workspaceId ?? fallback?.id ?? null;
   const ws = workspaces.find((w) => w.id === wsId);
   const containers = useQuery({ ...containersQuery({ workspace: wsId ?? undefined, status: "active" }), enabled: Boolean(wsId) });
+
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const candidates = useMentionCandidates();
+  const mention = useMention({
+    inputRef: textarea,
+    ...candidates,
+    onValueChange: setContent,
+    // A workspace or a container says where the note goes, so it sets the selects and leaves no text behind.
+    onPick: (item: MentionItem) => {
+      if (item.kind === "note") return mentionLink(item);
+      setWorkspaceId(item.kind === "workspace" ? item.id : item.workspaceId);
+      setContainerId(item.kind === "container" ? item.id : null);
+      return null;
+    },
+    onKeyDown: (e) => {
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        submit();
+      }
+    },
+  });
 
   function submit() {
     const text = content.trim();
@@ -44,20 +70,18 @@ export function CaptureBox() {
       <label htmlFor="capture" className="sr-only">
         새 기록
       </label>
-      <textarea
-        id="capture"
-        value={content}
-        onChange={(e) => setContent(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-            e.preventDefault();
-            submit();
-          }
-        }}
-        rows={3}
-        placeholder="떠오른 생각, 할 일, 링크… 일단 적어 두세요."
-        className="field-sizing-content block max-h-80 min-h-24 w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[0.9375rem] leading-relaxed outline-none placeholder:text-muted-foreground/80"
-      />
+      <div className="relative">
+        <textarea
+          id="capture"
+          ref={textarea}
+          value={content}
+          {...mention.inputProps}
+          rows={3}
+          placeholder="떠오른 생각, 할 일, 링크… 일단 적어 두세요."
+          className="field-sizing-content block max-h-80 min-h-24 w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[0.9375rem] leading-relaxed outline-none placeholder:text-muted-foreground/80"
+        />
+        <MentionMenu mention={mention} />
+      </div>
       <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
         <SimpleSelect
           ariaLabel="워크스페이스"

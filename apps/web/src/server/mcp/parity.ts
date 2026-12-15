@@ -39,6 +39,9 @@ export const SERVER_FN_PARITY: Record<string, Parity> = {
   getInboundSettingsFn: { tool: "get_inbound_email" },
   saveInboundSettingsFn: { tool: "set_inbound_email" },
   listNotesFn: { tool: "list_recent" },
+  listMentionNotesFn: {
+    excluded: "Dashboard-only: it feeds the `@` menu on every keystroke. An MCP client is itself a model and finds notes with recall.",
+  },
   getNoteFn: { tool: "get" },
   captureNoteFn: { tool: "remember" },
   updateNoteFn: { tool: "update" },

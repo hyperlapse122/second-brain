@@ -2,7 +2,7 @@ import { queryOptions, type QueryClient, type QueryKey } from "@tanstack/react-q
 import { listAskThreadsFn } from "@/server/fns/ask";
 import { getBriefFn } from "@/server/fns/brief";
 import { listDreamProposalsFn } from "@/server/fns/dreams";
-import { listNotesFn, getNoteFn, noteHistoryFn } from "@/server/fns/notes";
+import { listMentionNotesFn, listNotesFn, getNoteFn, noteHistoryFn } from "@/server/fns/notes";
 import { getContainerFn, listContainersFn, listWorkspacesFn } from "@/server/fns/organize";
 import { recallFn } from "@/server/fns/recall";
 import { listReviewsFn } from "@/server/fns/reviews";
@@ -21,6 +21,13 @@ export const containerQuery = (id: string) =>
 export type NoteFilter = Parameters<typeof listNotesFn>[0]["data"];
 export const notesQuery = (filter: NoteFilter = {}) =>
   queryOptions({ queryKey: ["notes", filter], queryFn: () => listNotesFn({ data: filter }) });
+
+export const mentionNotesQuery = (query: string, workspace?: string) =>
+  queryOptions({
+    queryKey: ["mention-notes", workspace ?? "all", query],
+    queryFn: () => listMentionNotesFn({ data: { query, workspace } }),
+    staleTime: 15_000,
+  });
 
 export const noteQuery = (id: string) =>
   queryOptions({ queryKey: ["note", id], queryFn: () => getNoteFn({ data: { id } }) });
@@ -51,7 +58,7 @@ export const recallQuery = (query: string, filter: RecallFilter = {}) =>
   });
 
 export function noteKeys(noteId?: string): QueryKey[] {
-  const keys: QueryKey[] = [["notes"], ["brief"], ["workspaces"], ["containers"], ["recall"], ["reviews"], ["dreams"]];
+  const keys: QueryKey[] = [["notes"], ["mention-notes"], ["brief"], ["workspaces"], ["containers"], ["recall"], ["reviews"], ["dreams"]];
   if (noteId) keys.push(["note", noteId], ["history", noteId]);
   return keys;
 }

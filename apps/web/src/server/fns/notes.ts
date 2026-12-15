@@ -2,13 +2,15 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { LINK_TYPES, NOTE_KINDS, NOTE_STATUSES } from "../db/schema.ts";
 import { noteHistory, undoNote } from "../domain/history.ts";
-import { linkNotes, unlinkNotes } from "../domain/links.ts";
+import { linkMentionedNotes, linkNotes, unlinkNotes } from "../domain/links.ts";
+import { findNotesForMention } from "../domain/mention.ts";
 import {
   MAX_CONTENT_CHARS,
   TRANSITION_ACTIONS,
   captureNote,
   getNoteDetail,
   listNotes,
+  loadNote,
   moveNote,
   restoreNote,
   transitionNote,
@@ -17,6 +19,7 @@ import {
 } from "../domain/notes.ts";
 import { reconcileNote } from "../domain/rewrite.ts";
 import { MAX_RECONCILE_CHARS } from "../../shared/limits.ts";
+import { noteRefIds } from "../../shared/mention-links.ts";
 import { ownerOnly } from "./middleware.ts";
 import { toRow } from "./rows.ts";
 
@@ -40,6 +43,11 @@ export const listNotesFn = createServerFn({ method: "GET" })
   .middleware([ownerOnly])
   .handler(async ({ context, data }) => (await listNotes(context.access, data)).map(toRow));
 
+export const listMentionNotesFn = createServerFn({ method: "GET" })
+  .validator(z.object({ query: z.string().max(40), workspace: z.string().optional() }))
+  .middleware([ownerOnly])
+  .handler(async ({ context, data }) => (await findNotesForMention(context.access, data.query, { workspace: data.workspace })).map(toRow));
+
 export const getNoteFn = createServerFn({ method: "GET" })
   .validator(z.object({ id }))
   .middleware([ownerOnly])
@@ -58,7 +66,11 @@ export const captureNoteFn = createServerFn({ method: "POST" })
     }),
   )
   .middleware([ownerOnly])
-  .handler(async ({ context, data }) => toRow(await captureNote(context.access, { ...data, source: "web" })));
+  .handler(async ({ context, data }) => {
+    const note = await captureNote(context.access, { ...data, source: "web" });
+    await linkMentionedNotes(context.access, note.id, note.content);
+    return toRow(note);
+  });
 
 export const updateNoteFn = createServerFn({ method: "POST" })
   .validator(
@@ -80,7 +92,12 @@ export const updateNoteFn = createServerFn({ method: "POST" })
     }),
   )
   .middleware([ownerOnly])
-  .handler(async ({ context, data }) => toRow(await updateNote(context.access, data.id, data.patch, data.expectedVersion)));
+  .handler(async ({ context, data }) => {
+    const before = data.patch.content === undefined ? null : await loadNote(context.access, data.id);
+    const note = await updateNote(context.access, data.id, data.patch, data.expectedVersion);
+    if (before) await linkMentionedNotes(context.access, note.id, note.content, noteRefIds(before.content));
+    return toRow(note);
+  });
 
 export const reconcileNoteFn = createServerFn({ method: "POST" })
   .validator(z.object({ id, text: z.string().min(1).max(MAX_RECONCILE_CHARS) }))
@@ -132,10 +149,10 @@ export const noteHistoryFn = createServerFn({ method: "GET" })
   });
 
 export const linkNotesFn = createServerFn({ method: "POST" })
-  .validator(z.object({ sourceId: id, targetId: id, type: z.enum(LINK_TYPES) }))
+  .validator(z.object({ sourceId: id, targetId: id, type: z.enum(LINK_TYPES), keepExisting: z.boolean().optional() }))
   .middleware([ownerOnly])
   .handler(async ({ context, data }) => {
-    await linkNotes(context.access, data.sourceId, data.targetId, data.type);
+    await linkNotes(context.access, data.sourceId, data.targetId, data.type, "", { keepExisting: data.keepExisting });
     return { ok: true as const };
   });
 

@@ -18,6 +18,7 @@ const cases: Array<[name: string, messages: Array<ModelMessage>, expected: strin
     "이번 달 결제 내역",
   ],
   ["collapses whitespace and newlines", [user("  첫 줄\n\n  둘째 줄  ")], "첫 줄 둘째 줄"],
+  ["mention links read as their labels", [user("[새 웹](/para/pj_0123456789abcdefghjkmn)의 [회의](/notes/n_0123456789abcdefghjkmn) 정리")], "새 웹의 회의 정리"],
   ["trims to 80 characters", [user("가".repeat(100))], "가".repeat(80)],
   ["an empty first question is not a title", [user([text("")]), user("두 번째 질문")], "두 번째 질문"],
   ["no user message", [{ role: "assistant", content: "안녕하세요" }], ""],

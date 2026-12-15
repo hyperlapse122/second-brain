@@ -1,0 +1,211 @@
+import { describe, expect, it } from "vitest";
+import { mentionLink } from "../shared/mention-links";
+import {
+  applyMentionPick,
+  findMention,
+  groupMentionItems,
+  MAX_MENTION_QUERY,
+  mentionKeyAction,
+  type MentionItem,
+  type MentionKeyEvent,
+} from "./mention";
+
+const workspace = (label: string, id = label): MentionItem => ({ kind: "workspace", id, label, slug: id, color: "violet" });
+const container = (label: string): MentionItem => ({ kind: "container", id: label, label, workspaceId: "ws_a" });
+const note = (label: string): MentionItem => ({ kind: "note", id: label, label, workspaceId: "ws_a" });
+
+/** The labels of one kind, in menu order, so a test reads like the menu. */
+const labelsOf = (groups: ReturnType<typeof groupMentionItems>, kind?: MentionItem["kind"]) =>
+  groups.filter((g) => !kind || g.kind === kind).flatMap((g) => g.rows.map((row) => row.item.label));
+
+describe("findMention", () => {
+  it("stays closed after a pick whose label holds an @", () => {
+    const range = findMention("보기 @메", 5)!;
+    const picked = applyMentionPick("보기 @메", range, mentionLink({ kind: "note", id: "n_0123456789abcdefghjkmn", label: "메일 @김" }));
+    expect(findMention(picked.text, picked.caret)).toBeNull();
+  });
+
+  it("opens at the start of the field", () => {
+    expect(findMention("@프로", 3)).toEqual({ start: 0, end: 3, query: "프로" });
+  });
+
+  it("opens right after the trigger, before anything is typed", () => {
+    expect(findMention("@", 1)).toEqual({ start: 0, end: 1, query: "" });
+  });
+
+  it("opens after whitespace and keeps the spaces inside the query", () => {
+    expect(findMention("우유 사기 @새 웹", 10)).toEqual({ start: 6, end: 10, query: "새 웹" });
+  });
+
+  it("opens after an opening bracket", () => {
+    expect(findMention("(@프로", 4)).toEqual({ start: 1, end: 4, query: "프로" });
+  });
+
+  it("does not open mid-word", () => {
+    expect(findMention("a@b", 3)).toBeNull();
+    expect(findMention("메일 h82@example.com", 20)).toBeNull();
+    expect(findMention("x/@y", 4)).toBeNull();
+    expect(findMention("@@", 2)).toBeNull();
+  });
+
+  it("does not open on a space right after the trigger", () => {
+    expect(findMention("@ 라는 기호", 7)).toBeNull();
+    expect(findMention("@", 1)).not.toBeNull();
+  });
+
+  it("closes on a newline in the query", () => {
+    expect(findMention("@프로\n다음", 6)).toBeNull();
+    expect(findMention("줄\n@프로", 5)).toEqual({ start: 2, end: 5, query: "프로" });
+  });
+
+  it("closes when the query grows past the cap", () => {
+    const longest = `@${"ㄱ".repeat(MAX_MENTION_QUERY)}`;
+    expect(findMention(longest, longest.length)).not.toBeNull();
+    const tooLong = `@${"ㄱ".repeat(MAX_MENTION_QUERY + 1)}`;
+    expect(findMention(tooLong, tooLong.length)).toBeNull();
+  });
+
+  it("ignores an @ that sits after the caret", () => {
+    expect(findMention("@프로", 0)).toBeNull();
+  });
+
+  it("reads the last trigger before the caret", () => {
+    expect(findMention("@프로 @영", 6)).toEqual({ start: 4, end: 6, query: "영" });
+  });
+});
+
+describe("applyMentionPick", () => {
+  const range = { start: 4, end: 7, query: "프로" };
+
+  it("replaces the token and leaves the caret after the insertion", () => {
+    expect(applyMentionPick("할 일 @프로 정리", range, "새 웹")).toEqual({ text: "할 일 새 웹 정리", caret: 7 });
+  });
+
+  it("adds one space when the next character is not whitespace", () => {
+    expect(applyMentionPick("@프로정리", { start: 0, end: 3, query: "프로" }, "새 웹")).toEqual({
+      text: "새 웹 정리",
+      caret: 4,
+    });
+  });
+
+  it("adds no space at the end of the text", () => {
+    expect(applyMentionPick("할 일 @프로", range, "새 웹")).toEqual({ text: "할 일 새 웹", caret: 7 });
+  });
+
+  it("drops the token on an empty insert along with one space round it", () => {
+    expect(applyMentionPick("@프로 우유 사기", { start: 0, end: 3, query: "프로" }, "")).toEqual({ text: "우유 사기", caret: 0 });
+    expect(applyMentionPick("우유 @프로 사기", { start: 3, end: 6, query: "프로" }, "")).toEqual({ text: "우유 사기", caret: 3 });
+    expect(applyMentionPick("우유 @프로", { start: 3, end: 6, query: "프로" }, "")).toEqual({ text: "우유 ", caret: 3 });
+  });
+});
+
+describe("groupMentionItems", () => {
+  it("ranks a prefix above a substring", () => {
+    const items = [container("지난 프로젝트"), container("프로젝트 새 웹")];
+    expect(labelsOf(groupMentionItems(items, "프로"))).toEqual(["프로젝트 새 웹", "지난 프로젝트"]);
+  });
+
+  it("folds ASCII case and strips combining marks", () => {
+    const items = [container("Café 운영"), container("cafe 목록")];
+    // Both are prefixes, so folding decides the match and the original order decides the rows.
+    expect(labelsOf(groupMentionItems(items, "CAFE"))).toEqual(["Café 운영", "cafe 목록"]);
+    expect(labelsOf(groupMentionItems(items, "cafe"))).toEqual(["Café 운영", "cafe 목록"]);
+    expect(labelsOf(groupMentionItems(items, "카페"))).toEqual([]);
+  });
+
+  it("matches Korean initials, one per word", () => {
+    const items = [workspace("세컨드 브레인"), workspace("세컨드 룸")];
+    expect(labelsOf(groupMentionItems(items, "ㅅㅂ"))).toEqual(["세컨드 브레인"]);
+    expect(labelsOf(groupMentionItems(items, "ㅅ"))).toEqual(["세컨드 브레인", "세컨드 룸"]);
+  });
+
+  it("matches syllable initials too", () => {
+    expect(labelsOf(groupMentionItems([workspace("세컨드 브레인")], "ㅅㅋㄷ"))).toEqual(["세컨드 브레인"]);
+  });
+
+  it("matches a query with a space in it", () => {
+    expect(labelsOf(groupMentionItems([container("새 웹·앱 서비스")], "새 웹"))).toEqual(["새 웹·앱 서비스"]);
+  });
+
+  it("keeps every label for an empty query", () => {
+    const items = [workspace("개인"), container("새 웹")];
+    expect(labelsOf(groupMentionItems(items, ""))).toEqual(["개인", "새 웹"]);
+  });
+
+  it("keeps notes in the order the server matched them, whatever their title says", () => {
+    const items = [note("분기 계획"), note("프로 노트")];
+    expect(labelsOf(groupMentionItems(items, "프로"), "note")).toEqual(["분기 계획", "프로 노트"]);
+  });
+
+  it("orders groups workspace, container, note and caps each at six", () => {
+    const items = [
+      note("프로 노트"),
+      container("프로 컨테이너"),
+      workspace("프로 워크스페이스"),
+      ...[1, 2, 3, 4, 5, 6].map((n) => container(`프로 ${n}`)),
+    ];
+    const groups = groupMentionItems(items, "프로");
+    expect(groups.map((g) => g.kind)).toEqual(["workspace", "container", "note"]);
+    expect(groups.find((g) => g.kind === "container")?.rows).toHaveLength(6);
+    expect(groups.find((g) => g.kind === "container")?.rows[0]?.item.label).toBe("프로 컨테이너");
+  });
+
+  it("numbers the rows across the groups, in menu order", () => {
+    const items = [note("프로 노트"), container("프로 A"), container("프로 B"), workspace("프로 W")];
+    const groups = groupMentionItems(items, "프로");
+    expect(groups.flatMap((g) => g.rows.map((row) => [row.index, row.item.label]))).toEqual([
+      [0, "프로 W"],
+      [1, "프로 A"],
+      [2, "프로 B"],
+      [3, "프로 노트"],
+    ]);
+  });
+
+  it("drops groups nothing matched and every item no query matched", () => {
+    expect(groupMentionItems([workspace("개인")], "없음")).toEqual([]);
+  });
+});
+
+describe("mentionKeyAction", () => {
+  const press = (key: string, over: Partial<MentionKeyEvent> = {}): MentionKeyEvent => ({
+    key,
+    isComposing: false,
+    keyCode: 0,
+    metaKey: false,
+    ctrlKey: false,
+    altKey: false,
+    ...over,
+  });
+
+  it("moves, picks, and dismisses with the keys of the APG combobox", () => {
+    expect(mentionKeyAction(press("ArrowDown"), 3)).toBe("next");
+    expect(mentionKeyAction(press("ArrowUp"), 3)).toBe("previous");
+    expect(mentionKeyAction(press("Enter"), 3)).toBe("pick");
+    expect(mentionKeyAction(press("Tab"), 3)).toBe("pick");
+    expect(mentionKeyAction(press("Escape"), 3)).toBe("dismiss");
+    expect(mentionKeyAction(press("a"), 3)).toBeNull();
+  });
+
+  it("hands every key to the IME while it composes, for the field's own handler too", () => {
+    for (const key of ["ArrowDown", "Enter", "Tab", "Escape"]) {
+      expect(mentionKeyAction(press(key, { isComposing: true }), 3)).toBe("ime");
+    }
+  });
+
+  it("treats Safari's keyCode 229 Enter, with isComposing already false, as the IME's", () => {
+    expect(mentionKeyAction(press("Enter", { keyCode: 229 }), 3)).toBe("ime");
+    expect(mentionKeyAction(press("Enter", { keyCode: 229 }), 0)).toBe("ime");
+  });
+
+  it("lets a shortcut such as ⌘Enter through", () => {
+    expect(mentionKeyAction(press("Enter", { metaKey: true }), 3)).toBeNull();
+    expect(mentionKeyAction(press("Enter", { ctrlKey: true }), 3)).toBeNull();
+  });
+
+  it("leaves Enter and Tab to the field when no row is listed, but still lets Escape close the status line", () => {
+    expect(mentionKeyAction(press("Enter"), 0)).toBeNull();
+    expect(mentionKeyAction(press("Tab"), 0)).toBeNull();
+    expect(mentionKeyAction(press("ArrowDown"), 0)).toBeNull();
+    expect(mentionKeyAction(press("Escape"), 0)).toBe("dismiss");
+  });
+});

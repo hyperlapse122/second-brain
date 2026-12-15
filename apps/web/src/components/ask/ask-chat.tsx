@@ -1,8 +1,12 @@
 import { fetchServerSentEvents, useChat, type UIMessage } from "@tanstack/ai-react";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { ArrowUpIcon, BookmarkPlusIcon, FileTextIcon, SearchIcon, SquareIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { NoteMarkdown } from "@/components/markdown";
+import { MentionMenu } from "@/components/mention/mention-menu";
+import { useMention } from "@/components/mention/use-mention";
+import { useMentionCandidates } from "@/components/mention/use-mention-candidates";
 import { WsDot } from "@/components/ws-dot";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
@@ -20,6 +24,7 @@ import { Spinner } from "@/components/ui/spinner";
 import { Trace, TraceIcon, TraceLine, TraceTitle } from "@/components/ui/trace";
 import { useCapture } from "@/lib/use-capture";
 import { useWorkspaceScope } from "@/lib/workspace";
+import { mentionLink, splitMentionLinks, withoutMentionLinks } from "@/shared/mention-links";
 import { MemoryChange, isWriteTool, type Approval, type ToolCall } from "./memory-change";
 
 const SUGGESTIONS = ["이번 주에 내가 내린 결정은?", "진행 중인 프로젝트의 다음 할 일 정리해 줘", "최근에 기록한 아이디어 중 이어갈 만한 건?"];
@@ -48,6 +53,7 @@ export function AskChat({
   const [input, setInput] = useState("");
   const sentInitial = useRef(false);
   const queryClient = useQueryClient();
+  const textarea = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     // Asking before the hydrate lands would post the question into an empty transcript, and a deep link into a
@@ -75,6 +81,21 @@ export function AskChat({
     void sendMessage(question);
     setInput("");
   }
+
+  const candidates = useMentionCandidates();
+  // The pick stays in the question as a link, so the model and a later reload both see what was meant.
+  const mention = useMention({
+    inputRef: textarea,
+    ...candidates,
+    onValueChange: setInput,
+    onPick: mentionLink,
+    onKeyDown: (e) => {
+      if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        submit();
+      }
+    },
+  });
 
   const target = current ?? workspaces.find((w) => w.id === "ws_personal") ?? workspaces[0];
 
@@ -119,7 +140,9 @@ export function AskChat({
                       <Message align="end">
                         <MessageContent>
                           <Bubble variant="secondary" align="end">
-                            <BubbleContent>{textOf(message)}</BubbleContent>
+                            <BubbleContent>
+                              <MentionedText text={textOf(message)} />
+                            </BubbleContent>
                           </Bubble>
                         </MessageContent>
                       </Message>
@@ -156,26 +179,22 @@ export function AskChat({
             e.preventDefault();
             submit();
           }}
-          className="flex items-end gap-2 rounded-xl border bg-card p-2 shadow-[0_1px_2px_oklch(0_0_0/0.04),0_4px_16px_-8px_oklch(0_0_0/0.08)] focus-within:border-ws/50"
+          className="relative flex items-end gap-2 rounded-xl border bg-card p-2 shadow-[0_1px_2px_oklch(0_0_0/0.04),0_4px_16px_-8px_oklch(0_0_0/0.08)] focus-within:border-ws/50"
         >
           <label htmlFor="ask-input" className="sr-only">
             질문
           </label>
           <textarea
             id="ask-input"
+            ref={textarea}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                submit();
-              }
-            }}
+            {...mention.inputProps}
             rows={1}
             placeholder={isHydrating ? "대화를 불러오는 중…" : awaitingApproval ? "위의 변경 제안에 먼저 답해 주세요" : "노트에게 물어보세요"}
             disabled={isHydrating}
             className="field-sizing-content max-h-40 min-h-9 flex-1 resize-none bg-transparent px-2 py-1.5 text-[0.9375rem] outline-none placeholder:text-muted-foreground"
           />
+          <MentionMenu mention={mention} placement="above" />
           {isLoading ? (
             <Button type="button" size="icon" variant="outline" aria-label="멈추기" onClick={stop}>
               <SquareIcon className="fill-current" />
@@ -189,6 +208,34 @@ export function AskChat({
       </div>
     </div>
   );
+}
+
+/** A question as the owner wrote it: the links a mention pick wrote show as links, everything else as plain text. */
+function MentionedText({ text }: { text: string }) {
+  return splitMentionLinks(text).map((part, index) => {
+    if (typeof part === "string") return <Fragment key={index}>{part}</Fragment>;
+    const { target, label } = part;
+    const className = "font-medium underline underline-offset-4";
+    if (target.kind === "note") {
+      return (
+        <Link key={index} to="/notes/$noteId" params={{ noteId: target.noteId }} className={className}>
+          {label}
+        </Link>
+      );
+    }
+    if (target.kind === "container") {
+      return (
+        <Link key={index} to="/para/$containerId" params={{ containerId: target.containerId }} className={className}>
+          {label}
+        </Link>
+      );
+    }
+    return (
+      <Link key={index} to="/" search={{ ws: target.slug }} className={className}>
+        {label}
+      </Link>
+    );
+  });
 }
 
 type Segment = { kind: "text"; text: string } | { kind: "reads"; calls: ToolCall[] } | { kind: "write"; call: ToolCall };
@@ -268,7 +315,7 @@ function AssistantMessage({
               onClick={() =>
                 capture.mutate(
                   {
-                    title: question.slice(0, 120),
+                    title: withoutMentionLinks(question).slice(0, 120),
                     content: `${answer}\n\n---\n질문: ${question}`,
                     kind: "output",
                     workspace: targetWorkspaceId,

@@ -2,6 +2,9 @@ import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeftIcon, ArrowRightIcon, ArrowUpIcon, CheckIcon, PlusIcon, SparklesIcon, Trash2Icon, WandSparklesIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type RefObject } from "react";
+import { MentionMenu } from "@/components/mention/mention-menu";
+import { useMention } from "@/components/mention/use-mention";
+import { useMentionNotes } from "@/components/mention/use-mention-notes";
 import { searchSchema, oneOf } from "@/lib/search";
 import { NoteMarkdown } from "@/components/markdown";
 import { PageHeader } from "@/components/page-header";
@@ -18,9 +21,14 @@ import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { formatRelative, noteTitle } from "@/lib/format";
 import { CONTAINER_KIND_LABEL, NOTE_KIND_LABEL, sourceName, type ContainerKind } from "@/lib/labels";
-import { containersQuery, noteQuery, notesQuery, type ContainerOption } from "@/lib/queries";
+import { namedContainerOnly } from "@/components/inbox/named-container";
+import type { MentionItem } from "@/lib/mention";
+import { containerMentionItems } from "@/lib/mention-candidates";
+import { containersQuery, noteKeys, noteQuery, notesQuery, type ContainerOption } from "@/lib/queries";
+import { useBrainMutation } from "@/lib/use-brain-mutation";
 import { useOrganize } from "@/lib/use-note-actions";
 import { useWorkspaceScope, type Workspace } from "@/lib/workspace";
+import { linkNotesFn } from "@/server/fns/notes";
 import type { NoteRow as Row } from "@/server/fns/rows";
 import { nameKey } from "@/shared/names";
 
@@ -293,7 +301,7 @@ function FocusView({
           ) : (
             <p className="text-sm text-muted-foreground">{NO_SUGGESTION[noSuggestionReason(note)]}</p>
           )}
-          <InstructionBox noteId={note.id} organize={organize} inputRef={instructionInput} />
+          <InstructionBox key={note.id} noteId={note.id} workspaceId={note.workspaceId} containers={own} organize={organize} inputRef={instructionInput} />
           <div className="flex flex-wrap items-center gap-2">
             <SimpleSelect
               ariaLabel="보낼 곳"
@@ -393,22 +401,51 @@ function useInboxHotkeys(actions: InboxActions) {
 
 function InstructionBox({
   noteId,
+  workspaceId,
+  containers,
   organize,
   inputRef,
 }: {
   noteId: string;
+  workspaceId: string;
+  containers: ContainerOption[];
   organize: Organize;
   inputRef: RefObject<HTMLInputElement | null>;
 }) {
   const [draft, setDraft] = useState("");
-  const pending = organize.isPending && organize.variables?.type === "instruct" && organize.variables.id === noteId;
+  const [pickedContainers, setPickedContainers] = useState<MentionItem[]>([]);
+  const pending =
+    organize.isPending && organize.variables?.id === noteId && (organize.variables.type === "instruct" || organize.variables.type === "move");
+  const link = useBrainMutation(linkNotesFn, { success: "연결했어요", errorTitle: "연결하지 못했어요", invalidate: noteKeys(noteId) });
+  const noteMentions = useMentionNotes({ workspace: workspaceId, exclude: noteId });
+  const items = useMemo(() => [...containerMentionItems(containers), ...noteMentions.items], [containers, noteMentions.items]);
+  const mention = useMention({
+    inputRef,
+    ...noteMentions,
+    items,
+    onValueChange: setDraft,
+    // A container's name goes into the instruction as written, which is how the model finds it; a note is linked at once.
+    onPick: (item) => {
+      if (item.kind === "container") {
+        setPickedContainers((picked) => [...picked.filter((c) => c.id !== item.id), item]);
+        return item.label;
+      }
+      link.mutate({ sourceId: noteId, targetId: item.id, type: "relates_to", keepExisting: true });
+      return null;
+    },
+    onKeyDown: (e) => e.key === "Escape" && e.currentTarget.blur(),
+  });
   const submit = () => {
     const instruction = draft.trim();
     if (!instruction || pending) return;
-    organize.mutate({ type: "instruct", id: noteId, instruction });
+    // A name and nothing else needs no model to understand.
+    const container = namedContainerOnly(instruction, pickedContainers);
+    if (container) organize.mutate({ type: "move", id: noteId, container: container.id, label: container.label });
+    else organize.mutate({ type: "instruct", id: noteId, instruction });
   };
   return (
     <form
+      className="relative"
       onSubmit={(event) => {
         event.preventDefault();
         submit();
@@ -419,8 +456,7 @@ function InstructionBox({
         <InputGroupInput
           ref={inputRef}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
+          {...mention.inputProps}
           disabled={pending}
           maxLength={500}
           placeholder="AI에게 말하기 — 예: 이건 새 프로젝트야, G2 구매 끝났어"
@@ -432,6 +468,7 @@ function InstructionBox({
           </InputGroupButton>
         </InputGroupAddon>
       </InputGroup>
+      <MentionMenu mention={mention} />
     </form>
   );
 }

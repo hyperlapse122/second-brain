@@ -92,6 +92,28 @@ Building a Second Brain method:
       progress with no action buttons. Apply inserts its
       `supersedes` link with `note = 'dream'` and leaves a link that already exists alone, so revert deletes only links
       the dream created. One push, "정리 제안 N건", goes out only on nights that queued something.
+- **Mentions.** The capture box, the inbox instruction box, the note body editor, and the Ask question open an `@`
+  menu of workspaces, PARA containers, and notes. It opens only at the start of the field or after whitespace or
+  `([{`, so `a@b.com` never does. The query runs to the caret (spaces allowed, at most 40 characters, no newline).
+  Escape closes it and keeps the text. While an IME composes, including Safari's keyCode 229 Enter that ends a
+  composition, an open menu leaves every key to the IME, so neither the menu nor the field's own handler (Ask's send) sees it. It is a WAI-ARIA combobox: focus
+  stays in the field, and Enter or Tab picks. A target's type sets its meaning in every input: a workspace or
+  container is *where* (a destination, or an Ask search scope) and a note is *relates to*. Inputs differ only in timing.
+  The capture box sets its selects and drops the token. The inbox box offers its own workspace only: a container
+  name goes into the instruction, and an instruction that is only that name moves the note without a model call; a
+  note pick links at once (`linkNotesFn` with `keepExisting`, so a link already there keeps its type and note). Switching
+  to another inbox note starts a fresh box. The editor offers notes and writes `[title](/notes/<id>)`. Ask also writes
+  `[name](/para/<id>)` and `[name](/?ws=<slug>)`, which its `recall` tool reads as `container` and `workspace` (the
+  page's workspace scope still wins). `shared/mention-links.ts` holds the one grammar that writes and reads these
+  links; an image `![alt](…)` with the same href is a picture, so it is neither shown as a mention nor made a relation.
+  A note link in a body becomes a one-way `relates_to` from the note being
+  written, on save, only in `captureNoteFn` and `updateNoteFn` (through `linkMentionedNotes` in the domain layer);
+  removing the link never unlinks. Linking runs after the write and is best-effort: a trashed target is skipped, a
+  failure is logged with `console.error`, and the save never rejects because of it. The menu never
+  creates anything, so an unknown name stays text. Notes come from `listMentionNotesFn`, a `LIKE` on title and content
+  that avoids recall's embedding on each keystroke. MCP is untouched, and the domain `captureNote` and `updateNote`
+  ignore body links.
+
 - **Weekly Review.** A cron job writes a review note for each active workspace. The review covers:
   - inbox items to process
   - overdue and upcoming tasks
@@ -445,7 +467,7 @@ If Vectorize fails, the keyword arm still answers.
 | `server/db/` | Drizzle schema and client. Migrations live in `apps/web/migrations` |
 | `server/domain/` | Business logic. Every exported function takes `Access` first. No HTTP, no MCP. |
 | `server/views.ts` | JSON views of domain results, shared by MCP `structuredContent` and REST |
-| `shared/` | Dependency-free code for server and client: enums, Seoul time |
+| `shared/` | Dependency-free code for server and client: enums, Seoul time, the note and mention links a body or question holds |
 | `server/ai/` | Workers AI embeddings and reranking; Anthropic models via TanStack AI; the Ask transcript store over D1 (`ask-persistence.ts`) |
 | `server/lib/` | Crypto, ids, the session check for server routes |
 | `server/fns/` | TanStack Start server functions. Each uses the `ownerOnly` middleware, then calls the domain layer |
