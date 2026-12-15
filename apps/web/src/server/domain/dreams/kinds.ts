@@ -20,8 +20,8 @@ type ChangeOf<K extends DreamKind> = Extract<DreamChange, { kind: K }>;
 /**
  * The apply's hold on its proposal. Every note write passes `guard`: it lands only while the proposal is still applying
  * under this claim, and records the version it produced in the same batch, so the proposal always says what was
- * changed even if the worker dies, and a worker whose claim was settled writes no further note. The supersedes link passes `guard.holds` too. A guarded write that conflicts
- * calls `stopIfLost`, which throws once the claim is gone.
+ * changed even if the worker dies, and a worker whose claim was settled writes no further note. The supersedes link
+ * passes `guard.holds` too. A guarded write that conflicts calls `stopIfLost`, which throws once the claim is gone.
  */
 export interface Claim {
   guard: WriteGuard;
