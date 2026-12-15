@@ -2,37 +2,58 @@ import { env } from "cloudflare:workers";
 import { z } from "zod";
 import type { DriveSource } from "../../shared/drive.ts";
 import { MAX_CONTENT_CHARS } from "../domain/notes.ts";
+import { toBase64Url } from "../lib/crypto.ts";
 import { googleClient, GoogleTokens } from "./google-auth.ts";
-import { googleConfigSchema } from "./google-config.ts";
-import { parseOAuthSecret, SigninRequiredError } from "./oauth.ts";
+import { googleConfigSchema, type GoogleConfig } from "./google-config.ts";
 import { driveKind, readDriveContent, type DriveContent, type DriveKind } from "./google-content.ts";
-import { DriveClient, DriveError, FOLDER_MIME, type ChangePage, type DriveChange, type DriveFile } from "./google-drive.ts";
-import type { MirrorItem } from "./mirror.ts";
-import { itemProgress, SKIPPED } from "./progress.ts";
-import { MAX_ITEMS_PER_RUN, type Provider, type SyncContext, type SyncOutcome } from "./types.ts";
+import { DriveClient, DriveError, FOLDER_MIME, type DriveChange, type DriveFile } from "./google-drive.ts";
+import type { Mirror, MirrorItem } from "./mirror.ts";
+import { parseOAuthSecret, SigninRequiredError } from "./oauth.ts";
+import { itemProgress } from "./progress.ts";
+import { IDS_PER_QUERY, MAX_ITEMS_PER_RUN, type Provider, type SyncContext, type SyncOutcome } from "./types.ts";
 
 /** Pages of files or changes one run reads before it saves its place and stops; the next run goes on. */
 const MAX_PAGES_PER_RUN = 5;
+/** Notes one run removes. Each removal is several D1 queries, so a large deselection is spread over runs. */
+const MAX_REMOVALS_PER_RUN = 15;
+/** Files or changes per page: what one lookup by id can carry under D1's bound-parameter limit. */
+const PAGE_SIZE = IDS_PER_QUERY;
 /** Folders above a file the selector walks before it gives up; Drive has no cycles, so this only bounds a deep tree. */
 const MAX_FOLDER_DEPTH = 30;
 
 /**
- * Where a Drive sync is. With no cursor it takes the change feed's current token, then lists every selected file
- * (`import`) and sweeps what the listing no longer shows, then follows the feed from the token it took before listing
- * (`changes`), so a file that changed during the import is applied once the import ends.
+ * Where a Drive sync is. Each place carries a fingerprint of the account and selectors it was made for, so a cursor
+ * saved before the owner changed either is not followed. With no usable cursor the sync takes the change feed's
+ * current token, then lists every selected file (`import`), then removes the notes the listing no longer showed
+ * (`sweep`), then follows the feed from the token it took before listing (`changes`), so a file that changed during the
+ * import is applied once the import ends. An import that Drive said was incomplete skips the sweep, since a file it left
+ * out would look deselected.
  */
+const fingerprint = z.string();
 const cursorSchema = z.discriminatedUnion("phase", [
-  z.object({ phase: z.literal("import"), startPageToken: z.string(), pageToken: z.string().optional(), startedAt: z.number() }),
-  z.object({ phase: z.literal("changes"), pageToken: z.string() }),
+  z.object({ phase: z.literal("import"), fingerprint, startPageToken: z.string(), pageToken: z.string().optional(), startedAt: z.number(), incompleteSearch: z.literal(true).optional() }),
+  z.object({ phase: z.literal("sweep"), fingerprint, startPageToken: z.string(), startedAt: z.number() }),
+  z.object({ phase: z.literal("changes"), fingerprint, pageToken: z.string() }),
 ]);
 export type DriveCursor = z.infer<typeof cursorSchema>;
+type CursorIn<Phase extends DriveCursor["phase"]> = Extract<DriveCursor, { phase: Phase }>;
 
-/** The saved cursor, or null for a first run and for one that is not a Drive cursor. */
-export const readCursor = (raw: Record<string, unknown>): DriveCursor | null => cursorSchema.safeParse(raw).data ?? null;
+/** The saved cursor, or null for a first run, one that is not a Drive cursor, and one made for other selectors or another account. */
+export const readCursor = (raw: Record<string, unknown>, expected: string): DriveCursor | null => {
+  const cursor = cursorSchema.safeParse(raw).data;
+  return cursor?.fingerprint === expected ? cursor : null;
+};
+
+/** What a cursor is valid for: the account and the selectors, in any order. */
+export async function fingerprintOf(config: Pick<GoogleConfig, "email" | "sources">): Promise<string> {
+  const sources = config.sources.map((s) => (s.kind === "shared" ? "shared" : `${s.kind}:${s.id}`)).sort();
+  return toBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([config.email ?? "", sources])))).slice(0, 16);
+}
 
 /** Whether a file belongs to the row: any one selector is enough. Folder selectors walk `parents`, once per folder per run. */
 export class Selector {
   private readonly folders: ReadonlySet<string>;
+  private readonly watchesDrives: boolean;
   private readonly parents = new Map<string, Promise<string[]>>();
 
   constructor(
@@ -40,6 +61,17 @@ export class Selector {
     private readonly drive: Pick<DriveClient, "getFile">,
   ) {
     this.folders = new Set(sources.flatMap((s) => (s.kind === "folder" ? [s.id] : [])));
+    this.watchesDrives = sources.some((s) => s.kind === "drive" || s.kind === "shared");
+  }
+
+  /**
+   * Whether a change reshapes what the selectors cover instead of touching one file. A moved folder changes only its own
+   * parents while the files under it get no change, and a shared drive that appears or goes changes the files of all its
+   * members; only a full listing sees what either did.
+   */
+  reshapes(change: DriveChange): boolean {
+    if (change.changeType === "drive") return this.watchesDrives;
+    return this.folders.size > 0 && !change.removed && change.file?.mimeType === FOLDER_MIME;
   }
 
   async matches(file: DriveFile): Promise<boolean> {
@@ -100,34 +132,48 @@ export function noteFor(file: DriveFile, kind: DriveKind, content: DriveContent)
   };
 }
 
-/** Whether an error says Drive is unwell or unwilling for now, as against one file being unreadable. */
-const isTransient = (error: unknown) =>
-  error instanceof SigninRequiredError || (error instanceof DriveError && (error.status === 429 || error.status >= 500 || (error.status === 403 && /rateLimit|quota/i.test(error.reason ?? ""))));
+/**
+ * Whether an error says this run cannot go on: the sign-in is lost, Drive is unwell or unwilling for now, or the network
+ * failed or timed out. One file being unreadable is none of these, so the run skips that file and goes on.
+ */
+const abortsRun = (error: unknown) =>
+  error instanceof SigninRequiredError ||
+  error instanceof TypeError ||
+  (error instanceof DOMException && (error.name === "TimeoutError" || error.name === "AbortError")) ||
+  (error instanceof DriveError && (error.status === 429 || error.status >= 500 || (error.status === 403 && /rateLimit|quota/i.test(error.reason ?? ""))));
+
+/** Whether Drive no longer accepts a page token it issued, so the only way back in step is to list everything again. */
+const rejectsPageToken = (error: unknown) => error instanceof DriveError && (error.status === 404 || error.status === 410 || (error.status === 400 && error.location === "pageToken"));
+
+/** The part of a mirror a Drive sync uses, so a test can stand in for it with the same signatures. */
+export type DriveMirror = Pick<Mirror, "versions" | "upsert" | "remove" | "touch" | "unseenSince">;
+export type DriveContext = Omit<SyncContext, "mirror"> & { mirror: DriveMirror };
 
 interface Run {
-  ctx: SyncContext;
+  ctx: DriveContext;
   drive: DriveClient;
   selector: Selector;
   tally: { created: number; updated: number; removed: number };
-  /** Exports left in this run; reading a file is the costly step. */
-  exports: number;
+  /** Files left to read in this run, by export or download; reading a file is the costly step. */
+  readsLeft: number;
+  /** Notes left to remove in this run. */
+  removalsLeft: number;
   progress: ReturnType<typeof itemProgress>;
 }
 
+/** The versions mirrored for the files of one page, read once. */
+type Known = ReadonlyMap<string, string>;
+
 /**
- * Brings one selected file's note up to date. `deferred` means this run's export budget is spent, so the caller stops
+ * Brings one selected file's note up to date. `deferred` means this run's read budget is spent, so the caller stops
  * and keeps its place: the files before this one then cost only a version check next time.
  */
-async function mirrorFile(run: Run, file: DriveFile, position: Record<string, unknown>): Promise<"done" | "deferred"> {
+async function mirrorFile(run: Run, file: DriveFile, known: Known, position: Record<string, unknown>): Promise<"done" | "deferred"> {
   const { ctx, tally } = run;
   const kind = driveKind(file.mimeType);
-  if (!kind) return "done";
-  if ((await ctx.mirror.version(file.id)) === versionOf(file)) {
-    await ctx.mirror.touch(file.id, ctx.now);
-    return "done";
-  }
-  if (run.exports === 0) return "deferred";
-  run.exports--;
+  if (!kind || known.get(file.id) === versionOf(file)) return "done";
+  if (run.readsLeft === 0) return "deferred";
+  run.readsLeft--;
   try {
     const result = await run.progress.run(position, file.id, async () => {
       const content = await readDriveContent(file, run.drive, env.AI);
@@ -141,28 +187,77 @@ async function mirrorFile(run: Run, file: DriveFile, position: Record<string, un
     if (result === "created") tally.created++;
     if (result === "updated") tally.updated++;
   } catch (error) {
-    if (isTransient(error)) throw error;
+    if (abortsRun(error)) throw error;
     console.error("drive file skipped", file.id, error instanceof Error ? error.message : error);
   }
-  // The listing still shows this file, so the post-import sweep keeps its note even when this read failed.
-  await ctx.mirror.touch(file.id, ctx.now);
   return "done";
 }
 
-async function applyChange(run: Run, change: DriveChange, position: Record<string, unknown>): Promise<"done" | "deferred"> {
-  if (!change.fileId) return "done";
-  const { file } = change;
-  if (change.removed || !file || file.trashed || !(await run.selector.matches(file))) {
-    if (await run.ctx.mirror.remove(change.fileId)) run.tally.removed++;
-    return "done";
-  }
-  return mirrorFile(run, file, position);
+/** Removes the note of a file that is gone or no longer selected, if it has one and this run has removals left. */
+async function dropNote(run: Run, id: string, known: Known): Promise<"done" | "deferred"> {
+  if (!known.has(id)) return "done";
+  if (run.removalsLeft === 0) return "deferred";
+  run.removalsLeft--;
+  if (await run.ctx.mirror.remove(id)) run.tally.removed++;
+  return "done";
 }
 
-const RESTART_STATUSES = new Set([400, 404, 410]);
+async function applyChange(run: Run, id: string, change: DriveChange, known: Known, position: Record<string, unknown>): Promise<"done" | "deferred"> {
+  const { file } = change;
+  if (change.removed || !file || file.trashed || !(await run.selector.matches(file))) return dropNote(run, id, known);
+  return mirrorFile(run, file, known, position);
+}
 
-async function syncDrive(ctx: SyncContext): Promise<SyncOutcome> {
+/** What one step of the sync decided: the next place to go on from, or the place to stop and save. */
+type Step = { next: DriveCursor } | { stop: Record<string, unknown> };
+
+async function importStep(run: Run, config: GoogleConfig, cursor: CursorIn<"import">): Promise<Step> {
+  const { mirror, now } = run.ctx;
+  const page = await run.drive.listFiles(importQuery(config.sources), cursor.pageToken, PAGE_SIZE).catch((error: unknown) => {
+    if (cursor.pageToken && rejectsPageToken(error)) return null;
+    throw error;
+  });
+  // Drive keeps a page token for hours, not forever; a listing that runs over several cron runs can outlive it.
+  if (!page) return { stop: {} };
+  const files: DriveFile[] = [];
+  for (const file of page.files) if (driveKind(file.mimeType) && (await run.selector.matches(file))) files.push(file);
+  const known = await mirror.versions(files.map((f) => f.id));
+  for (const file of files) if ((await mirrorFile(run, file, known, cursor)) === "deferred") return { stop: cursor };
+  // Every selected file the listing showed counts as seen, including one whose read failed.
+  await mirror.touch(files.map((f) => f.id), now);
+  const incomplete = cursor.incompleteSearch || page.incompleteSearch;
+  if (page.nextPageToken) return { next: { ...cursor, pageToken: page.nextPageToken, ...(incomplete ? { incompleteSearch: true } : {}) } };
+  const { fingerprint, startPageToken, startedAt } = cursor;
+  return { next: incomplete ? { phase: "changes", fingerprint, pageToken: startPageToken } : { phase: "sweep", fingerprint, startPageToken, startedAt } };
+}
+
+async function sweepStep(run: Run, cursor: CursorIn<"sweep">): Promise<Step> {
+  if (run.removalsLeft === 0) return { stop: cursor };
+  const unseen = await run.ctx.mirror.unseenSince(cursor.startedAt, run.removalsLeft + 1);
+  const batch = unseen.slice(0, run.removalsLeft);
+  for (const id of batch) if (await run.ctx.mirror.remove(id)) run.tally.removed++;
+  run.removalsLeft -= batch.length;
+  if (unseen.length > batch.length) return { stop: cursor };
+  return { next: { phase: "changes", fingerprint: cursor.fingerprint, pageToken: cursor.startPageToken } };
+}
+
+async function changesStep(run: Run, cursor: CursorIn<"changes">): Promise<Step> {
+  const page = await run.drive.listChanges(cursor.pageToken, PAGE_SIZE).catch((error: unknown) => {
+    if (rejectsPageToken(error)) return null;
+    throw error;
+  });
+  if (!page || page.changes.some((change) => run.selector.reshapes(change))) return { stop: {} };
+  const fileChanges = page.changes.flatMap((change) => (change.changeType === "file" && change.fileId ? [{ id: change.fileId, change }] : []));
+  const known = await run.ctx.mirror.versions(fileChanges.map((c) => c.id));
+  for (const { id, change } of fileChanges) if ((await applyChange(run, id, change, known, cursor)) === "deferred") return { stop: cursor };
+  if (!page.nextPageToken) return { stop: { phase: "changes", fingerprint: cursor.fingerprint, pageToken: page.newStartPageToken ?? cursor.pageToken } };
+  return { next: { phase: "changes", fingerprint: cursor.fingerprint, pageToken: page.nextPageToken } };
+}
+
+export async function syncDrive(ctx: DriveContext): Promise<SyncOutcome> {
   const config = googleConfigSchema.parse(ctx.config);
+  const fingerprint = await fingerprintOf(config);
+  const saved = readCursor(ctx.cursor, fingerprint);
   const tokens = new GoogleTokens({ client: googleClient(env), secret: parseOAuthSecret(ctx.secret), patch: ctx.patchSecret, now: () => Date.now() });
   const drive = new DriveClient(tokens);
   const run: Run = {
@@ -170,38 +265,22 @@ async function syncDrive(ctx: SyncContext): Promise<SyncOutcome> {
     drive,
     selector: new Selector(config.sources, drive),
     tally: { created: 0, updated: 0, removed: 0 },
-    exports: MAX_ITEMS_PER_RUN,
-    progress: itemProgress(ctx.cursor, ctx.saveCursor),
+    readsLeft: MAX_ITEMS_PER_RUN,
+    removalsLeft: MAX_REMOVALS_PER_RUN,
+    progress: itemProgress(saved ? ctx.cursor : {}, ctx.saveCursor),
   };
   const finish = (cursor: Record<string, unknown>): SyncOutcome => ({ cursor, ...run.tally });
 
-  let cursor = readCursor(ctx.cursor);
-  if (!cursor) {
-    cursor = { phase: "import", startPageToken: await drive.startPageToken(), startedAt: ctx.now };
+  let cursor: DriveCursor;
+  if (saved) cursor = saved;
+  else {
+    cursor = { phase: "import", fingerprint, startPageToken: await drive.startPageToken(), startedAt: ctx.now };
     await ctx.saveCursor(cursor);
   }
   for (let pages = 0; pages < MAX_PAGES_PER_RUN; pages++) {
-    if (cursor.phase === "import") {
-      const page = await drive.listFiles(importQuery(config.sources), cursor.pageToken);
-      for (const file of page.files) {
-        if ((await run.selector.matches(file)) && (await mirrorFile(run, file, cursor)) === "deferred") return finish(cursor);
-      }
-      if (page.nextPageToken) cursor = { ...cursor, pageToken: page.nextPageToken };
-      else {
-        run.tally.removed += await ctx.mirror.sweepUnseen(cursor.startedAt);
-        cursor = { phase: "changes", pageToken: cursor.startPageToken };
-      }
-    } else {
-      const page: ChangePage | null = await drive.listChanges(cursor.pageToken).catch((error: unknown) => {
-        if (error instanceof DriveError && RESTART_STATUSES.has(error.status)) return null;
-        throw error;
-      });
-      // Drive no longer knows this token (it expired), so the only way back in step is to list everything again.
-      if (!page) return finish({});
-      for (const change of page.changes) if ((await applyChange(run, change, cursor)) === "deferred") return finish(cursor);
-      if (!page.nextPageToken) return finish({ phase: "changes", pageToken: page.newStartPageToken ?? cursor.pageToken });
-      cursor = { phase: "changes", pageToken: page.nextPageToken };
-    }
+    const step = await (cursor.phase === "import" ? importStep(run, config, cursor) : cursor.phase === "sweep" ? sweepStep(run, cursor) : changesStep(run, cursor));
+    if ("stop" in step) return finish(step.stop);
+    cursor = step.next;
     await ctx.saveCursor(cursor);
   }
   return finish(cursor);
@@ -210,7 +289,6 @@ async function syncDrive(ctx: SyncContext): Promise<SyncOutcome> {
 export const provider: Provider = {
   parseConfig: (raw) => googleConfigSchema.parse(raw),
 
-  // There is nothing to check against Google before the owner signs in; the sign-in itself proves the account.
   async validate(_secret, raw) {
     const config = googleConfigSchema.parse(raw);
     return { label: config.email ?? "Google Drive" };

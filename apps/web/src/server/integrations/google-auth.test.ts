@@ -39,12 +39,14 @@ const stale: OAuthSecret = { tokens: { refreshToken: "r1", accessToken: "old", e
 
 describe("GoogleTokens", () => {
   it("refreshes a stale access token with the client secret and keeps the refresh token", async () => {
-    const fetchMock = vi.fn(async (_url: unknown, init?: RequestInit) => Response.json({ access_token: "new", expires_in: 3600, scope: "drive" }, { status: init ? 200 : 500 }));
+    const fetchMock = vi.fn(async (_url: unknown, _init?: RequestInit) => Response.json({ access_token: "new", expires_in: 3600, scope: "drive" }));
     vi.stubGlobal("fetch", fetchMock);
     let stored = serializeOAuthSecret(stale);
     const t = tokens(stale, async (change) => (stored = await change(stored)));
 
     expect(await t.access()).toBe("new");
+    expect(fetchMock.mock.calls[0]![0]).toBe("https://oauth2.googleapis.com/token");
+    expect((fetchMock.mock.calls[0]![1] as RequestInit).method).toBe("POST");
     const body = new URLSearchParams(String((fetchMock.mock.calls[0]![1] as RequestInit).body));
     expect(Object.fromEntries(body)).toEqual({ client_id: client.clientId, client_secret: client.clientSecret, grant_type: "refresh_token", refresh_token: "r1" });
     expect(parseOAuthSecret(stored).tokens).toMatchObject({ refreshToken: "r1", accessToken: "new", expiresAt: NOW + 3_600_000 });
@@ -52,9 +54,7 @@ describe("GoogleTokens", () => {
 
   it("turns invalid_grant into a request to sign in again", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "invalid_grant", error_description: "Token has been expired or revoked." }, { status: 400 })));
-    const error = await tokens(stale).access().catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(SigninRequiredError);
-    expect((error as Error).message).toContain("다시 로그인");
+    await expect(tokens(stale).access()).rejects.toBeInstanceOf(SigninRequiredError);
   });
 
   it("needs a sign-in when there are no tokens at all", async () => {

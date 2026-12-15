@@ -29,6 +29,9 @@ export type IntegrationView = Omit<Integration, "secretEnc" | "cursor" | "config
   drive: { sources: DriveSource[] } | null;
 };
 
+/** What a Google row shows when its stored config cannot be read: the selection a new row starts with. */
+const DEFAULT_DRIVE_SOURCES: DriveSource[] = [{ kind: "shared" }];
+
 const view = ({ secretEnc: _secret, cursor: _cursor, oauthState: _state, config, ...rest }: Integration): IntegrationView => {
   const { mail: _mail, chat: _chat, sources: _sources, ...plain } = config;
   return {
@@ -36,7 +39,7 @@ const view = ({ secretEnc: _secret, cursor: _cursor, oauthState: _state, config,
     config: plain as IntegrationView["config"],
     mail: isMailSource(rest.provider) ? readMailPolicy(config) : null,
     chat: hasChatPolicy(rest.provider) ? readChatPolicy(config) : null,
-    drive: hasDriveSources(rest.provider) ? { sources: googleConfigSchema.parse(config).sources } : null,
+    drive: hasDriveSources(rest.provider) ? { sources: googleConfigSchema.safeParse(config).data?.sources ?? DEFAULT_DRIVE_SOURCES } : null,
   };
 };
 
@@ -112,8 +115,6 @@ export async function updateIntegration(access: Access, id: string, patch: Integ
     .set({
       ...(name ? { name } : {}),
       ...(policies.length > 0 ? { config } : {}),
-      // A new selection is applied by listing everything again; unchanged files cost no export and the sweep removes the rest.
-      ...(patch.drive ? { cursor: {} } : {}),
     })
     .where(eq(integrations.id, id))
     .returning()

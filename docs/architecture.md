@@ -64,18 +64,25 @@ Building a Second Brain method:
     `GOOGLE_CLIENT_SECRET` Worker secrets (never the `GOOGLE_AGENT_*` client). Tokens live in `secret_enc` like
     Microsoft 365's, written by compare-and-swap. `config.sources` picks what is mirrored, any mix of `shared` (files
     shared with the owner), `folder` (everything under a folder, found by walking `parents`), and `drive` (a shared
-    drive). A pasted Drive URL or a raw id is accepted in the dashboard, and saving new selectors resets the cursor.
-    The cursor is a state machine: `{}` takes `changes.getStartPageToken` and enters `import`, which lists the files
-    the account can see, applies the selectors, and then sweeps items not seen since the import began (a deselected
-    or unshared file); `changes` then follows `changes.list` (`includeRemoved`, `supportsAllDrives`,
-    `includeItemsFromAllDrives`) from the token taken before the import and keeps `newStartPageToken`. A page token
-    Drive no longer accepts restarts the import. Notes are `reference` notes with source `google`, tags `drive` and
+    drive). A pasted folder or shared-drive URL or a raw id is accepted in the dashboard; a file URL is refused.
+    The cursor is a state machine and carries a fingerprint of the account and selectors it was made for, so a cursor
+    saved for other selectors or another account is ignored and the sync starts over (saving unchanged selectors
+    changes nothing). `{}` takes `changes.getStartPageToken` and enters `import`, which lists the files the account
+    can see (oldest edit first), applies the selectors, and marks what it saw; `sweep` then removes the items not
+    seen since the import began (a deselected or unshared file), at most 15 per run; `changes` follows
+    `changes.list` (`includeRemoved`, `supportsAllDrives`, `includeItemsFromAllDrives`) from the token taken before
+    the import and keeps `newStartPageToken`. An import where Drive reported `incompleteSearch` skips the sweep. A page
+    token Drive no longer accepts (404, 410, or a 400 that blames `pageToken`) restarts the import, as does a changed
+    folder when the row has a folder selector and a shared-drive change when it has a `drive` or `shared` selector,
+    because the files below a moved folder get no change of their own. Per page the sync reads the mirrored versions in one query and marks the
+    page's files seen in one write, which keeps a run well under D1's 1,000 queries per invocation. Notes are
+    `reference` notes with source `google`, tags `drive` and
     `drive:<doc|sheet|slides|file>`, versioned `modifiedTime|name`, so an edit or a rename updates the note in place
     and a removed, trashed, unshared, or moved-out file removes it. Docs export as Markdown, Slides as plain text,
     Sheets as xlsx converted by `env.AI.toMarkdown` (CSV carries only the first sheet), and other files are
     downloaded and converted within the attachment caps; folders, shortcuts, and forms make no note. A run reads at
-    most 10 files, so a large Drive finishes over several cron runs. Known limit: moving a whole folder in or out of a
-    selection is not seen in the change feed for the files below it until the next import.
+    most 10 files, so a large Drive finishes over several cron runs. A network error or timeout stops the run (the
+    cursor keeps its place) instead of skipping the file.
     A refresh token Google rejects (`invalid_grant`) puts the row in `signin` with a message asking the owner to sign
     in again. While the Google Cloud OAuth app is in Testing status, Google expires refresh tokens after 7 days;
     publish the app (In production) to stop that, see `infra/terraform/README.md`.
@@ -240,7 +247,7 @@ access_tokens(id, name, token_hash UNIQUE, workspace_ids JSON | NULL = all, defa
               created_at, last_used_at, revoked_at)
 integrations(id, provider: notion|ical|imap|m365|google, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365 or google
              row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy; m365 also carries `chat`: the Teams chat triage policy; google carries `sources`, the Drive selectors),
-             cursor JSON (m365: `mail` and `chat`, one per source; google: the DriveCursor, `import` then `changes`),
+             cursor JSON (m365: `mail` and `chat`, one per source; google: the DriveCursor, `import`, `sweep`, then `changes`),
              status: active|error|paused|signin, last_synced_at, last_attempt_at, last_error, oauth_state UNIQUE,
              created_at)
 integration_items(integration_id, external_id, note_id, version, locator JSON, checked_at, gone_at, source_deprecated)

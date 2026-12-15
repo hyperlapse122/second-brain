@@ -25,7 +25,12 @@ export const driveFileSchema = z.object({
 });
 export type DriveFile = z.infer<typeof driveFileSchema>;
 
-const filePageSchema = z.object({ files: z.array(driveFileSchema).default([]), nextPageToken: z.string().optional() });
+const filePageSchema = z.object({
+  files: z.array(driveFileSchema).default([]),
+  nextPageToken: z.string().optional(),
+  /** Set when a search across several corpora was too large and left files out. */
+  incompleteSearch: z.boolean().default(false),
+});
 
 const changeSchema = z.object({
   /** `file` for a file; a shared-drive change has no `fileId`. */
@@ -45,16 +50,18 @@ export class DriveError extends Error {
     readonly status: number,
     /** Google's machine-readable reason, such as `exportSizeLimitExceeded`. */
     readonly reason?: string,
+    /** The request parameter Google blames, such as `pageToken`. */
+    readonly location?: string,
   ) {
     super(message);
   }
 }
 
 async function driveError(response: Response): Promise<DriveError> {
-  const body = (await response.json().catch(() => ({}))) as { error?: { errors?: Array<{ reason?: string }>; status?: string } };
+  const body = (await response.json().catch(() => ({}))) as { error?: { errors?: Array<{ reason?: string; location?: string }>; status?: string } };
   const reason = body.error?.errors?.[0]?.reason ?? body.error?.status;
   const retry = response.status === 429 ? ` (retry after ${response.headers.get("retry-after") ?? "?"}s)` : "";
-  return new DriveError(`Google Drive answered ${response.status}${reason ? ` ${reason}` : ""}${retry}`, response.status, reason);
+  return new DriveError(`Google Drive answered ${response.status}${reason ? ` ${reason}` : ""}${retry}`, response.status, reason, body.error?.errors?.[0]?.location);
 }
 
 /** One signed-in Drive session: bearer tokens, one refresh on a stale token, and plain errors. */
@@ -86,11 +93,24 @@ export class DriveClient {
     return (await this.json("/changes/startPageToken", { supportsAllDrives: true }, z.object({ startPageToken: z.string() }))).startPageToken;
   }
 
-  /** One page of files the account can see, in My Drive, Shared with me, and the shared drives it belongs to. */
+  /**
+   * One page of files the account can see, in My Drive, Shared with me, and the shared drives it belongs to. Oldest
+   * edit first: a file edited while the listing runs moves to the end, so no page boundary can hide it, and the change
+   * feed applies the edit anyway. Drive documents `modifiedTime` as the sort that is cheap on large collections.
+   */
   async listFiles(query: string, pageToken: string | undefined, pageSize = 100) {
     return this.json(
       "/files",
-      { q: query, corpora: "allDrives", includeItemsFromAllDrives: true, supportsAllDrives: true, pageSize: String(pageSize), pageToken, fields: `nextPageToken,files(${FILE_FIELDS})` },
+      {
+        q: query,
+        corpora: "allDrives",
+        includeItemsFromAllDrives: true,
+        supportsAllDrives: true,
+        orderBy: "modifiedTime",
+        pageSize: String(pageSize),
+        pageToken,
+        fields: `nextPageToken,incompleteSearch,files(${FILE_FIELDS})`,
+      },
       filePageSchema,
     );
   }

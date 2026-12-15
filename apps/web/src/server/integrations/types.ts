@@ -66,4 +66,7 @@ export interface Provider {
 
 export const MAX_ITEMS_PER_RUN = 10;
 
+/** D1 binds at most 100 parameters to a query; a lookup by id leaves room for the columns it also binds. */
+export const IDS_PER_QUERY = 90;
+
 export const timeoutSignal = () => AbortSignal.timeout(20_000);

@@ -1,10 +1,10 @@
-import { and, asc, eq, isNull, lt, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, or } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { integrationItems, notes, type Integration, type NoteKind } from "../db/schema.ts";
 import { ownerAccess } from "../domain/access.ts";
 import { captureNote, trashNote, updateNote, writeNote } from "../domain/notes.ts";
 import { presenceChange } from "./mail/presence.ts";
-import type { MailPresence, MailRef } from "./types.ts";
+import { IDS_PER_QUERY, type MailPresence, type MailRef } from "./types.ts";
 
 export interface MirrorItem {
   externalId: string;
@@ -61,6 +61,19 @@ export class Mirror {
     return (await this.find(externalId))?.version ?? null;
   }
 
+  /** The versions last mirrored for these items, read in as few queries as D1's parameter limit allows. Items never mirrored are absent. */
+  async versions(externalIds: readonly string[]): Promise<Map<string, string>> {
+    const found = new Map<string, string>();
+    for (let i = 0; i < externalIds.length; i += IDS_PER_QUERY) {
+      const rows = await db()
+        .select({ externalId: integrationItems.externalId, version: integrationItems.version })
+        .from(integrationItems)
+        .where(and(eq(integrationItems.integrationId, this.integration.id), inArray(integrationItems.externalId, externalIds.slice(i, i + IDS_PER_QUERY))));
+      for (const row of rows) found.set(row.externalId, row.version);
+    }
+    return found;
+  }
+
   private find(externalId: string) {
     return db()
       .select()
@@ -102,14 +115,14 @@ export class Mirror {
       }
       result = "updated";
     }
-    await this.setVersion(item.externalId, item.version);
+    await this.setVersion(item.externalId, item.version, now);
     return result;
   }
 
-  private async setVersion(externalId: string, version: string) {
+  private async setVersion(externalId: string, version: string, now: number) {
     await db()
       .update(integrationItems)
-      .set({ version })
+      .set({ version, checkedAt: now })
       .where(and(eq(integrationItems.integrationId, this.integration.id), eq(integrationItems.externalId, externalId)));
   }
 
@@ -156,23 +169,24 @@ export class Mirror {
       .where(and(eq(integrationItems.integrationId, this.integration.id), eq(integrationItems.externalId, externalId)));
   }
 
-  /** Records that the source still lists this item, without touching its note. */
-  async touch(externalId: string, now = Date.now()): Promise<void> {
-    await db()
-      .update(integrationItems)
-      .set({ checkedAt: now })
-      .where(and(eq(integrationItems.integrationId, this.integration.id), eq(integrationItems.externalId, externalId)));
+  /** Records that the source still lists these items, without touching their notes. */
+  async touch(externalIds: readonly string[], now = Date.now()): Promise<void> {
+    for (let i = 0; i < externalIds.length; i += IDS_PER_QUERY) {
+      await db()
+        .update(integrationItems)
+        .set({ checkedAt: now })
+        .where(and(eq(integrationItems.integrationId, this.integration.id), inArray(integrationItems.externalId, externalIds.slice(i, i + IDS_PER_QUERY))));
+    }
   }
 
-  /** Removes every item that has not been touched since `since`: what a full listing no longer shows. Returns how many went. */
-  async sweepUnseen(since: number): Promise<number> {
-    const stale = await db()
+  /** Up to `limit` items that have not been touched since `since`: what a full listing no longer shows. */
+  async unseenSince(since: number, limit: number): Promise<string[]> {
+    const rows = await db()
       .select({ externalId: integrationItems.externalId })
       .from(integrationItems)
-      .where(and(eq(integrationItems.integrationId, this.integration.id), or(isNull(integrationItems.checkedAt), lt(integrationItems.checkedAt, since))));
-    let removed = 0;
-    for (const { externalId } of stale) if (await this.remove(externalId)) removed++;
-    return removed;
+      .where(and(eq(integrationItems.integrationId, this.integration.id), or(isNull(integrationItems.checkedAt), lt(integrationItems.checkedAt, since))))
+      .limit(limit);
+    return rows.map((r) => r.externalId);
   }
 
   async remove(externalId: string): Promise<boolean> {
