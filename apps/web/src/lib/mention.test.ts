@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { mentionLink } from "../shared/mention-links";
 import {
   applyMentionPick,
   findMention,
@@ -18,6 +19,12 @@ const labelsOf = (groups: ReturnType<typeof groupMentionItems>, kind?: MentionIt
   groups.filter((g) => !kind || g.kind === kind).flatMap((g) => g.rows.map((row) => row.item.label));
 
 describe("findMention", () => {
+  it("stays closed after a pick whose label holds an @", () => {
+    const range = findMention("보기 @메", 5)!;
+    const picked = applyMentionPick("보기 @메", range, mentionLink({ kind: "note", id: "n_0123456789abcdefghjkmn", label: "메일 @김", workspaceId: "ws_a" }));
+    expect(findMention(picked.text, picked.caret)).toBeNull();
+  });
+
   it("opens at the start of the field", () => {
     expect(findMention("@프로", 3)).toEqual({ start: 0, end: 3, query: "프로" });
   });

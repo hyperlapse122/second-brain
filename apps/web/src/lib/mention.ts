@@ -97,7 +97,8 @@ const GROUP_ORDER: readonly MentionKind[] = ["workspace", "container", "note"];
 
 /**
  * The `@` being typed, or null. The query runs to the caret and may hold spaces, since Korean names do;
- * a newline, a leading space, or an over-long query means the owner moved on.
+ * a newline, a leading space, or an over-long query means the owner moved on. A bracket means the `@` sits inside a
+ * mention link a pick already wrote, such as a title holding `@`.
  */
 export function findMention(text: string, caret: number): MentionRange | null {
   const end = Math.max(0, Math.min(caret, text.length));
@@ -107,7 +108,7 @@ export function findMention(text: string, caret: number): MentionRange | null {
   const before = text.charAt(start - 1);
   if (before && !/\s/.test(before) && !OPENERS.includes(before)) return null;
   const query = text.slice(start + 1, end);
-  if (query.length > MAX_MENTION_QUERY || /[\r\n]/.test(query) || /^\s/.test(query)) return null;
+  if (query.length > MAX_MENTION_QUERY || /[\r\n[\]]/.test(query) || /^\s/.test(query)) return null;
   return { start, end, query };
 }
 
