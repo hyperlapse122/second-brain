@@ -33,7 +33,7 @@ function WorkspaceSettingsLayout() {
   return (
     <div data-ws-color={workspace.color} className="grid gap-6">
       <div className="flex items-center gap-2.5">
-        <WsDot className="size-3" />
+        <WsDot color={workspace.color} className="size-3" />
         <h2 className="text-lg font-semibold">{workspace.name}</h2>
         <span className="text-xs text-muted-foreground">/{workspace.slug}</span>
         {workspace.status === "archived" ? <Badge variant="outline">보관됨</Badge> : null}
