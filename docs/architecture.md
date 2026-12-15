@@ -44,20 +44,29 @@ Building a Second Brain method:
   - **Calendars.** Reads secret iCal URLs from Google, Outlook, or iCloud.
   - **Email over IMAP.** Logs in with an app password over `cloudflare:sockets`.
   - **Microsoft 365.** One integration per workspace, and one sign-in that feeds every Microsoft source the row
-    reads: Outlook mail and Teams chats. The authorize request asks consent for Graph (`Mail.Read`, `Chat.Read`),
+    reads: Outlook mail, Teams chats, and the Outlook calendar. The authorize request asks consent for Graph (`Mail.Read`,
+    `Chat.Read`, `Calendars.Read`, `Files.Read.All`),
     Azure RMS, and the MIP sync service at once. Each source keeps its own cursor under its key (`cursor.mail`,
-    `cursor.chat`) and its own policy (`config.mail`, `config.chat`), and writes notes under its own `source` (`m365`
-    for mail, `teams` for chats). One run syncs both; a source that fails does not hold back the other, and the run
-    then reports the first error, a lost sign-in first. A login stored before mail and chats shared a row lacks a
-    scope; the first Graph call refreshes it with the wider scope, which works without a new sign-in when the account
-    already consented to it, and otherwise sets the row to `signin`. Mail is polled from the Graph inbox oldest-first
+    `cursor.chat`, `cursor.calendar`), mail and chats their own policy (`config.mail`, `config.chat`), and each writes
+    notes under its own `source` (`m365` for mail, `teams` for chats, `outlook-calendar` for events). One run syncs all
+    three; a source that fails does not hold back the others, and the run
+    then reports a lost sign-in first, else every failed source's error. A refresh names no source's scope
+    (`User.Read offline_access`): Entra v2 access tokens carry every Graph scope the account consented to. Before a
+    source runs, the sync checks the token's granted scope against the one the source declares (`Mail.Read`,
+    `Chat.Read`, `Calendars.Read`). A source whose scope is missing, for example `Calendars.Read` on a login from before
+    it was asked for, is skipped with an error naming it (메일, Teams 채팅, 일정) that says to sign in again, while the
+    others keep syncing. A Graph 403 from a source reads the same way. A token is never refreshed only because a scope
+    is missing. Only a dead refresh token (`invalid_grant`) sets the row to `signin`. Mail is polled from the Graph inbox oldest-first
     from a cursor of (newest `receivedDateTime`, ids handled at that stamp). It is an Entra **public client** with PKCE and no client
     secret, so `tenantId` and `clientId` are plain config and a row can be inserted straight into D1 with
     `secret_enc = ''` and status `signin`. The owner presses 로그인; `/api/integration-oauth/callback` (owner session
     required, single-use `oauth_state`) redeems the code, reads `/me` for the UPN, and stores the tokens, AES-GCM
     encrypted in `secret_enc`. Every token write is a compare-and-swap (`integrations/secret.ts`), so a cron sync and a
     dashboard sync refreshing together cannot erase each other. A refresh that fails with `invalid_grant` sets the row
-    back to `signin`, and scheduled syncs skip it until the owner signs in again.
+    back to `signin`, and scheduled syncs skip it until the owner signs in again. `Files.Read.All` lets Ask and the
+    MCP `read_linked_file` tool read a OneDrive or SharePoint file a note links to, on demand and never mirrored (add
+    it to the Entra app's API permissions). Only the authorize request asks for it, so a login from before it keeps
+    syncing and a file read tells its owner to sign in again.
   - **Google Drive.** One integration per workspace; a second workspace needs a second row with its own selectors. The
     owner signs in once (`access_type=offline`, `prompt=consent`, PKCE; scope `drive.readonly`, which also covers
     exporting Docs and Sheets) through the same `/api/integration-oauth/callback`, with the `GOOGLE_CLIENT_ID` and
@@ -144,6 +153,16 @@ Building a Second Brain method:
     a kept day rebuilds it without asking again. A dropped day is not recorded, so each later change to it asks the
     model again and a day that grows meaningful can then be kept. Switching the mode later does not bring dropped days
     back: a skipped day returns only when a message in it changes.
+  - **Outlook calendar (part of Microsoft 365).** Read through the same sign-in with delegated `Calendars.Read` (add it
+    to the Entra app's API permissions). Only the authorize request asks for it, so a login from before it keeps
+    syncing mail and chats, and the calendar part fails the row with a sign-in-again message until the owner consents.
+    Each run reads Graph `calendarView` (recurring events already expanded, immutable ids, UTC times) from two days back
+    to thirty days ahead, the same window as an iCal feed, and writes one `meeting` note per occurrence under source
+    `outlook-calendar` (`outlook:<eventId>|<startMs>`, version `changeKey`). A future occurrence that was cancelled or
+    left the window trashes its note; a window cut short by the page cap removes nothing. The cursor is
+    `cursor.calendar = { syncedAt }`. While the workspace has a live iCal row on an Outlook host, the calendar part
+    fails with a message asking the owner to remove that row, so one event never lands in two notes; removing the iCal
+    row keeps the notes it made.
   - **One mail pipeline.** IMAP and Microsoft 365 both produce raw RFC 822 bytes (Graph `/me/messages/{id}/$value`) and
     share `integrations/mail/`: parse, triage, attachments, summary, note text. `config.mail` holds the `MailPolicy`:
     - **Triage.** `heuristic` skips mail that looks automated. `model` asks a Workers AI Clef decision model

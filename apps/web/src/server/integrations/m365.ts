@@ -4,9 +4,9 @@ import { readCapped } from "../lib/read-capped.ts";
 import { mailContext } from "./mail/context.ts";
 import { parseMail } from "./mail/pipeline.ts";
 import { mirrorMail, reconcileMail } from "./mail/sync.ts";
-import { GraphClient } from "./graph-client.ts";
-import { m365ConfigSchema, M365Tokens } from "./m365-auth.ts";
-import { parseOAuthSecret, SigninRequiredError } from "./oauth.ts";
+import { GraphClient, GraphError } from "./graph-client.ts";
+import { coversScopes, m365ConfigSchema, M365Tokens, partNotGrantedMessage } from "./m365-auth.ts";
+import { parseOAuthSecret, serializeOAuthSecret, SigninRequiredError } from "./oauth.ts";
 import {
   advance,
   byInternetIdUrl,
@@ -22,6 +22,7 @@ import {
   type GraphMessage,
   type GraphPage,
 } from "./m365-graph.ts";
+import { syncCalendar } from "./outlook-calendar.ts";
 import { itemProgress } from "./progress.ts";
 import { syncChats } from "./teams.ts";
 import { MAX_ITEMS_PER_RUN, type MailLocation, type MailPresence, type MailRef, type MailSource, type Provider, type SourceContext, type SyncContext, type SyncOutcome } from "./types.ts";
@@ -128,11 +129,13 @@ export async function syncMail(ctx: SyncContext): Promise<SyncOutcome> {
 
 /**
  * What one Microsoft sign-in feeds. Each part keeps its own cursor under its key and writes notes under its own
- * `source`, so mail notes stay `m365` and chat notes stay `teams`.
+ * `source`, so mail notes stay `m365`, chat notes stay `teams`, and calendar notes stay `outlook-calendar`. `scope` is
+ * the Graph permission the part reads with and `label` names the part to the owner when the login lacks it.
  */
 const PARTS = [
-  { key: "mail", source: "m365", sync: syncMail },
-  { key: "chat", source: "teams", sync: syncChats },
+  { key: "mail", label: "메일", scope: "Mail.Read", source: "m365", sync: syncMail },
+  { key: "chat", label: "Teams 채팅", scope: "Chat.Read", source: "teams", sync: syncChats },
+  { key: "calendar", label: "일정", scope: "Calendars.Read", source: "outlook-calendar", sync: syncCalendar },
 ] as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -158,18 +161,25 @@ export const provider: Provider = {
   openMailSource: async (ctx) => openSource(ctx),
 
   /**
-   * Runs every part against the one sign-in. A part that fails does not hold back the others: their positions are
-   * saved, and the run then fails with the first error, a lost sign-in first, so the row shows what the owner must do.
+   * Runs every part against the one sign-in. A part whose Graph scope the login was never consented to is skipped with
+   * an error naming it, and a part that fails does not hold back the others: their positions are saved, and the run
+   * then fails with a lost sign-in first, else with every part's error, so the row shows what the owner must do.
    */
   async sync(ctx) {
+    // Refresh a stale token first, so the scope checked below is the one Graph will honor.
+    const tokens = new M365Tokens({ config: m365ConfigSchema.parse(ctx.config), secret: parseOAuthSecret(ctx.secret), patch: ctx.patchSecret, now: () => Date.now() });
+    await tokens.graph();
+    const secret = serializeOAuthSecret(tokens.stored);
     const start = splitCursor(ctx.cursor);
     const cursor: Record<string, unknown> = { ...start };
     const tally = { created: 0, updated: 0, removed: 0 };
     const errors: unknown[] = [];
     for (const part of PARTS) {
       try {
+        if (!coversScopes(tokens.grantedScope, part.scope)) throw new Error(partNotGrantedMessage(part.label));
         const outcome = await part.sync({
           ...ctx,
+          secret,
           cursor: start[part.key] ?? {},
           mirror: ctx.mirror.forSource(part.source),
           // A part that fails keeps the position it saved last, as a failed single-source run would.
@@ -183,12 +193,16 @@ export const provider: Provider = {
         tally.updated += outcome.updated;
         tally.removed += outcome.removed;
       } catch (error) {
-        errors.push(error);
+        // The scope check above already passed, so a Graph refusal here is the service's own (a mailbox without REST, no
+        // Teams license). Signing in again would not fix it: keep Graph's answer and say which part it stopped.
+        errors.push(error instanceof GraphError ? new Error(`${part.label}: ${error.message}`) : error);
       }
     }
     if (errors.length > 0) {
       await ctx.saveCursor(cursor);
-      throw errors.find((e) => e instanceof SigninRequiredError) ?? errors[0];
+      const signin = errors.find((e) => e instanceof SigninRequiredError);
+      if (signin) throw signin;
+      throw errors.length === 1 ? errors[0] : new Error(errors.map((e) => (e instanceof Error ? e.message : String(e))).join(" "));
     }
     return { cursor, ...tally };
   },

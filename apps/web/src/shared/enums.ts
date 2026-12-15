@@ -37,8 +37,8 @@ export const LINK_PROVENANCES = ["explicit", "inferred"] as const;
 
 export const INTEGRATION_PROVIDERS = ["notion", "ical", "imap", "m365", "google"] as const;
 export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
-/** Every note `source` an integration writes. A Microsoft 365 row writes `m365` for mail and `teams` for chats. */
-export const INTEGRATION_NOTE_SOURCES = [...INTEGRATION_PROVIDERS, "teams"] as const;
+/** Every note `source` an integration writes. A Microsoft 365 row writes `m365` for mail, `teams` for chats, and `outlook-calendar` for events. */
+export const INTEGRATION_NOTE_SOURCES = [...INTEGRATION_PROVIDERS, "teams", "outlook-calendar"] as const;
 /** The providers whose rows have no secret to hand over: the owner signs in through OAuth, and the row starts as `signin`. */
 export const SIGNIN_PROVIDERS = ["m365", "google"] as const satisfies readonly IntegrationProvider[];
 export type SigninProvider = (typeof SIGNIN_PROVIDERS)[number];

@@ -4,6 +4,7 @@ import type { Mirror } from "./mirror.ts";
 import type { SyncContext } from "./types.ts";
 
 vi.mock("./mail/context.ts", () => ({ mailContext: () => ({}) }));
+vi.mock("./outlook-ical-feed.ts", () => ({ hasOutlookIcalFeed: async () => false }));
 vi.mock("./mail/pipeline.ts", () => ({
   parseMail: vi.fn(async () => ({})),
   captureMail: vi.fn(async () => ({ title: "t", content: "c", original: "o", tags: ["email"], sentAt: null })),

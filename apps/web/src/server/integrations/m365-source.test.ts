@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { M365Tokens } from "./m365-auth.ts";
 
 vi.mock("./mail/context.ts", () => ({ mailContext: () => ({}) }));
+vi.mock("./outlook-ical-feed.ts", () => ({ hasOutlookIcalFeed: async () => false }));
 
 const { GraphMailSource } = await import("./m365.ts");
 

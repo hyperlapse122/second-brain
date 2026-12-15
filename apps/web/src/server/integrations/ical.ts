@@ -2,9 +2,10 @@ import { z } from "zod";
 import { expandCalendar } from "./ical-expand.ts";
 import { MAX_ITEMS_PER_RUN, timeoutSignal, type Provider } from "./types.ts";
 
-const DAY = 86_400_000;
-const LOOKBACK_DAYS = 2;
-const LOOKAHEAD_DAYS = 30;
+export const DAY = 86_400_000;
+/** The window a calendar mirrors around now. The Outlook calendar part reads the same one. */
+export const LOOKBACK_DAYS = 2;
+export const LOOKAHEAD_DAYS = 30;
 const MAX_FEED_BYTES = 5_000_000;
 
 async function fetchFeed(url: string): Promise<string> {
