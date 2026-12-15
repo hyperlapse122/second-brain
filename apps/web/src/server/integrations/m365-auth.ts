@@ -46,16 +46,23 @@ export type M365Secret = z.infer<typeof m365SecretSchema>;
 export const parseM365Secret = (plain: string): M365Secret => (plain ? m365SecretSchema.parse(JSON.parse(plain)) : {});
 export const serializeM365Secret = (secret: M365Secret): string => JSON.stringify(secret);
 
-/** The Graph permissions every Microsoft source on the row needs: the mailbox and the Teams chats. */
-const GRAPH_SCOPES = "User.Read Mail.Read Chat.Read Calendars.Read";
+/** The Graph permissions every login has: the mailbox and the Teams chats. A refresh requires exactly these. */
+const GRAPH_SCOPES = "User.Read Mail.Read Chat.Read";
 
 /**
- * One authorize request asks consent for everything the row reads: Graph (mail and chats), Azure RMS, and the MIP sync
- * service.
+ * Read access to the Outlook calendar. Only the authorize consent asks for it: a login from before it existed keeps
+ * syncing mail and chats without it, and the calendar part tells the owner to sign in again. Entra v2 Graph access
+ * tokens carry every Graph scope the account consented to, so a consented login reads the calendar with no change here.
+ */
+const CALENDAR_SCOPE = "Calendars.Read";
+
+/**
+ * One authorize request asks consent for everything the row reads: Graph (mail, chats, and the calendar), Azure RMS,
+ * and the MIP sync service.
  */
 export const M365_SCOPES = {
   /** What the authorize request asks consent for. */
-  login: `openid profile offline_access ${GRAPH_SCOPES} https://aadrm.com/user_impersonation https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read`,
+  login: `openid profile offline_access ${GRAPH_SCOPES} ${CALENDAR_SCOPE} https://aadrm.com/user_impersonation https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read`,
   /**
    * What the code redemption asks for. Entra refuses a token request whose scopes span several resources, so it names
    * Graph alone; the consent the authorize step granted for other resources stays on the refresh token.
@@ -165,7 +172,7 @@ export class M365Tokens {
     if (!stored.tokens) throw new SigninRequiredError();
     // Entra issued this run a token without a scope the row needs: only a new login can ask the account to consent to it.
     // A token another run stored is not judged here; if it lacks a scope, the next call refreshes again.
-    if (stored.tokens.accessToken === next.accessToken && !coversScopes(next.scope, M365_SCOPES.graph)) throw new SigninRequiredError("Microsoft 365 권한이 부족합니다. 메일, Teams 채팅, 일정을 함께 읽도록 다시 로그인하세요.");
+    if (stored.tokens.accessToken === next.accessToken && !coversScopes(next.scope, M365_SCOPES.graph)) throw new SigninRequiredError("Microsoft 365 권한이 부족합니다. 메일과 Teams 채팅을 함께 읽도록 다시 로그인하세요.");
     return stored.tokens.accessToken;
   }
 

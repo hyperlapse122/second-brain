@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { GraphClient } from "./graph-client.ts";
+import { GraphClient, GraphError } from "./graph-client.ts";
 import { IMMUTABLE_IDS } from "./m365-graph.ts";
 import { m365ConfigSchema, M365Tokens, parseM365Secret } from "./m365-auth.ts";
 import { hasOutlookIcalFeed } from "./outlook-ical-feed.ts";
@@ -10,6 +10,8 @@ const LOOKBACK_DAYS = 2;
 const LOOKAHEAD_DAYS = 30;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
+
+const CALENDAR_NOT_GRANTED = "이 Microsoft 365 로그인에는 캘린더 접근 권한이 아직 허용되지 않았어요. 설정 → 연결에서 다시 로그인하면 허용됩니다.";
 
 const SELECT = "id,subject,start,end,isAllDay,isCancelled,changeKey,webLink,location,organizer,onlineMeeting,bodyPreview";
 
@@ -72,7 +74,11 @@ async function readWindow(client: GraphClient, from: number, to: number): Promis
   let url: string | undefined = `https://graph.microsoft.com/v1.0/me/calendarView?${query}`;
   const events: GraphEvent[] = [];
   for (let page = 0; url && page < MAX_PAGES; page++) {
-    const body = await client.json<unknown>(url);
+    const body = await client.json<unknown>(url).catch((error: unknown) => {
+      // Graph refuses a token the account never consented Calendars.Read for. That is not an expired login, so mail and chats go on syncing.
+      if (error instanceof GraphError && error.status === 403) throw new Error(CALENDAR_NOT_GRANTED);
+      throw error;
+    });
     if (!body) return { events, complete: false };
     const parsed = pageSchema.parse(body);
     events.push(...parsed.value);

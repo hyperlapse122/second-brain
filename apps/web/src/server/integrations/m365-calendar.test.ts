@@ -9,9 +9,10 @@ vi.mock("./mail/context.ts", () => ({ mailContext: () => ({}) }));
 vi.mock("./teams.ts", () => ({ syncChats: async (): Promise<SyncOutcome> => ({ cursor: {}, created: 0, updated: 0, removed: 0 }) }));
 
 const { provider } = await import("./m365.ts");
+const { SigninRequiredError } = await import("./m365-auth.ts");
 const { syncCalendar } = await import("./outlook-calendar.ts");
 
-const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: Date.now() + 3_600_000, scope: "User.Read Mail.Read Chat.Read Calendars.Read" } });
+const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: Date.now() + 3_600_000, scope: "User.Read Mail.Read Chat.Read" } });
 const config = { tenantId: "7b5f3fb3-fa67-4870-aa34-d9dfa4e18bad", clientId: "6d9c8f47-81f2-4b7f-a4e9-548c3c837f79" };
 const NOW = Date.parse("2026-12-02T00:00:00Z");
 const START = "2026-12-05T01:00:00.0000000";
@@ -163,6 +164,22 @@ describe("outlook calendar part", () => {
     graph([[]]);
     await syncCalendar(context(mirror), mine);
     expect(notes.has(past)).toBe(true);
+  });
+});
+
+describe("outlook calendar on a sign-in without calendar consent", () => {
+  it("fails the run with the sign-in message while mail and chat cursors still advance", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => (String(input).includes("/calendarView") ? Response.json({ error: { code: "ErrorAccessDenied" } }, { status: 403 }) : Response.json({ value: [] }))));
+    const store = { cursor: { calendar: { syncedAt: 1 } } as Record<string, unknown> };
+    const { mirror, upserts } = memoryMirror();
+
+    const run = provider.sync(context(mirror, store.cursor, async (cursor) => void (store.cursor = cursor)));
+    await expect(run).rejects.toThrow("캘린더 접근 권한이 아직 허용되지 않았어요");
+    await expect(run).rejects.not.toBeInstanceOf(SigninRequiredError);
+    expect(store.cursor.calendar).toEqual({ syncedAt: 1 });
+    expect(store.cursor.chat).toEqual({});
+    expect(store.cursor.mail).toBeDefined();
+    expect(upserts).toEqual([]);
   });
 });
 

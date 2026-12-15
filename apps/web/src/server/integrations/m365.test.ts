@@ -31,7 +31,7 @@ describe("m365 config", () => {
 });
 
 describe("one Microsoft sign-in", () => {
-  it("asks consent for the mailbox, the Teams chats, Azure RMS, and the MIP sync service in one authorize request", () => {
+  it("asks consent for the mailbox, the Teams chats, the Outlook calendar, Azure RMS, and the MIP sync service in one authorize request", () => {
     expect(M365_SCOPES.login.split(" ")).toEqual(
       expect.arrayContaining(["offline_access", "Mail.Read", "Chat.Read", "Calendars.Read", "https://aadrm.com/user_impersonation", "https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read"]),
     );
@@ -39,7 +39,7 @@ describe("one Microsoft sign-in", () => {
 
   it("redeems and refreshes for Graph alone, with both mail and chat permissions", () => {
     for (const scope of [M365_SCOPES.redeem, M365_SCOPES.graph]) {
-      expect(scope.split(" ")).toEqual(expect.arrayContaining(["Mail.Read", "Chat.Read", "Calendars.Read"]));
+      expect(scope.split(" ")).toEqual(expect.arrayContaining(["Mail.Read", "Chat.Read"]));
       expect(scope).not.toMatch(/:\/\//);
     }
   });
@@ -51,7 +51,7 @@ describe("one Microsoft sign-in", () => {
   });
 
   it("compares scopes without case, the Graph resource prefix, or the OpenID scopes", () => {
-    expect(coversScopes("https://graph.microsoft.com/mail.read chat.read calendars.read User.Read", M365_SCOPES.graph)).toBe(true);
+    expect(coversScopes("https://graph.microsoft.com/mail.read chat.read User.Read", M365_SCOPES.graph)).toBe(true);
     expect(coversScopes("openid profile User.Read Mail.Read email", M365_SCOPES.graph)).toBe(false);
   });
 });
@@ -94,13 +94,21 @@ function store(initial: M365Secret) {
   let plain = serializeM365Secret(initial);
   return { read: () => parseM365Secret(plain), patch: async (change: (c: string) => string | Promise<string>) => (plain = await change(plain)) };
 }
-const GRANTED = "User.Read Mail.Read Chat.Read Calendars.Read openid profile email";
+const GRANTED = "User.Read Mail.Read Chat.Read openid profile email";
 const stale = { refreshToken: "r1", accessToken: "a1", expiresAt: 1000, scope: GRANTED };
 
 describe("M365Tokens", () => {
   it("returns a valid access token without calling Microsoft", async () => {
     const fetchImpl = tokenReply({});
     const s = store({ tokens: { ...stale, expiresAt: 10_000_000 } });
+    const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 1_000_000, fetchImpl });
+    expect(await tokens.graph()).toBe("a1");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("keeps a valid token from a login without calendar consent, so mail and chats go on syncing", async () => {
+    const fetchImpl = tokenReply({});
+    const s = store({ tokens: { ...stale, expiresAt: 10_000_000, scope: "openid profile email User.Read Mail.Read Chat.Read" } });
     const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 1_000_000, fetchImpl });
     expect(await tokens.graph()).toBe("a1");
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -301,7 +309,7 @@ describe("sign-in request", () => {
       code: "c",
       redirect_uri: "https://brain.h82.dev/api/integration-oauth/callback",
       code_verifier: "v",
-      scope: "openid profile offline_access User.Read Mail.Read Chat.Read Calendars.Read",
+      scope: "openid profile offline_access User.Read Mail.Read Chat.Read",
     });
     const fetchImpl = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 3600 })));
     await requestToken({ tenantId: TENANT, clientId: CLIENT }, form, fetchImpl as typeof fetch);
