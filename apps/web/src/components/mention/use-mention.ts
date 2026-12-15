@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import type { ChangeEvent, KeyboardEvent, RefObject } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
+import type { ChangeEvent, FocusEvent, KeyboardEvent, RefObject } from "react";
 import {
   applyMentionPick,
   findMention,
@@ -26,6 +26,8 @@ export interface UseMentionOptions {
   onQueryChange?: (query: string | null) => void;
   /** The field's own keys: called for every key the menu did not take. */
   onKeyDown?: (event: KeyboardEvent<Field>) => void;
+  /** The field's own blur, called after the menu has closed for it. */
+  onBlur?: (event: FocusEvent<Field>) => void;
 }
 
 export interface UseMentionResult {
@@ -43,7 +45,7 @@ export interface UseMentionResult {
     onChange: (event: ChangeEvent<Field>) => void;
     onKeyDown: (event: KeyboardEvent<Field>) => void;
     onSelect: () => void;
-    onBlur: () => void;
+    onBlur: (event: FocusEvent<Field>) => void;
     "aria-expanded": boolean;
     "aria-controls"?: string;
     "aria-activedescendant"?: string;
@@ -60,33 +62,40 @@ const sameRange = (a: MentionRange | null, b: MentionRange | null): boolean =>
  * follows the text while an IME composes, since Korean syllables compose almost continuously, but no key reaches it
  * until the composition ends.
  */
-export function useMention({ inputRef, items, pending = false, onValueChange, onPick, onQueryChange, onKeyDown }: UseMentionOptions): UseMentionResult {
+export function useMention({
+  inputRef,
+  items,
+  pending = false,
+  onValueChange,
+  onPick,
+  onQueryChange,
+  onKeyDown,
+  onBlur,
+}: UseMentionOptions): UseMentionResult {
   const listboxId = `${useId()}listbox`;
 
   const [range, setRange] = useState<MentionRange | null>(null);
-  const [activeIndex, setActiveIndex] = useState(0);
   // Escape keeps the typed text and closes the menu for this trigger until the owner leaves it.
   const [dismissedStart, setDismissedStart] = useState<number | null>(null);
-  const lastActiveKey = useRef("");
-  const lastQuery = useRef<string | null>(null);
   const caretAfterPick = useRef<number | null>(null);
+
+  // The highlighted row belongs to the range it was set in, so a range with another start or query starts at the top.
+  const rangeKey = range ? `${range.start}:${range.query}` : "";
+  const [active, setActive] = useState({ key: rangeKey, index: 0 });
+  if (active.key !== rangeKey) setActive({ key: rangeKey, index: 0 });
+  const activeIndex = active.key === rangeKey ? active.index : 0;
+  const setActiveIndex = useCallback((index: number) => setActive({ key: rangeKey, index }), [rangeKey]);
+
+  const query = range?.query ?? null;
+  const notifyQuery = useEffectEvent((value: string | null) => onQueryChange?.(value));
+  useEffect(() => notifyQuery(query), [query]);
 
   const sync = useCallback(() => {
     const field = inputRef.current;
     const next = field ? findMention(field.value, field.selectionStart ?? field.value.length) : null;
     setRange((previous) => (sameRange(previous, next) ? previous : next));
     if (!next) setDismissedStart(null);
-    const key = next ? `${next.start}:${next.query}` : "";
-    if (key !== lastActiveKey.current) {
-      lastActiveKey.current = key;
-      setActiveIndex(0);
-    }
-    const query = next?.query ?? null;
-    if (query !== lastQuery.current) {
-      lastQuery.current = query;
-      onQueryChange?.(query);
-    }
-  }, [inputRef, onQueryChange]);
+  }, [inputRef]);
 
   // The caret can only move once the caller's new value has reached the DOM, and it must move before the sync below
   // reads it.
@@ -98,8 +107,9 @@ export function useMention({ inputRef, items, pending = false, onValueChange, on
     field.setSelectionRange(caret, caret);
   });
 
-  // The text can also change without this hook's handlers: a pick, a form reset, an IME commit. This re-reads the field
-  // once the DOM holds the new value, and does nothing when the range it finds is the range already known.
+  // Every change to the text reaches the menu here, once the DOM holds the new value: typing, a pick, a form reset, an
+  // IME commit. A caret move alone renders nothing, so `onSelect` calls `sync` too. It does nothing when the range it
+  // finds is the range already known.
   useEffect(() => {
     const field = inputRef.current;
     if (!field || field.ownerDocument.activeElement !== field) {
@@ -125,12 +135,8 @@ export function useMention({ inputRef, items, pending = false, onValueChange, on
       caretAfterPick.current = picked.caret;
       onValueChange(picked.text);
       setRange(null);
-      setActiveIndex(0);
-      lastActiveKey.current = "";
-      lastQuery.current = null;
-      onQueryChange?.(null);
     },
-    [inputRef, onPick, onQueryChange, onValueChange, range],
+    [inputRef, onPick, onValueChange, range],
   );
 
   const handleKeyDown = useCallback(
@@ -190,14 +196,12 @@ export function useMention({ inputRef, items, pending = false, onValueChange, on
     pick,
     inputProps: {
       role: "combobox",
-      onChange: (event) => {
-        onValueChange(event.target.value);
-        sync();
-      },
+      onChange: (event) => onValueChange(event.target.value),
       onKeyDown: handleKeyDown,
       onSelect: sync,
-      onBlur: () => {
+      onBlur: (event) => {
         if (range) setDismissedStart(range.start);
+        onBlur?.(event);
       },
       "aria-expanded": listed,
       "aria-controls": listed ? listboxId : undefined,

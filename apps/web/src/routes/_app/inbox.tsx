@@ -419,8 +419,8 @@ function InstructionBox({
   const items = useMemo(() => [...containerMentionItems(containers), ...noteMentions.items], [containers, noteMentions.items]);
   const mention = useMention({
     inputRef,
+    ...noteMentions,
     items,
-    pending: noteMentions.pending,
     onValueChange: setDraft,
     // A container's name goes into the instruction as written, which is how the model finds it; a note is linked at once.
     onPick: (item) => {
@@ -431,7 +431,6 @@ function InstructionBox({
       link.mutate({ sourceId: noteId, targetId: item.id, type: "relates_to" });
       return null;
     },
-    onQueryChange: noteMentions.onQueryChange,
     onKeyDown: (e) => e.key === "Escape" && e.currentTarget.blur(),
   });
   const submit = () => {

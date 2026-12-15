@@ -48,11 +48,10 @@ function BodyTextarea({
   const notes = useMentionNotes({ exclude: noteId });
   const mention = useMention({
     inputRef: ref,
-    items: notes.items,
-    pending: notes.pending,
+    ...notes,
     onValueChange,
     onPick: mentionLink,
-    onQueryChange: notes.onQueryChange,
+    onBlur,
   });
   return (
     <div className="relative">
@@ -61,10 +60,6 @@ function BodyTextarea({
         ref={ref}
         value={value}
         {...mention.inputProps}
-        onBlur={() => {
-          mention.inputProps.onBlur();
-          onBlur();
-        }}
         aria-invalid={invalid || undefined}
         className="field-sizing-content min-h-64 font-mono text-[0.8125rem] leading-relaxed"
       />
