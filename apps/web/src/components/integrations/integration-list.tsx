@@ -1,15 +1,34 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Fragment, type ReactNode } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { deleteIntegrationFn, listIntegrationsFn, pauseIntegrationFn, startIntegrationLoginFn, syncIntegrationFn } from "@/server/fns/integrations";
+import type { SettingsKey } from "@/server/integrations/settings-table";
 import { needsSignin } from "@/shared/enums";
 import { ChatSettings } from "./chat-settings";
 import { DriveSettings } from "./drive-settings";
 import { MailSettings } from "./mail-settings";
 import { PROVIDERS } from "./providers";
+
+type Item = Awaited<ReturnType<typeof listIntegrationsFn>>[number];
+
+/** The panel of each settings block, in the order a row shows them. A block of `SETTINGS` without a panel here does not compile. */
+const PANELS: { [K in SettingsKey]: (item: Item, value: NonNullable<Item[K]>) => ReactNode } = {
+  mail: (item, mail) => <MailSettings item={{ id: item.id, name: item.name, mail }} />,
+  drive: (item, drive) => <DriveSettings item={{ id: item.id, drive }} />,
+  chat: (item, chat) => <ChatSettings item={{ id: item.id, name: item.name, chat }} />,
+};
+
+function SettingsPanels({ item }: { item: Item }) {
+  const panel = <K extends SettingsKey>(key: K) => {
+    const value = item[key];
+    return value ? <Fragment key={key}>{PANELS[key](item, value)}</Fragment> : null;
+  };
+  return (Object.keys(PANELS) as SettingsKey[]).map(panel);
+}
 
 const STATUS = { active: "정상", error: "오류", paused: "일시중지", signin: "로그인 필요" } as const;
 
@@ -67,9 +86,7 @@ export function IntegrationList({ workspaceId }: { workspaceId: string }) {
                   <AlertDescription>{login.error.message}</AlertDescription>
                 </Alert>
               ) : null}
-              {item.mail ? <MailSettings item={{ id: item.id, name: item.name, mail: item.mail }} /> : null}
-              {item.drive ? <DriveSettings item={{ id: item.id, drive: item.drive }} /> : null}
-              {item.chat ? <ChatSettings item={{ id: item.id, name: item.name, chat: item.chat }} /> : null}
+              <SettingsPanels item={item} />
               <div className="flex flex-wrap gap-2">
                 {needsSignin(item.provider) ? (
                   <Button size="sm" variant={item.status === "signin" ? "default" : "outline"} disabled={login.isPending && login.variables === item.id} onClick={() => login.mutate(item.id)}>

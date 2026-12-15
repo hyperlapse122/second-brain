@@ -1,0 +1,166 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`settingsPatchShape > is the input schema the MCP tool and the server function have always had 1`] = `
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "chat": {
+      "additionalProperties": false,
+      "properties": {
+        "triage": {
+          "additionalProperties": false,
+          "properties": {
+            "instructions": {
+              "maxLength": 2000,
+              "type": "string",
+            },
+            "mode": {
+              "enum": [
+                "model",
+                "heuristic",
+                "all",
+              ],
+              "type": "string",
+            },
+            "model": {
+              "enum": [
+                "clef-flash",
+                "clef",
+                "clef-2",
+              ],
+              "type": "string",
+            },
+            "threshold": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "object",
+    },
+    "drive": {
+      "additionalProperties": false,
+      "description": "google rows only: the Drive selectors, replacing the old ones. The next sync lists everything again, imports new files, and removes files that no longer match.",
+      "properties": {
+        "sources": {
+          "items": {
+            "oneOf": [
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "const": "shared",
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "kind",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "pattern": "^[A-Za-z0-9_-]{10,128}$",
+                    "type": "string",
+                  },
+                  "kind": {
+                    "const": "folder",
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "kind",
+                  "id",
+                ],
+                "type": "object",
+              },
+              {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "pattern": "^[A-Za-z0-9_-]{10,128}$",
+                    "type": "string",
+                  },
+                  "kind": {
+                    "const": "drive",
+                    "type": "string",
+                  },
+                },
+                "required": [
+                  "kind",
+                  "id",
+                ],
+                "type": "object",
+              },
+            ],
+          },
+          "maxItems": 30,
+          "minItems": 1,
+          "type": "array",
+        },
+      },
+      "required": [
+        "sources",
+      ],
+      "type": "object",
+    },
+    "id": {
+      "type": "string",
+    },
+    "mail": {
+      "additionalProperties": false,
+      "properties": {
+        "attachments": {
+          "type": "boolean",
+        },
+        "triage": {
+          "additionalProperties": false,
+          "properties": {
+            "instructions": {
+              "maxLength": 2000,
+              "type": "string",
+            },
+            "mode": {
+              "enum": [
+                "heuristic",
+                "model",
+              ],
+              "type": "string",
+            },
+            "model": {
+              "enum": [
+                "clef-flash",
+                "clef",
+                "clef-2",
+              ],
+              "type": "string",
+            },
+            "threshold": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number",
+            },
+          },
+          "type": "object",
+        },
+      },
+      "type": "object",
+    },
+    "name": {
+      "maxLength": 80,
+      "minLength": 1,
+      "type": "string",
+    },
+  },
+  "required": [
+    "id",
+  ],
+  "type": "object",
+}
+`;

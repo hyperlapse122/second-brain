@@ -2,9 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { INTEGRATION_PROVIDERS } from "../db/schema.ts";
-import { drivePatchSchema } from "../../shared/drive.ts";
-import { mailPolicyPatchSchema } from "../integrations/mail/policy.ts";
-import { chatPolicyPatchSchema } from "../integrations/teams-triage.ts";
+import { settingsPatchShape } from "../integrations/settings-table.ts";
 import { ownerOnly } from "./middleware.ts";
 
 export const listIntegrationsFn = createServerFn({ method: "GET" })
@@ -32,7 +30,7 @@ export const syncIntegrationFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => (await import("../integrations/service.ts")).syncIntegration(context.access, data.id));
 
 export const updateIntegrationFn = createServerFn({ method: "POST" })
-  .validator(z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(80).optional(), mail: mailPolicyPatchSchema.optional(), chat: chatPolicyPatchSchema.optional(), drive: drivePatchSchema.optional() }))
+  .validator(z.object({ id: z.string().min(1), name: z.string().trim().min(1).max(80).optional(), ...settingsPatchShape }))
   .middleware([ownerOnly])
   .handler(async ({ context, data: { id, ...patch } }) => (await import("../integrations/service.ts")).updateIntegration(context.access, id, patch));
 
