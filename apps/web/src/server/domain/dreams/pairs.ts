@@ -1,5 +1,5 @@
 import { chat } from "@tanstack/ai";
-import { and, eq, gte, inArray, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
 import { isDreamInProgress, UNTRUSTED_NOTE_SOURCES } from "../../../shared/enums.ts";
@@ -8,7 +8,7 @@ import { db } from "../../db/client.ts";
 import { queriesLeft } from "../../db/query-budget.ts";
 import { dreamPairs, links, notes, type Note } from "../../db/schema.ts";
 import { MAX_CONTENT_CHARS, normalizeTags } from "../notes.ts";
-import { dreamStatus, insertDream, QUERY_RESERVE, type NewDream } from "./proposals.ts";
+import { dreamStatus, insertDream, QUERY_RESERVE, staleIfPending, type NewDream } from "./proposals.ts";
 
 const CANDIDATE_TYPES = ["relates_to", "duplicate_of"] as const;
 const MIN_WEIGHT = 0.85;
@@ -162,8 +162,9 @@ export interface PairsRun {
 
 /**
  * Judges up to MAX_JUDGMENTS candidate pairs and stores a proposal for each that asks for a change. Every pair handled
- * is recorded at the versions it was read in, so it comes back only after a note changes. A failing model call stops
- * the run before that pair is recorded, and the next night tries it again.
+ * is recorded at the versions it was read in, so it comes back only after a note changes. A pending proposal whose
+ * notes changed since is marked stale and the pair judged afresh; one an apply or revert holds is looked at again
+ * later. A failing model call stops the run before that pair is recorded, and the next night tries it again.
  */
 export async function runPairs(activeWorkspaces: ReadonlySet<string>): Promise<PairsRun> {
   const run: PairsRun = { judged: 0, created: 0 };
@@ -172,15 +173,14 @@ export async function runPairs(activeWorkspaces: ReadonlySet<string>): Promise<P
     for (const candidate of await candidatePairs(activeWorkspaces)) {
       if (run.judged >= MAX_JUDGMENTS || queriesLeft() < QUERY_RESERVE) break;
       const pair = byAge(candidate);
-      const key = pairKey(pair[0].id, pair[1].id);
-      const existing = await dreamStatus(pair[0].workspaceId, key);
+      let existing = await dreamStatus(pair[0].workspaceId, pairKey(pair[0].id, pair[1].id));
+      if (existing?.status === "pending" && !pair.every((n) => existing!.basis[n.id] === n.version) && (await staleIfPending(existing.id))) existing = undefined;
       if (existing === undefined) {
         const proposal = proposalOf(...pair, await judge(...pair));
         run.judged++;
         if (proposal && (await insertDream(proposal))) run.created++;
       }
-      // A waiting or in-progress proposal ends in stale when a note changed, so look again only after it was settled.
-      if (existing !== "pending" && !(existing && isDreamInProgress(existing))) await recordPair(candidate);
+      if (!existing || !isDreamInProgress(existing.status)) await recordPair(candidate);
     }
   } catch (error) {
     console.error("dream judgment failed; the pair is tried again tomorrow", error);

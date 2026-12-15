@@ -43,13 +43,17 @@ export async function insertDream(dream: NewDream): Promise<boolean> {
 const notStale = ne(dreamProposals.status, "stale");
 
 /** The status of the live proposal under a key, or undefined when there is none. */
-export async function dreamStatus(workspaceId: string, key: string): Promise<DreamStatus | undefined> {
-  const row = await db()
-    .select({ status: dreamProposals.status })
+export async function dreamStatus(workspaceId: string, key: string): Promise<Pick<DreamProposal, "id" | "status" | "basis"> | undefined> {
+  return db()
+    .select({ id: dreamProposals.id, status: dreamProposals.status, basis: dreamProposals.basis })
     .from(dreamProposals)
     .where(and(eq(dreamProposals.workspaceId, workspaceId), eq(dreamProposals.key, key), notStale))
     .get();
-  return row?.status;
+}
+
+/** Marks a pending proposal stale, as applying it would, so a night can propose afresh for notes that moved on. Returns whether it did. */
+export async function staleIfPending(id: string): Promise<boolean> {
+  return (await move(id, "pending", "stale")) !== undefined;
 }
 
 /** The keys a night need not propose again, in one query. */

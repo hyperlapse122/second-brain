@@ -47,8 +47,9 @@ Building a Second Brain method:
       so a pair judged `distinct` is judged again after an edit (tags included), and two links of one pair count once. New and changed
       pairs share the 10 judgments in one queue ordered by the time they became candidates (a new pair's earliest link,
       a changed pair's latest edit), and a backlog drains over nights. Pairs a model may not read (across
-      workspaces, a review, mail or mirror notes) never become candidates. A pair whose proposal is still waiting or in
-      progress is skipped without a call and not recorded, so it comes back once that proposal is settled. A failing model call stops the run before that pair is recorded.
+      workspaces, a review, mail or mirror notes) never become candidates. A pair whose proposal still waits at the versions it
+      read is recorded without a call. If a note changed since, the waiting proposal turns stale and the pair is judged afresh.
+      A pair whose proposal is being applied or reverted is not recorded, so it is looked at again the next night. A failing model call stops the run before that pair is recorded.
       Mail, mirrors, and reviews never reach the model, because a merge writes model text into a note.
     - **retag** needs no model. Tags that differ only in `-`, `_`, or spaces are grouped, and the most used spelling
       wins (ties: shortest, then alphabetical). A group that would rewrite more than 100 notes is skipped, and so are

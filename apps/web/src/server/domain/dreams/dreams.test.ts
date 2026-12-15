@@ -161,14 +161,15 @@ describe("pair candidates", () => {
     expect((await proposals())[0]).toMatchObject({ status: "pending", basis: { n1: 2, n2: 1 } });
   });
 
-  it("does not judge a pair whose proposal is still waiting, even after an edit", async () => {
+  it("leaves a waiting proposal alone while its notes are unchanged, and records the pair", async () => {
     await chain(2);
     vi.mocked(chat).mockResolvedValue(duplicate);
     await runDreams();
-    await db().update(notes).set({ version: 2, updatedAt: 5_000 }).where(eq(notes.id, "n1"));
+    await db().delete(dreamPairs);
 
     expect(await runDreams()).toEqual({ created: 0, judged: 0 });
-    expect(vi.mocked(chat)).toHaveBeenCalledTimes(1);
+    expect(await db().select().from(dreamPairs)).toMatchObject([{ lowVersion: 1, highVersion: 1 }]);
+    expect((await proposals())[0]).toMatchObject({ status: "pending" });
   });
 
   it("never takes a slot for a pair a model may not read, and judges it once a note becomes readable", async () => {
@@ -183,18 +184,19 @@ describe("pair candidates", () => {
     expect((await runDreams()).judged).toBe(1);
   });
 
-  it("looks at a pair again after a pending proposal is settled by an edit, not before", async () => {
+  it("marks a waiting proposal stale once a note changed, and judges the pair afresh that night", async () => {
     await chain(2);
     vi.mocked(chat).mockResolvedValue(duplicate);
     await runDreams();
+    const first = (await proposals())[0]!.id;
     await db().update(notes).set({ version: 2, updatedAt: 5_000 }).where(eq(notes.id, "n1"));
 
-    expect(await runDreams()).toEqual({ created: 0, judged: 0 });
-    expect(await db().select().from(dreamPairs)).toMatchObject([{ lowVersion: 1, highVersion: 1 }]);
-    await expect(resolveDream(owner, (await proposals())[0]!.id, "apply")).rejects.toThrow("stale");
-
     expect(await runDreams()).toEqual({ created: 1, judged: 1 });
-    expect(vi.mocked(chat)).toHaveBeenCalledTimes(2);
+    const [replaced] = await proposals();
+    expect(replaced).toMatchObject({ status: "pending", basis: { n1: 2, n2: 1 } });
+    expect(replaced!.id).not.toBe(first);
+    expect(await db().select().from(dreamPairs)).toMatchObject([{ lowVersion: 2, highVersion: 1 }]);
+    expect(await runDreams()).toEqual({ created: 0, judged: 0 });
   });
 
   it("shares the nightly judgments between new and changed pairs in the order they became candidates", async () => {
