@@ -1,6 +1,7 @@
 import { XIcon } from "lucide-react";
 import { useId, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { parseDriveRef, type DriveSource } from "@/shared/drive";
@@ -71,7 +72,7 @@ export function DriveSourcesEditor({ value, onChange }: { value: DriveSource[]; 
   return (
     <div className="grid gap-4">
       <label className="flex items-center gap-2 text-sm">
-        <input type="checkbox" checked={shared} onChange={(e) => onChange(e.target.checked ? [{ kind: "shared" }, ...value] : value.filter((s) => s.kind !== "shared"))} />
+        <Checkbox checked={shared} onCheckedChange={(on) => onChange(on ? [{ kind: "shared" }, ...value] : value.filter((s) => s.kind !== "shared"))} />
         나와 공유된 파일
       </label>
       {KINDS.map((k) => (
