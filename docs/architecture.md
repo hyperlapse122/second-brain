@@ -48,12 +48,17 @@ Building a Second Brain method:
       A failing model call stops the run with the cursor before that pair. Mail, mirrors, and reviews never reach the
       model, because a merge writes model text into a note.
     - **retag** needs no model. Tags that differ only in `-`, `_`, or spaces are grouped, and the most used spelling
-      wins (ties: shortest, then alphabetical). A group that would rewrite more than 100 notes is skipped. Apply reads
-      the notes at that moment.
+      wins (ties: shortest, then alphabetical). A group that would rewrite more than 100 notes is skipped, and so are
+      mirror, mail, and review notes, whose sync resets their tags. Apply reads the notes at that moment. The phase
+      stops when the night's D1 query budget runs low and finishes the next night.
     - **Queue.** `unique(workspace_id, key)` makes the pass idempotent: a rerun or a crash never duplicates a row, and
-      a dismissed proposal is never proposed again. `basis` holds the note versions the proposal read; apply marks
-      the row `stale` and changes nothing when any differs. `applied` holds the versions apply wrote; revert uses
-      `undoNote` and refuses when a note changed since. A status moves only by a conditional update, so applying twice
+      a dismissed proposal is never proposed again, while a `stale` one is replaced by the new proposal. `basis` holds
+      the note versions the proposal read; apply marks the row `stale` and changes nothing when any differs, and writes
+      a note only at its basis version. Apply claims the row as `applied` with `applied` empty, and each note write is
+      recorded into `applied` as it happens. An error after a write leaves the row `applied`, so 되돌리기 undoes what was
+      written; an error before any write puts it back to `pending`. Revert uses `undoNote` per note in `applied`,
+      refuses when one of them changed since, and drops each from `applied` as it is undone, so a failed revert is
+      retried; when none is left the row is `reverted`. A status moves only by a conditional update, so applying twice
       does nothing the second time. One push, "정리 제안 N건", goes out only on nights that queued something.
 - **Weekly Review.** A cron job writes a review note for each active workspace. The review covers:
   - inbox items to process
