@@ -6,6 +6,7 @@ import {
   MAX_MENTION_QUERY,
   mentionKeyAction,
   mentionLink,
+  namedContainerOnly,
   splitMentionLinks,
   type MentionItem,
   type MentionKeyEvent,
@@ -231,5 +232,31 @@ describe("mentionKeyAction", () => {
     expect(mentionKeyAction(press("Tab"), 0)).toBeNull();
     expect(mentionKeyAction(press("ArrowDown"), 0)).toBeNull();
     expect(mentionKeyAction(press("Escape"), 0)).toBe("dismiss");
+  });
+});
+
+describe("namedContainerOnly", () => {
+  const web = { id: "pj_web", label: "새 웹" };
+  const home = { id: "ar_home", label: "집" };
+
+  it("returns the container when the instruction is only its name", () => {
+    expect(namedContainerOnly("새 웹", [web])).toBe("pj_web");
+    expect(namedContainerOnly(" 새 웹 새 웹 ", [web])).toBe("pj_web");
+  });
+
+  it("leaves a sentence to the model", () => {
+    expect(namedContainerOnly("새 웹에 넣어 줘", [web])).toBeNull();
+  });
+
+  it("needs exactly one container", () => {
+    expect(namedContainerOnly("새 웹 집", [web, home])).toBeNull();
+    expect(namedContainerOnly("집", [web, home])).toBe("ar_home");
+    expect(namedContainerOnly("", [web])).toBeNull();
+    expect(namedContainerOnly("그냥 말", [])).toBeNull();
+  });
+
+  it("forgets a pick whose name was edited out of the text", () => {
+    expect(namedContainerOnly("새 우", [web])).toBeNull();
+    expect(namedContainerOnly("집", [web, home])).toBe("ar_home");
   });
 });

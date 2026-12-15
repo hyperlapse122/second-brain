@@ -228,3 +228,14 @@ export function splitMentionLinks(text: string): MentionPart[] {
   if (from < text.length) parts.push(text.slice(from));
   return parts;
 }
+
+/**
+ * The container an instruction only names: once every picked name still in the text is taken out nothing is left, and
+ * exactly one container was picked. Anything else is something to tell the model.
+ */
+export function namedContainerOnly(instruction: string, picked: readonly Pick<MentionItem, "id" | "label">[]): string | null {
+  const named = picked.filter((container) => instruction.includes(container.label));
+  const rest = named.reduce((text, container) => text.split(container.label).join(" "), instruction);
+  const ids = new Set(named.map((container) => container.id));
+  return rest.trim() === "" && ids.size === 1 ? [...ids][0]! : null;
+}
