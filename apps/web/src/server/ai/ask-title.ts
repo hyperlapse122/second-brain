@@ -1,4 +1,5 @@
 import type { ModelMessage } from "@tanstack/ai";
+import { withoutMentionLinks } from "../../shared/mention-links.ts";
 
 const MAX_TITLE = 80;
 
@@ -14,7 +15,7 @@ export function titleFromMessages(messages: ReadonlyArray<ModelMessage>): string
   for (const message of messages) {
     const text = firstUserText(message);
     if (text === null) continue;
-    const title = text.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE);
+    const title = withoutMentionLinks(text).replace(/\s+/g, " ").trim().slice(0, MAX_TITLE);
     // An empty first user turn is not a title; keep looking for one that says something.
     if (title) return title;
   }
