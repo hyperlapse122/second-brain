@@ -46,8 +46,9 @@ Building a Second Brain method:
       unordered pair was last looked at, and a pair comes back only when it has no row or either note's version differs,
       so a pair judged `distinct` is judged again after an edit (tags included), and two links of one pair count once. New and changed
       pairs share the 10 judgments in one queue ordered by the time they became candidates (a new pair's earliest link,
-      a changed pair's latest edit), and a backlog drains over nights. A pair a model may not read, or whose proposal
-      is still waiting, is recorded without a call. A failing model call stops the run before that pair is recorded.
+      a changed pair's latest edit), and a backlog drains over nights. Pairs a model may not read (across
+      workspaces, a review, mail or mirror notes) never become candidates. A pair whose proposal is still waiting or in
+      progress is skipped without a call and not recorded, so it comes back once that proposal is settled. A failing model call stops the run before that pair is recorded.
       Mail, mirrors, and reviews never reach the model, because a merge writes model text into a note.
     - **retag** needs no model. Tags that differ only in `-`, `_`, or spaces are grouped, and the most used spelling
       wins (ties: shortest, then alphabetical). A group that would rewrite more than 100 notes is skipped, and so are
@@ -56,8 +57,7 @@ Building a Second Brain method:
     - **archive** and **move** need no model either; they run per active workspace, ahead of the pairs. A rule cites
       facts the owner can check, and a wrong "done" verdict from a model costs more than a dismissed proposal. Archive
       proposes `status = archived` for an active `project` whose deadline passed more than 7 days ago, or whose latest
-      activity (the newest edit of a live note in it, else its creation) is older than 30 days, twice the weekly
-      review's quiet mark so the review flags a project first. Move proposes filing an inbox note (no container, not a
+      activity (the newest edit of a live note in it, or the container's own last edit or creation) is older than 30 days. Move proposes filing an inbox note (no container, not a
       review, mirrors included) created 14 or more days ago into the active container of the same workspace that enrich's
       `suggestion` names with `type: existing`. It only re-proposes enrich's own suggestion after the owner left it
       waiting, so it never disagrees, and a suggested new container is left alone. At most 20 moves are stored per
@@ -66,7 +66,7 @@ Building a Second Brain method:
       hold container versions beside note versions, and that is all the history a revert needs. Archive applies in one
       guarded batch (the container update at its basis version, then the record into `applied`), and reverts in one
       batch (the update at the applied version, then dropping it from `applied`), so a revert cut short never leaves a
-      restored container listed. A move applies as a note write like accepting a suggestion and reverts with `undoNote`.
+      restored container listed. A move applies as a note write that sets only `containerId` (the suggestion stays, so a revert leaves the note in the inbox with it) and reverts with `undoNote`.
     - **Queue.** `unique(workspace_id, key)` makes the pass idempotent: a rerun or a crash never duplicates a row, and
       a dismissed proposal is never proposed again, while a `stale` one is replaced by the new proposal under a new id,
       so a client holding the old id cannot apply content it never saw. `basis` holds the note versions the proposal

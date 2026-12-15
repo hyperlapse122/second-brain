@@ -181,7 +181,7 @@ const archive: DreamKindHandler<ChangeOf<"archive">> = {
 const move: DreamKindHandler<ChangeOf<"move">> = {
   reads: (c) => [c.noteId, c.containerId],
   async apply(access, _workspaceId, c, basis, claim) {
-    await writeNote(access, await loadNote(access, c.noteId), { containerId: c.containerId, suggestion: null }, DREAM, {
+    await writeNote(access, await loadNote(access, c.noteId), { containerId: c.containerId }, DREAM, {
       expectedVersion: basis[c.noteId],
       guard: claim.guard,
     });

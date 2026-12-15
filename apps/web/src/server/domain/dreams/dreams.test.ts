@@ -171,18 +171,30 @@ describe("pair candidates", () => {
     expect(vi.mocked(chat)).toHaveBeenCalledTimes(1);
   });
 
-  it("does not look again at a pair a model may not read until a note changes", async () => {
+  it("never takes a slot for a pair a model may not read, and judges it once a note becomes readable", async () => {
     await addNote("n1");
     await addNote("n2", { source: "m365" });
     await addLink("n1", "n2");
     expect((await runDreams()).judged).toBe(0);
-    expect(await db().select().from(dreamPairs)).toHaveLength(1);
+    expect(await db().select().from(dreamPairs)).toHaveLength(0);
 
-    await db().delete(dreamPairs);
-    await db().insert(dreamPairs).values({ lowId: "n1", highId: "n2", lowVersion: 1, highVersion: 1, checkedAt: 1 });
     await db().update(notes).set({ source: "web", version: 2 }).where(eq(notes.id, "n2"));
     vi.mocked(chat).mockResolvedValue(distinct);
     expect((await runDreams()).judged).toBe(1);
+  });
+
+  it("looks at a pair again after a pending proposal is settled by an edit, not before", async () => {
+    await chain(2);
+    vi.mocked(chat).mockResolvedValue(duplicate);
+    await runDreams();
+    await db().update(notes).set({ version: 2, updatedAt: 5_000 }).where(eq(notes.id, "n1"));
+
+    expect(await runDreams()).toEqual({ created: 0, judged: 0 });
+    expect(await db().select().from(dreamPairs)).toMatchObject([{ lowVersion: 1, highVersion: 1 }]);
+    await expect(resolveDream(owner, (await proposals())[0]!.id, "apply")).rejects.toThrow("stale");
+
+    expect(await runDreams()).toEqual({ created: 1, judged: 1 });
+    expect(vi.mocked(chat)).toHaveBeenCalledTimes(2);
   });
 
   it("shares the nightly judgments between new and changed pairs in the order they became candidates", async () => {
@@ -729,7 +741,7 @@ describe("container proposals", () => {
   const DAY = 86_400_000;
   const ago = (days: number) => Date.now() - days * DAY;
   const addContainer = (id: string, over: Partial<typeof containers.$inferInsert> = {}) =>
-    db().insert(containers).values({ id, workspaceId: "ws_1", kind: "project", name: `name ${id}`, createdAt: ago(1), updatedAt: ago(1), ...over });
+    db().insert(containers).values({ id, workspaceId: "ws_1", kind: "project", name: `name ${id}`, createdAt: ago(1), updatedAt: over.createdAt ?? ago(1), ...over });
   const containerOf = (id: string) => db().select().from(containers).where(eq(containers.id, id)).get();
   const first = async () => (await proposals())[0]!;
 
@@ -764,6 +776,13 @@ describe("container proposals", () => {
         "archive:pj1": "31일째 움직임이 없어요. 보관하자고 제안해요.",
         "archive:pj2": "40일째 움직임이 없어요. 보관하자고 제안해요.",
       });
+    });
+
+    it("does not propose a project reactivated today", async () => {
+      await addContainer("pj1", { status: "archived", createdAt: ago(90) });
+      await updateContainer(owner, "pj1", { status: "active" });
+
+      expect((await runDreams()).created).toBe(0);
     });
 
     it("leaves areas, resources, archived projects, and other workspaces' active ones alone", async () => {
@@ -838,7 +857,7 @@ describe("container proposals", () => {
       expect(await first()).toMatchObject({
         key: "move:n1:ar1",
         change: { kind: "move", noteId: "n1", containerId: "ar1" },
-        reason: "15일째 인박스에 있어요. 분류 제안대로 「name ar1」 컨테이너로 옮기자고 제안해요.",
+        reason: "분류 제안대로 「name ar1」 컨테이너로 옮기자고 제안해요. 인박스에서 오래 기다렸어요.",
         basis: { n1: 1, ar1: 1 },
       });
     });
@@ -875,17 +894,17 @@ describe("container proposals", () => {
       expect((await runDreams()).created).toBe(5);
     });
 
-    it("files the note on apply, clearing its suggestion, and puts it back in the inbox on revert", async () => {
+    it("files the note on apply, keeping its suggestion, and puts it back in the inbox on revert", async () => {
       await waiting("n1", "ar1");
       await runDreams();
       const row = await first();
 
       const done = await resolveDream(owner, row.id, "apply");
       expect(done.applied).toEqual({ n1: 2 });
-      expect(await noteOf("n1")).toMatchObject({ containerId: "ar1", suggestion: null });
+      expect(await noteOf("n1")).toMatchObject({ containerId: "ar1", suggestion: suggest("ar1") });
 
       await resolveDream(owner, row.id, "revert");
-      expect(await noteOf("n1")).toMatchObject({ containerId: null });
+      expect(await noteOf("n1")).toMatchObject({ containerId: null, suggestion: suggest("ar1") });
     });
 
     it("goes stale when the target container changed, and changes nothing", async () => {

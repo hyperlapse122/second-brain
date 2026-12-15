@@ -1,14 +1,14 @@
 import { chat } from "@tanstack/ai";
-import { and, eq, getTableColumns, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
+import { isDreamInProgress, UNTRUSTED_NOTE_SOURCES } from "../../../shared/enums.ts";
 import { smartModel } from "../../ai/llm.ts";
 import { db } from "../../db/client.ts";
 import { queriesLeft } from "../../db/query-budget.ts";
 import { dreamPairs, links, notes, type Note } from "../../db/schema.ts";
-import { trustOf } from "../enrich.ts";
 import { MAX_CONTENT_CHARS, normalizeTags } from "../notes.ts";
-import { dreamExists, insertDream, QUERY_RESERVE, type NewDream } from "./proposals.ts";
+import { dreamStatus, insertDream, QUERY_RESERVE, type NewDream } from "./proposals.ts";
 
 const CANDIDATE_TYPES = ["relates_to", "duplicate_of"] as const;
 const MIN_WEIGHT = 0.85;
@@ -23,17 +23,30 @@ const hi = alias(notes, "hi");
 const lowId = sql<string>`min(${links.sourceId}, ${links.targetId})`;
 const highId = sql<string>`max(${links.sourceId}, ${links.targetId})`;
 
+/** What a judgment reads of a note. */
+type PairNote = Pick<Note, "id" | "version" | "workspaceId" | "createdAt" | "title" | "tags" | "content">;
+
 /** A candidate pair, its notes ordered by id as `dream_pairs` stores them. */
 interface Candidate {
-  low: Note;
-  high: Note;
+  low: PairNote;
+  high: PairNote;
 }
 
+const pairNote = (n: typeof lo | typeof hi) => ({
+  id: n.id,
+  version: n.version,
+  workspaceId: n.workspaceId,
+  createdAt: n.createdAt,
+  title: n.title,
+  tags: n.tags,
+  content: sql<string>`substr(${n.content}, 1, ${NOTE_CHARS})`,
+});
+
 /**
- * Pairs of live notes in active workspaces that inferred links strong enough to suggest they say the same thing connect,
+ * Pairs of live notes in one active workspace, neither a review nor other people's text, that inferred links strong enough to suggest they say the same thing connect,
  * counted once however many links, of whatever type or direction, join them. Only a pair never looked at, or one where a
  * note changed since `dream_pairs` recorded it, is a candidate. They queue by the time they became one, a new pair by
- * its earliest link and a changed pair by its latest edit, so the nightly judgments are shared first come, first served.
+ * its earliest link and a changed pair by its latest edit.
  */
 function candidatePairs(activeWorkspaces: ReadonlySet<string>): Promise<Candidate[]> {
   const active = [...activeWorkspaces];
@@ -44,7 +57,7 @@ function candidatePairs(activeWorkspaces: ReadonlySet<string>): Promise<Candidat
     .groupBy(lowId, highId)
     .as("p");
   return db()
-    .select({ low: getTableColumns(lo), high: getTableColumns(hi) })
+    .select({ low: pairNote(lo), high: pairNote(hi) })
     .from(pair)
     .innerJoin(lo, eq(lo.id, pair.low))
     .innerJoin(hi, eq(hi.id, pair.high))
@@ -54,7 +67,11 @@ function candidatePairs(activeWorkspaces: ReadonlySet<string>): Promise<Candidat
         isNull(lo.deletedAt),
         isNull(hi.deletedAt),
         inArray(lo.workspaceId, active),
-        inArray(hi.workspaceId, active),
+        eq(lo.workspaceId, hi.workspaceId),
+        ne(lo.kind, "review"),
+        ne(hi.kind, "review"),
+        notInArray(lo.source, [...UNTRUSTED_NOTE_SOURCES]),
+        notInArray(hi.source, [...UNTRUSTED_NOTE_SOURCES]),
         or(isNull(dreamPairs.lowId), ne(dreamPairs.lowVersion, lo.version), ne(dreamPairs.highVersion, hi.version)),
       ),
     )
@@ -93,12 +110,12 @@ type Judgment = z.infer<typeof Judgment>;
 /** Breaks a `<note` or `</note` in a note's own text, so the note cannot close its block or open one labelled A or B. */
 const defang = (text: string) => text.replace(/<(\/?note)/gi, "＜$1");
 
-const noteBlock = (label: string, n: Note) =>
+const noteBlock = (label: string, n: PairNote) =>
   [`<note id="${label}">`, `Created: ${new Date(n.createdAt).toISOString()}`, n.title ? `Title: ${defang(n.title)}` : "", n.tags.length ? `Tags: ${defang(n.tags.join(", "))}` : "", defang(n.content.slice(0, NOTE_CHARS)), "</note>"]
     .filter(Boolean)
     .join("\n");
 
-async function judge(older: Note, newer: Note): Promise<Judgment> {
+async function judge(older: PairNote, newer: PairNote): Promise<Judgment> {
   return chat({
     adapter: await smartModel(),
     threadId: `dream:${older.id}:${newer.id}`,
@@ -120,7 +137,7 @@ async function judge(older: Note, newer: Note): Promise<Judgment> {
 const pairKey = (a: string, b: string) => `pair:${[a, b].sort().join(":")}`;
 
 /** The proposal a verdict stands for, or null when it asks for nothing or answers without what the proposal needs. */
-export function proposalOf(older: Note, newer: Note, j: Judgment): NewDream | null {
+export function proposalOf(older: PairNote, newer: PairNote, j: Judgment): NewDream | null {
   const base = { workspaceId: older.workspaceId, key: pairKey(older.id, newer.id), reason: j.reason.trim().slice(0, 500), basis: { [older.id]: older.version, [newer.id]: newer.version } };
   if (j.verdict === "duplicate") {
     const content = j.merged?.content.trim().slice(0, MAX_CONTENT_CHARS);
@@ -134,12 +151,9 @@ export function proposalOf(older: Note, newer: Note, j: Judgment): NewDream | nu
   return null;
 }
 
-/** The two notes oldest first, when a model may read them: in one workspace, not reviews, not other people's text. */
-function eligiblePair({ low, high }: Candidate): [Note, Note] | null {
-  const [older, newer] = [low, high].sort((x, y) => x.createdAt - y.createdAt || x.id.localeCompare(y.id)) as [Note, Note];
-  const readable = (n: Note) => n.kind !== "review" && trustOf(n) !== "untrusted";
-  return older.workspaceId === newer.workspaceId && readable(older) && readable(newer) ? [older, newer] : null;
-}
+/** The two notes oldest first. */
+const byAge = ({ low, high }: Candidate): [PairNote, PairNote] =>
+  (low.createdAt - high.createdAt || low.id.localeCompare(high.id)) <= 0 ? [low, high] : [high, low];
 
 export interface PairsRun {
   judged: number;
@@ -157,13 +171,16 @@ export async function runPairs(activeWorkspaces: ReadonlySet<string>): Promise<P
   try {
     for (const candidate of await candidatePairs(activeWorkspaces)) {
       if (run.judged >= MAX_JUDGMENTS || queriesLeft() < QUERY_RESERVE) break;
-      const pair = eligiblePair(candidate);
-      if (pair && !(await dreamExists(pair[0].workspaceId, pairKey(pair[0].id, pair[1].id)))) {
+      const pair = byAge(candidate);
+      const key = pairKey(pair[0].id, pair[1].id);
+      const existing = await dreamStatus(pair[0].workspaceId, key);
+      if (existing === undefined) {
         const proposal = proposalOf(...pair, await judge(...pair));
         run.judged++;
         if (proposal && (await insertDream(proposal))) run.created++;
       }
-      await recordPair(candidate);
+      // A waiting or in-progress proposal ends in stale when a note changed, so look again only after it was settled.
+      if (existing !== "pending" && !(existing && isDreamInProgress(existing))) await recordPair(candidate);
     }
   } catch (error) {
     console.error("dream judgment failed; the pair is tried again tomorrow", error);

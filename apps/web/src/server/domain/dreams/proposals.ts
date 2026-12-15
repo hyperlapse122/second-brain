@@ -42,13 +42,14 @@ export async function insertDream(dream: NewDream): Promise<boolean> {
 
 const notStale = ne(dreamProposals.status, "stale");
 
-export async function dreamExists(workspaceId: string, key: string): Promise<boolean> {
+/** The status of the live proposal under a key, or undefined when there is none. */
+export async function dreamStatus(workspaceId: string, key: string): Promise<DreamStatus | undefined> {
   const row = await db()
-    .select({ id: dreamProposals.id })
+    .select({ status: dreamProposals.status })
     .from(dreamProposals)
     .where(and(eq(dreamProposals.workspaceId, workspaceId), eq(dreamProposals.key, key), notStale))
     .get();
-  return row !== undefined;
+  return row?.status;
 }
 
 /** The keys a night need not propose again, in one query. */
@@ -71,7 +72,7 @@ export interface DreamView extends DreamProposal {
   titles: Record<string, string>;
   /** For a retag, how many notes hold a tag it rewrites right now. */
   affected: number | null;
-  /** False once the trash purged a note, or a container is gone, that a revert would need, so 되돌리기 can no longer work. */
+  /** False once a note or container a revert needs was purged or is gone, so 되돌리기 can no longer work. */
   revertible: boolean;
 }
 
