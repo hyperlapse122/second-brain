@@ -169,12 +169,15 @@ describe("mentionKeyAction", () => {
     expect(mentionKeyAction(press("a"), 3)).toBeNull();
   });
 
-  it("leaves every key to the IME while it composes", () => {
+  it("hands every key to the IME while it composes, for the field's own handler too", () => {
     for (const key of ["ArrowDown", "Enter", "Tab", "Escape"]) {
-      expect(mentionKeyAction(press(key, { isComposing: true }), 3)).toBeNull();
+      expect(mentionKeyAction(press(key, { isComposing: true }), 3)).toBe("ime");
     }
-    // Safari reports the Enter that commits a composition as keyCode 229 with isComposing already false.
-    expect(mentionKeyAction(press("Enter", { keyCode: 229 }), 3)).toBeNull();
+  });
+
+  it("treats Safari's keyCode 229 Enter, with isComposing already false, as the IME's", () => {
+    expect(mentionKeyAction(press("Enter", { keyCode: 229 }), 3)).toBe("ime");
+    expect(mentionKeyAction(press("Enter", { keyCode: 229 }), 0)).toBe("ime");
   });
 
   it("lets a shortcut such as ⌘Enter through", () => {

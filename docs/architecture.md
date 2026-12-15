@@ -95,7 +95,8 @@ Building a Second Brain method:
 - **Mentions.** The capture box, the inbox instruction box, the note body editor, and the Ask question open an `@`
   menu of workspaces, PARA containers, and notes. It opens only at the start of the field or after whitespace or
   `([{`, so `a@b.com` never does. The query runs to the caret (spaces allowed, at most 40 characters, no newline).
-  Escape closes it and keeps the text, and no key reaches it while an IME composes. It is a WAI-ARIA combobox: focus
+  Escape closes it and keeps the text. While an IME composes, including Safari's keyCode 229 Enter that ends a
+  composition, an open menu leaves every key to the IME, so neither the menu nor the field's own handler (Ask's send) sees it. It is a WAI-ARIA combobox: focus
   stays in the field, and Enter or Tab picks. A target's type sets its meaning in every input: a workspace or
   container is *where* (a destination, or an Ask search scope) and a note is *relates to*. Inputs differ only in timing.
   The capture box sets its selects and drops the token. The inbox box offers its own workspace only: a container

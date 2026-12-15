@@ -152,7 +152,8 @@ export function groupMentionItems(
   return groups;
 }
 
-export type MentionKeyAction = "next" | "previous" | "first" | "last" | "pick" | "dismiss";
+/** `ime` marks a key the IME owns: neither the menu nor the field's own handler may act on it. */
+export type MentionKeyAction = "next" | "previous" | "first" | "last" | "pick" | "dismiss" | "ime";
 
 export interface MentionKeyEvent {
   key: string;
@@ -164,30 +165,25 @@ export interface MentionKeyEvent {
   altKey: boolean;
 }
 
+const ROW_KEY_ACTION: Partial<Record<string, MentionKeyAction>> = {
+  ArrowDown: "next",
+  ArrowUp: "previous",
+  Home: "first",
+  End: "last",
+  Enter: "pick",
+  Tab: "pick",
+};
+
 /**
- * What a key does to an open menu, or null when the key is the field's own. The IME owns every key while it composes,
- * a shortcut such as ⌘Enter keeps working, and with no row to pick Enter and Tab are not the menu's.
+ * What a key does to an open menu, or null when the key is the field's own. The IME owns every key while it composes
+ * (`ime`), a shortcut such as ⌘Enter keeps working, and with no row to pick, only Escape is the menu's.
  */
 export function mentionKeyAction(event: MentionKeyEvent, rowCount: number): MentionKeyAction | null {
-  if (event.isComposing || event.keyCode === 229) return null;
+  if (event.isComposing || event.keyCode === 229) return "ime";
   if (event.metaKey || event.ctrlKey || event.altKey) return null;
-  switch (event.key) {
-    case "ArrowDown":
-      return rowCount > 0 ? "next" : null;
-    case "ArrowUp":
-      return rowCount > 0 ? "previous" : null;
-    case "Home":
-      return rowCount > 0 ? "first" : null;
-    case "End":
-      return rowCount > 0 ? "last" : null;
-    case "Enter":
-    case "Tab":
-      return rowCount > 0 ? "pick" : null;
-    case "Escape":
-      return "dismiss";
-    default:
-      return null;
-  }
+  if (event.key === "Escape") return "dismiss";
+  if (rowCount === 0) return null;
+  return ROW_KEY_ACTION[event.key] ?? null;
 }
 
 /**

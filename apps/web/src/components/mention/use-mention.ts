@@ -153,6 +153,7 @@ export function useMention({ inputRef, items, pending = false, onValueChange, on
             rows.length,
           )
         : null;
+      if (action === "ime") return;
       if (!action) {
         onKeyDown?.(event);
         return;
