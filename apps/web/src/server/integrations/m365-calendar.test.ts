@@ -183,6 +183,41 @@ describe("outlook calendar when Graph refuses it with 403 despite the stored sco
   });
 });
 
+describe("outlook calendar when Graph answers calendarView with 404", () => {
+  const notFoundOn = (page: string) =>
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (!url.includes("/calendarView")) return Response.json({ value: [] });
+        if ((new URL(url).searchParams.get("page") ?? "1") === page) return Response.json({ error: { code: "ErrorItemNotFound" } }, { status: 404 });
+        return Response.json({ value: [event()], "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/calendarView?page=2" });
+      }),
+    );
+
+  it("fails the part on a 404 first page instead of reporting an empty window", async () => {
+    notFoundOn("1");
+    const { mirror, upserts } = memoryMirror();
+    const run = provider.sync(context(mirror, { calendar: { syncedAt: 1 } }));
+    await expect(run).rejects.toThrow("일정: Microsoft Graph answered 404 ErrorItemNotFound");
+    expect(upserts).toEqual([]);
+  });
+
+  it("fails the part on a 404 next page, and removes no known note", async () => {
+    notFoundOn("2");
+    const known = `outlook:GONE|${START_MS}`;
+    const { mirror, notes } = memoryMirror({ [known]: "v" });
+    await expect(syncCalendar(context(mirror), mine)).rejects.toThrow("Microsoft Graph answered 404");
+    expect(notes.has(known)).toBe(true);
+  });
+
+  it("still reports an empty window with no error when Graph answers 200 with no events", async () => {
+    graph([[]]);
+    const { mirror } = memoryMirror();
+    expect(await syncCalendar(context(mirror), mine)).toMatchObject({ created: 0, updated: 0, removed: 0 });
+  });
+});
+
 describe("outlook calendar next to an Outlook iCal row", () => {
   it("refuses with the reason, and touches neither Graph nor notes", async () => {
     const calls = graph([[event()]]);

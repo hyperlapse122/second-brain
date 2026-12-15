@@ -26,12 +26,14 @@ const refusesChat = (error: unknown) => error instanceof GraphError && (error.st
 export async function syncChats({ config: rawConfig, secret, cursor: rawCursor, mirror, now, patchSecret, saveCursor }: SyncContext): Promise<SyncOutcome> {
   const config = m365ConfigSchema.parse(rawConfig);
   const client = new GraphClient(new M365Tokens({ config, secret: parseOAuthSecret(secret), patch: patchSecret, now: () => Date.now() }));
+  // A 404 on one chat's messages means that chat is gone; on the chat list it means the account cannot be reached.
   const getPage: GetPage = async (url) => (await client.json<never>(url)) ?? {};
+  const listChats: GetPage = (url) => client.list(url);
   const summarize = llmSummarizer("chat");
   const progress = itemProgress(rawCursor, saveCursor);
 
   let cursor: TeamsCursor = readTeamsCursor(rawCursor, now);
-  const walked = await listCandidates(cursor, getPage);
+  const walked = await listCandidates(cursor, listChats);
   const { complete } = walked;
   const candidates = [...walked.candidates];
   const cut = new Set(cursor.cut ?? []);

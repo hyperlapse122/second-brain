@@ -23,7 +23,7 @@ export class GraphClient {
     private readonly headers: Record<string, string> = {},
   ) {}
 
-  /** One Graph call. Null on 404. */
+  /** One Graph call for one item. Null on 404: the item was deleted. */
   call(url: string): Promise<Response | null> {
     return bearerCall((force) => this.tokens.graph(force), url, { headers: this.headers }, { fail: graphError, nullOn404: true, provider: M365_NAME });
   }
@@ -31,5 +31,11 @@ export class GraphClient {
   async json<T>(url: string): Promise<T | null> {
     const response = await this.call(url);
     return response ? ((await response.json()) as T) : null;
+  }
+
+  /** One page of a collection. A 404 means the account's mailbox, calendar or chats cannot be reached, so it is a `GraphError`, never an empty page. */
+  async list<T>(url: string): Promise<T> {
+    const response = await bearerCall((force) => this.tokens.graph(force), url, { headers: this.headers }, { fail: graphError, provider: M365_NAME });
+    return (await response.json()) as T;
   }
 }
