@@ -196,12 +196,17 @@ Building a Second Brain method:
       (`AsyncLocalStorage`, so overlapping crons never share one) and `db()` counts every statement executed in it,
       `waitUntil` enrichment included. Each provider declares `maxQueries`, its worst run counted from the code
       (`integrations/query-cost.ts`), and `syncDueIntegrations` starts a row only when that plus the 3 queries of
-      `runSync` still fit in what is left. A row that does not fit is skipped, a cheaper one after it may still run,
-      and the skipped row stays first in the due list. Worst cases: Drive 271, iCal and Notion 201, IMAP 291,
-      Microsoft 365 674 (mail 291, chats 170, calendar 202, token refresh and cursor save 11); each note a run
-      writes counts 6 more for its enrichment. The items a run writes are capped, a note that is gone included, and
-      the Teams day cap holds inside one chat. `query-cost.test.ts` runs each provider at its worst and fails when a
-      count is too low.
+      `runSync` still fit in what is left, after a fixed 30-query margin. Admission also keeps a reservation floor
+      (the queries spent when the loop began plus each admitted row's declared cost), so the enrichment a finished
+      row still has in flight is never mistaken for free budget. A row that does not fit is skipped with a warning, a
+      cheaper one after it may still run, and the skipped row stays first in the due list. A provider that cannot be
+      loaded is a failed run: it is stamped and its error written. Worst cases: Drive 281, iCal and Notion 201, IMAP
+      302 (including the MIP session a protected mail opens), Microsoft 365 715 (mail 302, chats 170, calendar 202,
+      a token refresh for the sync and one per part, and a cursor save); each note a run writes counts 6 more for its
+      enrichment. The items a run writes are capped, a note that is gone included, and the Teams day cap holds inside
+      one chat: a chat cut short is listed in the Teams cursor's `cut`, which keeps it a candidate whatever its preview
+      time says and keeps its mark through the `since` cleanup, until a run reads its last day. `query-cost.test.ts`
+      runs each provider at its worst and fails when a count is too low.
     - **MIP.** Protected files (`.pfile` wrappers, encrypted Office, IRM PDFs) and protected mail (`.rpmsg`) are found by
       a pure detector. The `MipDecryptor` Durable Object fronts a Cloudflare Container (`apps/mip`, .NET and the MIP
       File SDK) with no secrets and no public route; each request sends the file as raw bytes with an RMS access token

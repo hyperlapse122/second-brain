@@ -314,12 +314,66 @@ describe("teams sync of one chat with more changed days than a run may read", ()
     expect(store.cursor.cut).toBeUndefined();
   });
 
-  it("drops a cut chat that Graph no longer has instead of failing the run", async () => {
-    graph([], {});
+  it("drops a cut chat that Graph no longer has, after asking for it, and keeps nothing of its cut state", async () => {
+    const urls = graph([], {});
     const store = { cursor: { since: "2026-12-07T00:00:00.000Z", chats: { A: "2026-12-20T00:00:00.000Z" }, cut: ["A"] } as Record<string, unknown> };
 
     await run(store, memoryMirror());
 
+    expect(urls.some((u) => /\/me\/chats\/A\?/.test(u))).toBe(true);
+    expect(store.cursor).toEqual({ since: "2026-12-07T00:00:00.000Z", chats: { A: "2026-12-20T00:00:00.000Z" } });
+  });
+
+  it("keeps a cut chat cut when its changes read back empty, so a lagging replica cannot lose the days left", async () => {
+    graph([chatA], { A: [] });
+    const store = { cursor: { since: "2026-12-07T00:00:00.000Z", chats: { A: "2026-12-01T00:00:00.000Z" }, cut: ["A"] } as Record<string, unknown> };
+
+    await run(store, memoryMirror());
+
+    expect(store.cursor.cut).toEqual(["A"]);
+    // `since` moved past the mark, but a cut chat's mark is where its unread changes start, so it stays.
+    expect(store.cursor.chats).toEqual({ A: "2026-12-01T00:00:00.000Z" });
+  });
+
+  /** Chat X takes nine of the run's ten days, so chat A, the newer one, gets one slot. */
+  function oneSlotWorld(modified: (day: number) => string | undefined) {
+    const dayAt = (day: number) => new Date(Date.UTC(2026, 11, day, 3)).toISOString();
+    const x: GraphChat = { id: "X", chatType: "group", lastMessagePreview: { createdDateTime: dayAt(16) } };
+    const a: GraphChat = { id: "A", chatType: "group", lastMessagePreview: { createdDateTime: dayAt(19) } };
+    const data = {
+      X: Array.from({ length: 9 }, (_, i) => m(`x${i}`, dayAt(8 + i), `x ${i}`)),
+      A: [17, 18, 19].map((day) => m(`a${day}`, dayAt(day), `a ${day}`, modified(day) ?? dayAt(day))),
+    };
+    graph([x, a], data);
+    const mirror = memoryMirror();
+    const versionReads: string[] = [];
+    const version = mirror.version;
+    mirror.version = async (id: string) => (versionReads.push(id), version(id));
+    return { mirror, versionReads, dayAt, store: { cursor: {} as Record<string, unknown> } };
+  }
+
+  it("moves a cut chat forward when it gets one slot: its mark stays at the last day read, which is not read again", async () => {
+    const { mirror, versionReads, dayAt, store } = oneSlotWorld(() => undefined);
+
+    expect((await run(store, mirror)).created).toBe(10);
+    expect((store.cursor.chats as Record<string, string>).A).toBe(dayAt(17));
+    expect(store.cursor.cut).toEqual(["A"]);
+
+    versionReads.length = 0;
+    expect((await run(store, mirror)).created).toBe(2);
+    expect(versionReads).toEqual(["teams:A:2026-12-18", "teams:A:2026-12-19"]);
+    expect(store.cursor.cut).toBeUndefined();
+  });
+
+  it("steps the mark back a millisecond only when the next unread day changed at the same moment", async () => {
+    const { mirror, dayAt, store } = oneSlotWorld(() => "2026-12-25T00:00:00.000Z");
+
+    expect((await run(store, mirror)).created).toBe(10);
+    expect((store.cursor.chats as Record<string, string>).A).toBe("2026-12-24T23:59:59.999Z");
+    expect(dayAt(17)).toBeTruthy();
+
+    expect((await run(store, mirror)).created).toBe(2);
+    expect(mirror.items.size).toBe(12);
     expect(store.cursor.cut).toBeUndefined();
   });
 });

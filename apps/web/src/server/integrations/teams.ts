@@ -67,7 +67,6 @@ export async function syncChats({ config: rawConfig, secret, cursor: rawCursor, 
     const mark = cursor.chats[chat.id] ?? cursor.since;
     let changedMessages: GraphChatMessage[] = [];
     let cutMark: string | null = null;
-    cut.delete(chat.id);
     try {
       const changed = await listChanged(chat.id, mark, getPage);
       if (changed.truncated) console.error("teams sync: a chat changed more than one run reads; its oldest changes are not mirrored", chat.id);
@@ -113,14 +112,23 @@ export async function syncChats({ config: rawConfig, secret, cursor: rawCursor, 
       // Only a chat read to the end moves past its changes; a refusal halfway leaves the rest for the preview mark.
       if (todo.length < changedDays.length) {
         // The mark stops at the last day read, so the days left are listed again next run, and the run's `since` stays put.
-        // One millisecond back: Graph's `gt` filter would drop a day left unread whose change time equals this one.
-        cutMark = new Date(Date.parse(todo[todo.length - 1]!.changedAt) - 1).toISOString();
+        // Graph's `gt` filter would drop an unread day whose change time equals the last read one, so only then does
+        // the mark step back a millisecond; stepping back always would re-read the last day and cost a slot every run.
+        const last = todo[todo.length - 1]!.changedAt;
+        const tied = Date.parse(changedDays[todo.length]!.changedAt) === Date.parse(last);
+        cutMark = tied ? new Date(Date.parse(last) - 1).toISOString() : last;
         cut.add(chat.id);
         handledAll = false;
+      } else if (changedDays.length > 0) {
+        // Every changed day was read. An empty answer (a lagging replica) proves nothing, so it leaves a cut chat cut, mark and all.
+        cut.delete(chat.id);
+      } else if (cut.has(chat.id)) {
+        cutMark = mark;
       }
       changedMessages = changed.messages;
     } catch (error) {
       if (!refusesChat(error)) throw error;
+      cut.delete(chat.id);
       console.error("teams sync: Graph refuses to read a chat; skipping it", chat.id, error instanceof Error ? error.message : error);
     }
     // The preview time is in the mark too, so a chat whose changes read back empty still leaves the candidates.

@@ -49,8 +49,9 @@ export type GetPage = <T>(url: string) => Promise<Page<T>>;
 /**
  * Where the chat walk stands. `since` is the newest last-message time every chat has been handled up to; `chats` holds
  * the chats handled further than that, each with the newest `lastModifiedDateTime` already mirrored. `cut` names the
- * chats a run left halfway through their changed days: they stay candidates whatever their preview time says, and
- * the `since` cleanup never drops their marks.
+ * chats a run left halfway through their changed days: they stay candidates whatever their preview time says, until
+ * a run reads their last day (or Graph says the chat is gone or refused). The `since` cleanup keeps the mark of one
+ * still cut, as when its last answer came back empty, because that mark is where its unread changes start.
  */
 export interface TeamsCursor {
   since: string;
