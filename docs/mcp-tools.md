@@ -41,7 +41,7 @@ A `container` argument takes a container id, an exact container name, or `inbox`
 | `list_recent` | read | List notes by container (`inbox` shows suggestions), kind, status, tag, due, or trash. |
 | `connections` | read | Notes linked to a note. |
 | `history` | read | Versions and event log of a note, without versions from workspaces the grant cannot read. |
-| `brief` | read | Overdue, upcoming, Inbox, quiet projects, latest review. |
+| `brief` | read | Overdue, upcoming, Inbox, quiet projects, pending cleanup proposals, latest review. |
 
 ## Distill (CODE: Distill)
 
@@ -51,6 +51,17 @@ A `container` argument takes a container id, an exact container name, or `inbox`
 | `redistill` | write | Re-run the app's classification and summarization (LLM). |
 | `weekly_review` | read | Read the latest review, or list several with `limit`. |
 | `generate_weekly_review` | write | Write a review for a workspace now (LLM). |
+
+## Cleanup proposals (CODE: Organize)
+
+The nightly dream pass queues fixes instead of making them. See "Dreaming" in `architecture.md`.
+
+| Tool | Access | Purpose |
+| --- | --- | --- |
+| `list_proposals` | read | Merge, supersede, and tag-spelling proposals, filtered by workspace or status (`pending` is the queue). |
+| `resolve_proposal` | write | `apply`, `dismiss`, or `revert` one proposal. A proposal whose notes changed turns stale and changes nothing; a revert is refused once a touched note was edited. A proposal that is `applying` or `reverting` is in progress and refuses any other action until it finishes. |
+
+`brief` also reports how many proposals wait.
 
 ## PARA structure
 

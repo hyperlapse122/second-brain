@@ -1,6 +1,7 @@
 import { queryOptions, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { listAskThreadsFn } from "@/server/fns/ask";
 import { getBriefFn } from "@/server/fns/brief";
+import { listDreamProposalsFn } from "@/server/fns/dreams";
 import { listNotesFn, getNoteFn, noteHistoryFn } from "@/server/fns/notes";
 import { getContainerFn, listContainersFn, listWorkspacesFn } from "@/server/fns/organize";
 import { recallFn } from "@/server/fns/recall";
@@ -33,6 +34,10 @@ export const briefQuery = (workspace?: string) =>
 export const reviewsQuery = (workspace?: string) =>
   queryOptions({ queryKey: ["reviews", workspace ?? "all"], queryFn: () => listReviewsFn({ data: { workspace } }) });
 
+export type DreamStatusFilter = NonNullable<Parameters<typeof listDreamProposalsFn>[0]["data"]["status"]>;
+export const dreamsQuery = (workspace: string | undefined, status: DreamStatusFilter) =>
+  queryOptions({ queryKey: ["dreams", workspace ?? "all", status], queryFn: () => listDreamProposalsFn({ data: { workspace, status } }) });
+
 export type RecallFilter = Omit<Parameters<typeof recallFn>[0]["data"], "query" | "limit">;
 
 export const askThreadsQuery = () => queryOptions({ queryKey: ["ask-threads"], queryFn: () => listAskThreadsFn() });
@@ -46,7 +51,7 @@ export const recallQuery = (query: string, filter: RecallFilter = {}) =>
   });
 
 export function noteKeys(noteId?: string): QueryKey[] {
-  const keys: QueryKey[] = [["notes"], ["brief"], ["workspaces"], ["containers"], ["recall"], ["reviews"]];
+  const keys: QueryKey[] = [["notes"], ["brief"], ["workspaces"], ["containers"], ["recall"], ["reviews"], ["dreams"]];
   if (noteId) keys.push(["note", noteId], ["history", noteId]);
   return keys;
 }

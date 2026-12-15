@@ -3,6 +3,7 @@ import { db } from "../db/client.ts";
 import { events, noteSources, links, noteVersions, notes, workspaces } from "../db/schema.ts";
 import { ownerAccess } from "../domain/access.ts";
 import { deleteNoteVectors } from "../domain/vectors.ts";
+import { runDreams, type DreamRun } from "../domain/dreams/run.ts";
 import { writeWeeklyReview } from "../domain/review.ts";
 import { broadcast } from "../push/send.ts";
 
@@ -33,6 +34,15 @@ export async function purgeTrash(now = Date.now()): Promise<number> {
     }
   }
   return purged;
+}
+
+/** Looks for fixes overnight. Nothing it finds is applied; the owner is told only when the queue gained something. */
+export async function runNightlyDreams(): Promise<DreamRun> {
+  const run = await runDreams();
+  if (run.created > 0) {
+    await broadcast({ title: `정리 제안 ${run.created}건`, body: "중복, 모순, 태그 표기 정리 제안이 도착했어요.", url: "/dreams", tag: "dreams" });
+  }
+  return run;
 }
 
 export async function runWeeklyReviews(now = Date.now()): Promise<number> {

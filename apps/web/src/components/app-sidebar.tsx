@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import {
@@ -11,6 +12,7 @@ import {
   LayersIcon,
   LogOutIcon,
   MessageCircleQuestionIcon,
+  MoonStarIcon,
   NotebookTextIcon,
   RotateCcwIcon,
   SearchIcon,
@@ -43,6 +45,7 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@/components/ui/sidebar";
+import { briefQuery } from "@/lib/queries";
 import { useWorkspaceScope } from "@/lib/workspace";
 import { logout } from "@/server/fns/session";
 import { openCommandPalette } from "./command-palette";
@@ -53,6 +56,7 @@ const MAIN: NavItem[] = [
   { label: "홈", to: "/", icon: HouseIcon, match: (p) => p === "/" },
   { label: "인박스", to: "/inbox", icon: InboxIcon, match: (p) => p === "/inbox" },
   { label: "노트", to: "/notes", icon: NotebookTextIcon, match: (p) => p.startsWith("/notes") },
+  { label: "정리 제안", to: "/dreams", icon: MoonStarIcon, match: (p) => p === "/dreams" },
 ];
 
 const PARA: NavItem[] = [
@@ -71,6 +75,8 @@ export function AppSidebar() {
   const { workspaces, current } = useWorkspaceScope();
   const location = useRouterState({ select: (s) => ({ pathname: s.location.pathname, search: s.location.search as Record<string, unknown> }) });
   const inboxCount = (current ? [current] : workspaces).reduce((sum, w) => sum + w.inboxCount, 0);
+  const { data: brief } = useQuery(briefQuery(current?.slug));
+  const counts: Record<string, number> = { "/inbox": inboxCount, "/dreams": brief?.dreams.pending ?? 0 };
   const { setOpenMobile } = useSidebar();
 
   const renderItems = (items: NavItem[]) =>
@@ -86,7 +92,7 @@ export function AppSidebar() {
             <item.icon />
             <span>{item.label}</span>
           </SidebarMenuButton>
-          {item.to === "/inbox" && inboxCount > 0 ? <SidebarMenuBadge className="tabular">{inboxCount}</SidebarMenuBadge> : null}
+          {(counts[item.to] ?? 0) > 0 ? <SidebarMenuBadge className="tabular">{counts[item.to]}</SidebarMenuBadge> : null}
         </SidebarMenuItem>
       );
     });
