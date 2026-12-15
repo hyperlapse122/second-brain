@@ -139,7 +139,7 @@ export class DriveClient {
         includeRemoved: true,
         supportsAllDrives: true,
         includeItemsFromAllDrives: true,
-        fields: `nextPageToken,newStartPageToken,changes(changeType,fileId,removed,file(${FILE_FIELDS}))`,
+        fields: `nextPageToken,newStartPageToken,changes(changeType,driveId,fileId,removed,file(${FILE_FIELDS}))`,
       },
       changePageSchema,
     );

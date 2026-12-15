@@ -78,6 +78,41 @@ function fakeMirror() {
 }
 type FakeMirror = ReturnType<typeof fakeMirror>;
 
+type FieldTree = { [name: string]: FieldTree | null };
+
+/** `a,b(c,d)` as the tree Drive's `fields` parameter names. */
+function parseFields(mask: string): FieldTree {
+  const tree: FieldTree = {};
+  let depth = 0;
+  let start = 0;
+  const parts: string[] = [];
+  for (let i = 0; i <= mask.length; i++) {
+    const ch = mask[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    else if ((ch === "," && depth === 0) || i === mask.length) {
+      parts.push(mask.slice(start, i));
+      start = i + 1;
+    }
+  }
+  for (const part of parts) {
+    const open = part.indexOf("(");
+    if (open === -1) tree[part] = null;
+    else tree[part.slice(0, open)] = parseFields(part.slice(open + 1, -1));
+  }
+  return tree;
+}
+
+function pick(value: unknown, tree: FieldTree | null): unknown {
+  if (tree === null) return value;
+  if (Array.isArray(value)) return value.map((item) => pick(item, tree));
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(Object.entries(tree).flatMap(([name, sub]) => (name in value ? [[name, pick((value as Json)[name], sub)]] : [])));
+}
+
+/** What Drive answers when a request names `fields`: only those, so a field the code forgot to ask for never reaches it. */
+const partial = (body: unknown, fields: string | null): unknown => (fields ? pick(body, parseFields(fields)) : body);
+
 /** What Drive holds: files and folders by id, answered the way files.list and files.get answer. */
 interface World {
   files: Map<string, Json>;
@@ -136,7 +171,7 @@ function drive(pages: Pages, world = newWorld()) {
       listings.push({ q: q.get("q") ?? "", corpora: q.get("corpora"), driveId: q.get("driveId"), pageToken: q.get("pageToken") });
       if (world.listFailure) return Response.json(world.listFailure.__failure__, { status: world.listFailure.status });
       if (q.get("pageToken") && world.rejectPageTokens) return Response.json(failure(400, "invalid", "pageToken").__failure__, { status: 400 });
-      return Response.json(listPage(world, q));
+      return Response.json(partial(listPage(world, q), q.get("fields")));
     }
     if (url.pathname === "/drive/v3/changes") {
       const token = q.get("pageToken")!;
@@ -144,8 +179,8 @@ function drive(pages: Pages, world = newWorld()) {
       if (isFailure(page)) return Response.json(page.__failure__, { status: page.status });
       // A token Drive handed out as `newStartPageToken` is good, and nothing has changed since.
       const issued = Object.values(pages.changes ?? {}).some((p) => !isFailure(p) && p.newStartPageToken === token);
-      if (!page && issued) return Response.json({ changes: [], newStartPageToken: token });
-      return page ? Response.json(page) : Response.json(failure(400, "invalid", "pageToken").__failure__, { status: 400 });
+      if (!page && issued) return Response.json(partial({ changes: [], newStartPageToken: token }, q.get("fields")));
+      return page ? Response.json(partial(page, q.get("fields"))) : Response.json(failure(400, "invalid", "pageToken").__failure__, { status: 400 });
     }
     const exported = /^\/drive\/v3\/files\/([^/]+)\/export$/.exec(url.pathname);
     if (exported) {
@@ -165,7 +200,7 @@ function drive(pages: Pages, world = newWorld()) {
     if (one) {
       lookups.push(one[1]!);
       const file = world.files.get(one[1]!);
-      return file ? Response.json(file) : Response.json(failure(404, "notFound").__failure__, { status: 404 });
+      return file ? Response.json(partial(file, q.get("fields"))) : Response.json(failure(404, "notFound").__failure__, { status: 404 });
     }
     return new Response("{}", { status: 404 });
   });
