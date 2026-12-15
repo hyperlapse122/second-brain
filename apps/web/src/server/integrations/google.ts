@@ -53,8 +53,8 @@ const REIMPORT_AFTER_MS = 7 * 86_400_000;
  */
 const fingerprint = z.string();
 const listings = z.array(driveListingSchema);
-/** The changes of one page that are done: the time of the latest, and the files applied at exactly that time. */
-const appliedSchema = z.object({ time: z.string(), ids: z.array(z.string()) });
+/** The changes of one page that are done, by file (or drive) and the time of the entry applied. */
+const appliedSchema = z.record(z.string(), z.string());
 type Applied = z.infer<typeof appliedSchema>;
 const cursorSchema = z.discriminatedUnion("phase", [
   z.object({ phase: z.literal("import"), fingerprint, queue: listings, pageToken: z.string().optional(), startPageToken: z.string(), startedAt: z.number() }),
@@ -233,7 +233,7 @@ async function dropNote(run: Run, id: string, known: Known): Promise<"done" | "d
 type Step = { next: DriveCursor } | { stop: Record<string, unknown> };
 
 /** What reading one page of a listing found. `restart` means Drive no longer accepts the page token the listing was at. */
-type Scanned = "deferred" | "restart" | { nextPageToken: string | undefined; folders: DriveListing[] };
+type Scanned = "deferred" | { restart: DriveListing } | { nextPageToken: string | undefined; folders: DriveListing[] };
 
 /**
  * Reads one page of a listing and brings every file on it up to date; an import and a rescan both do this. The
@@ -241,19 +241,26 @@ type Scanned = "deferred" | "restart" | { nextPageToken: string | undefined; fol
  * the sweep that follows an import.
  */
 async function scanListing(run: Run, listing: DriveListing, pageToken: string | undefined, position: Record<string, unknown>, seen: boolean): Promise<Scanned> {
+  const notFound = (error: unknown) => !pageToken && error instanceof DriveError && error.status === 404;
+  const asOutsider: DriveListing | null = listing.kind === "folder" && listing.driveId ? { ...listing, driveId: null } : null;
   const page = await run.drive.listFiles(listing, pageToken, PAGE_SIZE).catch((error: unknown) => {
-    if (pageToken && rejectsPageToken(error)) return null;
+    if (pageToken && rejectsPageToken(error)) return "restart" as const;
+    // Someone who can open a folder in a shared drive without being a member of the drive cannot list the drive's corpus.
+    if (notFound(error) && asOutsider) return "outsider" as const;
     // The folder or shared drive is gone or no longer shared: nothing to list, and the sweep asks Drive about each of its notes.
-    if (!pageToken && listing.kind !== "shared" && error instanceof DriveError && error.status === 404) return { files: [], nextPageToken: undefined };
+    if (notFound(error) && listing.kind !== "shared") return { files: [], nextPageToken: undefined };
     throw error;
   });
-  if (!page) return "restart";
+  if (page === "restart") return { restart: listing };
+  if (page === "outsider") return { restart: asOutsider! };
   const files = page.files.filter((file) => !file.trashed && driveKind(file.mimeType));
   const known = await run.ctx.mirror.versions(files.map((f) => f.id));
   for (const file of files) if ((await mirrorFile(run, file, known, position)) === "deferred") return "deferred";
   // Every file the listing showed counts as seen, including one whose read failed.
   if (seen) await run.ctx.mirror.touch(files.map((f) => f.id), run.ctx.now);
-  const folders = page.files.filter((file) => !file.trashed && file.mimeType === FOLDER_MIME).map((file): DriveListing => ({ kind: "folder", id: file.id, driveId: file.driveId ?? null }));
+  // A folder listed as the owner's own (no drive, or a drive the owner is not a member of) has subfolders listed the same way.
+  const inherited = (file: DriveFile) => (listing.kind === "folder" && listing.driveId === null ? null : (file.driveId ?? null));
+  const folders = page.files.filter((file) => !file.trashed && file.mimeType === FOLDER_MIME).map((file): DriveListing => ({ kind: "folder", id: file.id, driveId: inherited(file) }));
   return { nextPageToken: page.nextPageToken, folders };
 }
 
@@ -277,7 +284,7 @@ async function importStep(run: Run, cursor: CursorIn<"import">): Promise<Step> {
   // Where the folder sits is kept in the queue, so the cursor never asks about it twice.
   if (scanned === "deferred") return { stop: { ...cursor, queue: [listing, ...rest] } };
   // A listing that spans several cron runs can outlive its page token; it starts again from its first page.
-  if (scanned === "restart") return { next: { ...atFirstPage, queue: [listing, ...rest] } };
+  if ("restart" in scanned) return { next: { ...atFirstPage, queue: [scanned.restart, ...rest] } };
   const queue = scanned.nextPageToken ? [listing, ...enqueue(scanned.folders, rest)] : enqueue(scanned.folders, rest);
   return { next: { ...atFirstPage, queue, ...(scanned.nextPageToken ? { pageToken: scanned.nextPageToken } : {}) } };
 }
@@ -309,11 +316,19 @@ async function retryFailedReads(run: Run, position: Record<string, unknown>): Pr
     if (run.failedNow.has(id)) continue;
     if (run.readsLeft === 0) return;
     const file = await fetchFile(run, id);
-    if (file === undefined) continue;
-    const match = file ? await run.selector.matches(file) : "no";
-    if (match === "unknown") continue;
-    const result = match === "no" || !file ? await dropNote(run, id, failed) : await mirrorFile(run, file, failed, position);
-    if (result === "deferred") return;
+    const match = file === undefined ? "unknown" : file ? await run.selector.matches(file) : "no";
+    // One Drive could not settle goes to the back of the line, so it cannot hold the others up.
+    if (match === "unknown") await run.ctx.mirror.touch([id], run.ctx.now);
+    else if ((match === "no" || !file ? await dropNote(run, id, failed) : await mirrorFile(run, file!, failed, position)) === "deferred") return;
+  }
+}
+
+/** The retries are extra work: a failure there ends them, never the run whose feed work already succeeded. */
+async function retryQuietly(run: Run, position: Record<string, unknown>): Promise<void> {
+  try {
+    await retryFailedReads(run, position);
+  } catch (error) {
+    console.error("drive retry of failed reads stopped", error instanceof Error ? error.message : error);
   }
 }
 
@@ -358,16 +373,13 @@ async function applyFileChange(run: Run, change: DriveChange, known: Known, posi
 
 const changeKey = (change: DriveChange) => change.fileId ?? change.driveId ?? "";
 
-/** Whether the change is no newer than what is applied: older, or at the same time and for a file already done. */
-function wasApplied(change: DriveChange, applied: Applied | undefined): boolean {
-  if (!applied) return false;
-  const at = Date.parse(change.time);
-  const last = Date.parse(applied.time);
-  return at < last || (at === last && applied.ids.includes(changeKey(change)));
-}
+/**
+ * Whether this very entry was applied before: Drive keeps one entry per file, so the same key at the same time is the
+ * same entry, and a newer entry for that file has a newer time. Nothing here relies on the page being ordered by time.
+ */
+const wasApplied = (change: DriveChange, applied: Applied | undefined) => applied?.[changeKey(change)] === change.time;
 
-const withApplied = (applied: Applied | undefined, change: DriveChange): Applied =>
-  applied && Date.parse(applied.time) === Date.parse(change.time) ? { time: applied.time, ids: [...applied.ids, changeKey(change)] } : { time: change.time, ids: [changeKey(change)] };
+const withApplied = (applied: Applied | undefined, change: DriveChange): Applied => ({ ...applied, [changeKey(change)]: change.time });
 
 /** One page of the change feed, or one page of a listing a change asked for; a rescan is read before the feed goes on. */
 async function changesStep(run: Run, cursor: CursorIn<"changes">): Promise<Step> {
@@ -378,7 +390,7 @@ async function changesStep(run: Run, cursor: CursorIn<"changes">): Promise<Step>
     const scanned = await scanListing(run, listing, cursor.rescanPageToken, cursor, false);
     const { rescanPageToken: _page, ...atFirstPage } = cursor;
     if (scanned === "deferred") return { stop: { ...cursor, rescan: [listing, ...rest] } };
-    if (scanned === "restart") return { next: { ...atFirstPage, rescan: [listing, ...rest] } };
+    if ("restart" in scanned) return { next: { ...atFirstPage, rescan: [scanned.restart, ...rest] } };
     const rescan = scanned.nextPageToken ? [listing, ...enqueue(scanned.folders, rest)] : enqueue(scanned.folders, rest);
     return { next: { ...atFirstPage, rescan, ...(scanned.nextPageToken ? { rescanPageToken: scanned.nextPageToken } : {}) } };
   }
@@ -387,7 +399,7 @@ async function changesStep(run: Run, cursor: CursorIn<"changes">): Promise<Step>
     throw error;
   });
   if (!page) return { stop: {} };
-  // Drive keeps one entry per file, so fetching this page again can shift entries; the time of the last applied change, not a position, says where to go on.
+  // Drive keeps one entry per file, so fetching this page again can shift entries; the entries applied, not a position, say where to go on.
   const todo = page.changes.filter((change) => !wasApplied(change, cursor.applied));
   const known = await run.ctx.mirror.versions(todo.flatMap((c) => (c.changeType === "file" && c.fileId ? [c.fileId] : [])));
   let rescan = cursor.rescan;
@@ -430,7 +442,7 @@ export async function syncDrive(ctx: DriveContext): Promise<SyncOutcome> {
     progress: itemProgress(saved ? ctx.cursor : {}, ctx.saveCursor),
   };
   const finish = async (cursor: Record<string, unknown>): Promise<SyncOutcome> => {
-    if (cursor.phase === "changes") await retryFailedReads(run, cursor);
+    if (cursor.phase === "changes") await retryQuietly(run, cursor);
     return { cursor, ...run.tally };
   };
 

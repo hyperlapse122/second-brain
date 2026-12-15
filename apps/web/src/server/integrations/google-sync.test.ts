@@ -136,13 +136,15 @@ interface World {
   rejectPageTokens: boolean;
   /** Every files.list answers with this failure. */
   listFailure?: ReturnType<typeof failure>;
+  /** Shared drives the owner can open folders of without being a member: their corpus answers 404, their folders list under `user`. */
+  outsiderOf: Set<string>;
 }
 
 function newWorld(): World {
   const files = new Map<string, Json>();
   const seed = [...fixture<{ files: Json[] }>("files-page-1").files, ...fixture<{ files: Json[] }>("files-page-2").files, ...fixture<Json[]>("folders")];
   for (const file of seed) files.set(file.id as string, file);
-  return { files, hidden: new Set(), pageLimit: 1000, rejectPageTokens: false };
+  return { files, hidden: new Set(), pageLimit: 1000, rejectPageTokens: false, outsiderOf: new Set() };
 }
 
 const DOC = "application/vnd.google-apps.document";
@@ -182,6 +184,7 @@ function drive(pages: Pages, world = newWorld()) {
       if (pages.offline === "list") throw new TypeError("fetch failed");
       listings.push({ q: q.get("q") ?? "", corpora: q.get("corpora"), driveId: q.get("driveId"), pageToken: q.get("pageToken") });
       if (world.listFailure) return Response.json(world.listFailure.__failure__, { status: world.listFailure.status });
+      if (q.get("corpora") === "drive" && world.outsiderOf.has(q.get("driveId")!)) return Response.json(failure(404, "notFound").__failure__, { status: 404 });
       if (q.get("pageToken") && world.rejectPageTokens) return Response.json(failure(400, "invalid", "pageToken").__failure__, { status: 400 });
       return Response.json(partial(listPage(world, q), q.get("fields")));
     }
@@ -232,7 +235,7 @@ function listPage(world: World, q: URLSearchParams) {
     .filter((f) => !parent || (f.parents as string[]).includes(parent))
     .filter((f) => q.get("corpora") !== "drive" || f.driveId === q.get("driveId"))
     // The user's own collection may miss what sits in a shared drive, which only that drive's listing shows.
-    .filter((f) => q.get("corpora") === "drive" || !f.driveId)
+    .filter((f) => q.get("corpora") === "drive" || !f.driveId || world.outsiderOf.has(f.driveId as string))
     .sort((a, b) => String(a.modifiedTime).localeCompare(String(b.modifiedTime)) || String(a.id).localeCompare(String(b.id)));
   const start = Number((q.get("pageToken") ?? "p0").slice(1));
   const size = Math.min(Number(q.get("pageSize")), world.pageLimit);
@@ -666,6 +669,24 @@ describe("a selected folder inside a shared drive", () => {
     expect(lookups).toEqual([FOLDER]);
   });
 
+  it("lists it as the owner's own when the owner may open the folder but is not a member of its drive", async () => {
+    const world = newWorld();
+    seed(world);
+    world.outsiderOf.add(SHARED_DRIVE);
+    const { listings } = drive({ changes: noChanges, exports: { "sd-doc-top-000001": "Top text", "sd-doc-inner-0001": "Inner text" } }, world);
+    const mirror = fakeMirror();
+    const store: Store = { cursor: {} };
+
+    for (let n = 0; store.cursor.phase !== "changes"; n++) {
+      expect(n).toBeLessThan(6);
+      await run(store, mirror, ONLY, { now: NOW + n * 1000 });
+    }
+
+    expect(titles(mirror)).toEqual(["Inner", "Top"]);
+    expect(listings[0]).toMatchObject({ corpora: "drive", driveId: SHARED_DRIVE });
+    expect(listings.slice(1).every((l) => l.corpora === "user")).toBe(true);
+  });
+
   it("lists a folder of that drive that Drive reports as changed through the drive too", async () => {
     const { mirror, store, listings, world } = await imported(
       { "100": { changes: [{ changeType: "file", fileId: INNER, removed: false, time: at(0), file: { id: INNER, name: "Renamed", mimeType: "application/vnd.google-apps.folder", parents: [FOLDER], driveId: SHARED_DRIVE, trashed: false } }], newStartPageToken: "101" } },
@@ -838,7 +859,7 @@ describe("removing many notes", () => {
     withStale(mirror, 20);
 
     expect(await run(store, mirror, SOURCES, { now: NOW + 1000 })).toMatchObject({ removed: 15 });
-    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "100", applied: { time: at(14), ids: ["stale-14"] } });
+    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "100", applied: expect.objectContaining({ "stale-0": at(0), "stale-14": at(14) }) });
     expect(await run(store, mirror, SOURCES, { now: NOW + 2000 })).toMatchObject({ removed: 5 });
     expect(store.cursor).toEqual(followingFrom("101"));
   });
@@ -853,6 +874,21 @@ describe("removing many notes", () => {
 
     // Drive keeps one entry per file: stale-3 changes again, so its old entry goes and a newer one comes last, and every entry after it moves up.
     feed["100"] = { changes: [...first.filter((c) => c.fileId !== "stale-3"), entry("stale-3", 30)], newStartPageToken: "101" };
+    await run(store, mirror, SOURCES, { now: NOW + 2000 });
+
+    expect([...mirror.notes.keys()].filter((id) => id.startsWith("stale-"))).toEqual([]);
+    expect(store.cursor).toEqual(followingFrom("101"));
+  });
+});
+
+describe("a change page out of time order", () => {
+  it("applies an entry whose time is older than one already applied on the page", async () => {
+    // Drive does not promise a page is ordered by time; stale-15 was logged late, with a time before stale-14's.
+    const page = Array.from({ length: 20 }, (_, i) => ({ changeType: "file", fileId: `stale-${i}`, removed: true, time: at(i === 15 ? 1 : i) }));
+    const { mirror, store } = await imported({ "100": { changes: page, newStartPageToken: "101" } });
+    withStale(mirror, 20);
+
+    await run(store, mirror, SOURCES, { now: NOW + 1000 });
     await run(store, mirror, SOURCES, { now: NOW + 2000 });
 
     expect([...mirror.notes.keys()].filter((id) => id.startsWith("stale-"))).toEqual([]);
@@ -903,7 +939,7 @@ describe("walking a file's folders", () => {
     expect(first.removed).toBe(0);
     expect(mirror.notes.has("pdf-contract-0000")).toBe(true);
     expect(lookups).toHaveLength(100);
-    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "100", applied: { time: at(49), ids: ["noise-49"] } });
+    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "100", applied: expect.objectContaining({ "noise-0": at(0), "noise-49": at(49) }) });
 
     await run(store, mirror, ROOT_ONLY, { now: NOW + 2000 });
 
@@ -1049,6 +1085,41 @@ describe("a file that cannot be read", () => {
       expect(await run(store, mirror, SOURCES, { now: NOW + 120_000 })).toMatchObject({ removed: 1 });
       expect(mirror.notes.has("doc-vanished-0000")).toBe(false);
       expect(state.reads).toEqual([]);
+    });
+
+    it("keeps the feed's work and stays healthy when Drive fails during a retry", async () => {
+      const { world, mirror, store } = await failedRoadmap();
+      drive({ changes: noChanges, exports: { ...exports, [ROADMAP]: THROTTLED } }, world);
+
+      const outcome = await run(store, mirror, SOURCES, { now: NOW + 60_000 });
+
+      expect(outcome.cursor).toMatchObject({ phase: "changes" });
+      expect(mirror.notes.get(ROADMAP)!.version).toMatch(/^failed:1:/);
+    });
+
+    it("sends a failed read Drive cannot settle to the back of the line, so the others still get their turn", async () => {
+      const world = newWorld();
+      world.files.clear();
+      const mirror = fakeMirror();
+      const ids = Array.from({ length: 12 }, (_, i) => `shared-doc-${String(i).padStart(4, "0")}`);
+      for (const [i, id] of ids.entries()) {
+        if (i >= 10) addFile(world, sharedDoc(id));
+        mirror.notes.set(id, { externalId: id, version: `failed:1:${i >= 10 ? versionOf(world.files.get(id) as never) : "v"}`, title: id, content: "", checkedAt: NOW - 1000 + i });
+      }
+      const state = drive({ changes: noChanges, exports: {} }, world);
+      // The first ten answer a 400 to every lookup: Drive cannot say whether they are still there.
+      const realFetch = globalThis.fetch;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const id = /\/drive\/v3\/files\/([^/?]+)$/.exec(new URL(String(input)).pathname)?.[1];
+        if (id && ids.slice(0, 10).includes(id)) return Response.json(failure(400, "badRequest").__failure__, { status: 400 });
+        return realFetch(input, init);
+      });
+      const store: Store = { cursor: await savedCursor([{ kind: "shared" }], { phase: "changes", pageToken: "100", rescan: [], lastFullImportAt: NOW }) };
+
+      await run(store, mirror, [{ kind: "shared" }], { now: NOW + 1000 });
+      await run(store, mirror, [{ kind: "shared" }], { now: NOW + 2000 });
+
+      expect(state.reads.sort()).toEqual(ids.slice(10));
     });
 
     it("spends no more than the run's reads on retries, and the rest wait for the next run", async () => {

@@ -73,10 +73,12 @@ Building a Second Brain method:
     the front of the queue, so a folder's tree is read depth first. A folder listing carries the shared drive its
     folder sits in (`driveId`, or `null` for one outside any shared drive) and uses `corpora=drive` with that
     `driveId` when there is one, `corpora=user` otherwise, because `corpora=user` may miss files in a shared drive.
-    Folders met inside a listing inherit the file's `driveId`, and a selected folder is asked once with
+    Folders met inside a listing inherit the file's `driveId` (or `null` under a folder listed as the owner's own), and
+    a folder whose drive listing answers 404 on its first page, as it does for an owner who may open the folder without
+    being a member of its drive, is listed again under `corpora=user`. A selected folder is asked once with
     `files.get(fields=id,driveId)` as its listing starts, with the answer kept in the queue entry. No listing uses `corpora=allDrives`, so Drive never
-    reports `incompleteSearch`. Listings are ordered by `modifiedTime` ascending: Drive documents `modifiedTime` (or `modifiedTime desc`) as the cheap
-    sort on large collections (`createdTime` is the one it says to avoid), and ascending keeps an edit made during a
+    reports `incompleteSearch`. Listings are ordered by `modifiedTime` ascending: for large collections Drive recommends `modifiedTime desc` and
+    warns against `createdTime`, and ascending is used anyway because it keeps an edit made during a
     listing from hiding behind a page boundary. A listing page the sync stops in is saved with its
     page token; a token Drive rejects makes that one listing start again from its first page. When the queue is empty,
     `sweep` takes each note no listing marked seen, asks Drive for its file (`files.get`), and removes the note only if
@@ -85,8 +87,9 @@ Building a Second Brain method:
     `supportsAllDrives`, `includeItemsFromAllDrives`, and a `fields` mask that names `driveId` and `time`) from the token
     taken before the import and keeps `newStartPageToken`. A file change is applied directly: the file is mirrored when a selector matches it (a `folder`
     selector walks `parents`, at most 100 folder lookups per run; a file the walk cannot place yet waits for the next
-    run, and the cursor remembers the `time` of the last change it applied and the files applied at that time, so a page
-    Drive reorders meanwhile, because it keeps one entry per file, skips only the entries that were done) and its note
+    run, and the cursor remembers each change it applied on the page by file and entry `time`, so a page Drive reorders
+    meanwhile, because it keeps one entry per file, skips only the entries that were done, with no reliance on the page
+    being ordered by time) and its note
     is removed otherwise. A file's own
     add or edit gives its folder no change, but a folder's own entry changes when it is created, renamed, moved,
     starred, shared, or first opened. So a change to a folder that is a selected folder or sits under one adds a
@@ -114,7 +117,8 @@ Building a Second Brain method:
     follows the same cadence plus the time to list its tree. A folder moved out of a selection, a deselected source,
     and a file whose change Drive never sent keep their notes until the next import ends (at most a week, plus the
     runs the import and its sweep take; changing the selectors starts the import at once). A failed read is retried on
-    any run in the `changes` phase that has reads left after the feed is drained or stopped: it looks up to that many
+    any run in the `changes` phase that has reads left after the feed is drained or stopped (a Drive failure during a
+    retry ends the retries, never the run, and a note whose file Drive cannot settle goes to the back of the line): it looks up to that many
     notes stored under a `failed:` version (least recently tried first, one query), asks Drive for each file, removes
     the note of a file that is gone, trashed, or no longer selected (within the removal cap), and reads the others
     again. A file whose read failed in the same run waits for the next. During an import, a failed read waits for the
