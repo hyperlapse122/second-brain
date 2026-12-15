@@ -18,8 +18,8 @@ export function isAutomatedMail(headers: readonly MailHeader[], fromAddress: str
   return Boolean(local && AUTOMATED_LOCAL_PART.test(local));
 }
 
-const ANCHOR = /<a\s(?:[^>]*?\s)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi;
-const decodeAmp = (s: string) => s.replace(/&(?:amp|#38|#x26);/gi, "&");
+const ANCHOR = /<a\s(?:[^>]*?\s)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>((?:(?!<a[\s>])[\s\S])*?)<\/a>/gi;
+const decodeAmp = (s: string) => s.replace(/&(?:amp|#0*38|#x0*26);/gi, "&");
 
 /** The address a Defender Safe Links wrapper points at, so readers see the real host. Any other URL is returned as it is. */
 function unwrapSafeLink(href: string): string {

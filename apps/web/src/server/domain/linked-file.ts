@@ -19,7 +19,7 @@ function linksIn(text: string): string[] {
   return [...text.matchAll(URL_PATTERN)].map((m) => trimLink(m[0]));
 }
 
-const trimLink = (link: string) => link.replace(/[)\].>.,]+$/, "");
+const trimLink = (link: string) => link.replace(/[)\].>,]+$/, "");
 
 /** Decoded, so two spellings of one link compare equal. */
 function normalizeLink(link: string): string {

@@ -53,8 +53,15 @@ describe("htmlToText", () => {
     expect(htmlToText(`<a data-href="https://tracker.example/x" href="${SHARE}">budget.docx</a>`)).toBe(`budget.docx (${SHARE})`);
   });
 
-  it("decodes a numeric ampersand inside a link", () => {
-    expect(htmlToText(`<a href="${SHARE.replace("&", "&#38;")}">budget.docx</a>`)).toBe(`budget.docx (${SHARE})`);
+  it.each(["&#38;", "&#038;", "&#x26;"])("decodes %s inside a link", (amp) => {
+    expect(htmlToText(`<a href="${SHARE.replace("&", amp)}">budget.docx</a>`)).toBe(`budget.docx (${SHARE})`);
+  });
+
+  it("reads a body full of unclosed links in linear time", () => {
+    const html = `<a href="${SHARE}">x `.repeat(4000) + `<a href=${SHARE}>y `.repeat(4000);
+    const started = performance.now();
+    htmlToText(html);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it.each(["mailto:ann@example.com", "tel:+8210", "javascript:void(0)", "#top"])("does not add %s", (href) => {

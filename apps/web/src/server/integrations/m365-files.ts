@@ -9,6 +9,7 @@ import { coversScopes, FILE_SCOPE } from "./m365-auth.ts";
 import { openM365Session } from "./m365-session.ts";
 
 const NO_FILE_ACCESS = "this Microsoft 365 sign-in has not been granted file access; sign in again to allow it";
+const NOT_FOUND = "the file was not found, or this Microsoft 365 account cannot open it";
 const CANNOT_OPEN = "this Microsoft 365 account cannot open that file, for example because it belongs to another organization or was not shared with it";
 
 /** A linked file as a reader gets it, or the reason it was not read. */
@@ -63,12 +64,12 @@ export async function readDriveFile(url: string, reader: FileReader): Promise<Li
 async function fetchDriveFile(url: string, { graph, converter, mip }: FileReader): Promise<LinkedFileResult> {
   const item = `${GRAPH}/shares/${shareToken(url)}/driveItem`;
   const meta = await graph.json<DriveItem>(`${item}?$select=name,size,file`);
-  if (!meta) return { state: "unavailable", reason: "the file was not found, or this Microsoft 365 account cannot open it" };
+  if (!meta) return { state: "unavailable", reason: NOT_FOUND };
   if (!meta.file) return { state: "unavailable", reason: "the link is a folder, not a file" };
   if ((meta.size ?? 0) > MAX_ATTACHMENT_BYTES) return { state: "unavailable", reason: `${meta.name}: ${TOO_LARGE}` };
   const response = await graph.call(`${item}/content`);
   const bytes = response && (await readCapped(response, MAX_ATTACHMENT_BYTES));
-  if (!bytes) return { state: "unavailable", reason: response ? `${meta.name}: ${TOO_LARGE}` : "the file was not found, or this Microsoft 365 account cannot open it" };
+  if (!bytes) return { state: "unavailable", reason: response ? `${meta.name}: ${TOO_LARGE}` : NOT_FOUND };
   const [outcome] = await readAttachments([{ name: meta.name, mimeType: meta.file.mimeType ?? "application/octet-stream", bytes }], { converter, mip });
   if (outcome?.kind !== "text") return { state: "unavailable", reason: `${meta.name}: ${outcome?.kind === "skipped" ? outcome.note : "could not be read as text"}` };
   return { state: "found", name: meta.name, text: outcome.markdown };
