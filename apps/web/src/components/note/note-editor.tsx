@@ -2,8 +2,11 @@ import { useForm } from "@tanstack/react-form";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { RefreshCwIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AiEditBox } from "@/components/ai-edit-box";
+import { MentionMenu } from "@/components/mention/mention-menu";
+import { useMention } from "@/components/mention/use-mention";
+import { useMentionNotes } from "@/components/mention/use-mention-notes";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -11,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { mentionLink } from "@/lib/mention";
 import { invalidateNotes, noteQuery } from "@/lib/queries";
 import type { getNoteFn } from "@/server/fns/notes";
 import { updateNoteFn } from "@/server/fns/notes";
@@ -23,6 +27,51 @@ const valuesOf = (note: EditableNote) => ({
   summary: note.summary,
   highlights: note.highlights.join("\n"),
 });
+
+/** The body field. A note picked from the `@` menu goes in as a link, and saving the note turns that link into a relation. */
+function BodyTextarea({
+  id,
+  noteId,
+  value,
+  onValueChange,
+  onBlur,
+  invalid,
+}: {
+  id: string;
+  noteId: string;
+  value: string;
+  onValueChange: (value: string) => void;
+  onBlur: () => void;
+  invalid: boolean;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  const notes = useMentionNotes({ exclude: noteId });
+  const mention = useMention({
+    inputRef: ref,
+    items: notes.items,
+    pending: notes.pending,
+    onValueChange,
+    onPick: mentionLink,
+    onQueryChange: notes.onQueryChange,
+  });
+  return (
+    <div className="relative">
+      <Textarea
+        id={id}
+        ref={ref}
+        value={value}
+        {...mention.inputProps}
+        onBlur={() => {
+          mention.inputProps.onBlur();
+          onBlur();
+        }}
+        aria-invalid={invalid || undefined}
+        className="field-sizing-content min-h-64 font-mono text-[0.8125rem] leading-relaxed"
+      />
+      <MentionMenu mention={mention} />
+    </div>
+  );
+}
 
 const isConflict = (error: Error) => /changed since you opened it/i.test(error.message);
 
@@ -198,13 +247,13 @@ export function NoteEditor({ note, onDone }: { note: EditableNote; onDone: () =>
           {(field) => (
             <Field data-invalid={field.state.meta.errors.length > 0 || undefined}>
               <FieldLabel htmlFor={field.name}>본문</FieldLabel>
-              <Textarea
+              <BodyTextarea
                 id={field.name}
+                noteId={note.id}
                 value={field.state.value}
-                onChange={(e) => field.handleChange(e.target.value)}
+                onValueChange={field.handleChange}
                 onBlur={field.handleBlur}
-                aria-invalid={field.state.meta.errors.length > 0 || undefined}
-                className="field-sizing-content min-h-64 font-mono text-[0.8125rem] leading-relaxed"
+                invalid={field.state.meta.errors.length > 0}
               />
               {field.state.meta.errors.length > 0 ? <FieldError>{String(field.state.meta.errors[0])}</FieldError> : null}
             </Field>
