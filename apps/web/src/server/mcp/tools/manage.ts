@@ -190,17 +190,19 @@ export function registerManageTools({ access, tool }: ToolContext): void {
     "get_inbound_email",
     {
       title: "Inbound email settings",
-      description: "Show the address that turns emailed messages into notes, which senders may use it (exact addresses or @domains; an empty list accepts nothing), and where those notes land. Owner-only.",
-      input: z.object({}),
+      description:
+        "Show the address that turns emailed messages into notes and, per workspace, which senders it accepts (exact addresses or @domains) and the container their notes land in. A sender's mail goes to the workspace that lists it; an exact address beats an @domain. An archived workspace keeps its entries and refuses their mail. Mail from a sender no workspace lists is rejected. Omit workspace to see every workspace that accepts mail. Owner-only.",
+      input: z.object({ workspace: z.string().optional().describe("Workspace slug or id.") }),
       manage: true,
     },
-    async () => {
+    async (a) => {
       const { env } = await import("cloudflare:workers");
-      const { getInboundSettings } = await import("../../integrations/settings.ts");
-      const s = await getInboundSettings(access);
+      const { getInboundSettings, listInboundRoutes } = await import("../../integrations/settings.ts");
+      const routes = a.workspace ? [await getInboundSettings(access, a.workspace)] : await listInboundRoutes(access);
+      const lines = routes.map((r) => `${r.workspaceId} / ${r.containerId ?? "Inbox"}${r.archived ? " (archived: takes no mail)" : ""}: ${r.allow.join(", ") || "(none)"}`);
       return {
-        text: [`address: ${env.INBOUND_EMAIL ?? "(not configured)"}`, `allowed senders: ${s.allow.join(", ") || "(none; all mail is rejected)"}`, `lands in: ${s.workspaceId ?? "default workspace"} / ${s.containerId ?? "Inbox"}`].join("\n"),
-        data: { address: env.INBOUND_EMAIL ?? null, ...s },
+        text: [`address: ${env.INBOUND_EMAIL ?? "(not configured)"}`, ...(lines.length ? lines : ["no workspace accepts mail; all mail is rejected"])].join("\n"),
+        data: { address: env.INBOUND_EMAIL ?? null, routes },
       };
     },
   );
@@ -209,10 +211,11 @@ export function registerManageTools({ access, tool }: ToolContext): void {
     "set_inbound_email",
     {
       title: "Set inbound email settings",
-      description: "Replace the inbound-email allowlist and destination. Owner-only. allow is the full new list of sender addresses or @domains (empty rejects everything). workspace and container choose where mailed notes land; omit them for the default workspace and its Inbox. Read the current values with get_inbound_email first.",
+      description:
+        "Replace one workspace's inbound-email allowlist and container. Owner-only. allow is the full new list of sender addresses or @domains for that workspace (empty stops it accepting mail). An entry already listed by another workspace is refused. container is where its mailed notes land; omit it for the Inbox. Read the current values with get_inbound_email first.",
       input: z.object({
+        workspace: z.string().min(1).describe("Workspace slug or id."),
         allow: z.array(z.string()).max(50),
-        workspace: z.string().optional().describe("Workspace slug or id."),
         container: z.string().optional().describe("Container id or name inside that workspace."),
       }),
       manage: true,
@@ -222,7 +225,7 @@ export function registerManageTools({ access, tool }: ToolContext): void {
     async (a) => {
       const { saveInboundSettings } = await import("../../integrations/settings.ts");
       const s = await saveInboundSettings(access, a);
-      return { text: `Saved. ${s.allow.length} allowed sender(s); notes land in ${s.workspaceId ?? "the default workspace"}/${s.containerId ?? "Inbox"}.`, data: s };
+      return { text: `Saved. ${s.allow.length} allowed sender(s) for ${s.workspaceId}; notes land in ${s.containerId ?? "Inbox"}.`, data: s };
     },
   );
 

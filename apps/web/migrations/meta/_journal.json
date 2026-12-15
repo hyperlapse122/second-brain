@@ -99,6 +99,13 @@
       "when": 1797263142479,
       "tag": "0013_jazzy_pete_wisdom",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797300283227,
+      "tag": "0014_inbound_email_per_workspace",
+      "breakpoints": true
     }
   ]
 }

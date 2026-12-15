@@ -84,9 +84,16 @@ function proves(r: MethodResult, fromDomain: string): boolean {
   }
 }
 
-export function senderAllowed(allow: readonly string[], sender: string): boolean {
+/**
+ * Picks the route whose allowlist names the sender. An exact address beats a `@domain` entry, so one workspace can take
+ * `me@company.com` while another takes the rest of `@company.com`. Saving keeps each entry in one route, so the match is unique.
+ */
+export function routeFor<R extends { allow: readonly string[] }>(routes: readonly R[], sender: string): R | null {
   const address = sender.trim().toLowerCase();
-  return allow.some((entry) => (entry.startsWith("@") ? address.endsWith(entry) : address === entry));
+  const at = address.lastIndexOf("@");
+  if (at <= 0) return null;
+  const domain = address.slice(at);
+  return routes.find((r) => r.allow.includes(address)) ?? routes.find((r) => r.allow.includes(domain)) ?? null;
 }
 
 export function senderAuthenticated(headers: readonly MailHeader[], from: string): boolean {
@@ -97,8 +104,16 @@ export function senderAuthenticated(headers: readonly MailHeader[], from: string
   return parsed.results.some((r) => proves(r, fromDomain));
 }
 
-export function rejectReason(headers: readonly MailHeader[], from: string, allow: readonly string[]): string | null {
-  if (!from || !senderAllowed(allow, from)) return "Sender not allowed";
-  if (!senderAuthenticated(headers, from)) return "Sender authentication failed";
-  return null;
+export type MailDecision<R> = { route: R } | { reject: string };
+
+/** An archived route still owns its entries, so its senders are refused rather than falling through to a domain entry elsewhere. */
+export function routeMail<R extends { allow: readonly string[]; archived?: boolean }>(
+  headers: readonly MailHeader[],
+  from: string,
+  routes: readonly R[],
+): MailDecision<R> {
+  const route = from ? routeFor(routes, from) : null;
+  if (!route || route.archived) return { reject: "Sender not allowed" };
+  if (!senderAuthenticated(headers, from)) return { reject: "Sender authentication failed" };
+  return { route };
 }

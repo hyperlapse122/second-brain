@@ -8,8 +8,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { workspacesQuery } from "@/lib/queries";
-import { nativeSelectClass } from "@/components/integrations/target-select";
 import { createMcpServerFn, deleteMcpServerFn, getToolsStatusFn, inspectMcpServerFn, startMcpLoginFn, updateMcpServerFn } from "@/server/fns/tools";
+
+const nativeSelectClass =
+  "h-8 w-full rounded-lg border border-input bg-transparent px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30";
 
 const TOOLS_KEY = ["tools-status"] as const;
 
