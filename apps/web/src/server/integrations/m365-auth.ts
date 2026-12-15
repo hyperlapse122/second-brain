@@ -46,16 +46,23 @@ export type M365Secret = z.infer<typeof m365SecretSchema>;
 export const parseM365Secret = (plain: string): M365Secret => (plain ? m365SecretSchema.parse(JSON.parse(plain)) : {});
 export const serializeM365Secret = (secret: M365Secret): string => JSON.stringify(secret);
 
-/** The Graph permissions every Microsoft source on the row needs: the mailbox and the Teams chats. */
+/** The Graph permissions every login has: the mailbox and the Teams chats. A refresh requires exactly these. */
 const GRAPH_SCOPES = "User.Read Mail.Read Chat.Read";
 
 /**
- * One authorize request asks consent for everything the row reads: Graph (mail and chats), Azure RMS, and the MIP sync
- * service.
+ * Read access to the Outlook calendar. Only the authorize consent asks for it: a login from before it existed keeps
+ * syncing mail and chats without it, and the calendar part tells the owner to sign in again. Entra v2 Graph access
+ * tokens carry every Graph scope the account consented to, so a consented login reads the calendar with no change here.
+ */
+const CALENDAR_SCOPE = "Calendars.Read";
+
+/**
+ * One authorize request asks consent for everything the row reads: Graph (mail, chats, and the calendar), Azure RMS,
+ * and the MIP sync service.
  */
 export const M365_SCOPES = {
   /** What the authorize request asks consent for. */
-  login: `openid profile offline_access ${GRAPH_SCOPES} https://aadrm.com/user_impersonation https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read`,
+  login: `openid profile offline_access ${GRAPH_SCOPES} ${CALENDAR_SCOPE} https://aadrm.com/user_impersonation https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read`,
   /**
    * What the code redemption asks for. Entra refuses a token request whose scopes span several resources, so it names
    * Graph alone; the consent the authorize step granted for other resources stays on the refresh token.

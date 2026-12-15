@@ -5,6 +5,7 @@ import type { SyncContext, SyncOutcome } from "./types.ts";
 
 const chats = vi.hoisted(() => ({ run: async (_ctx: unknown): Promise<SyncOutcome> => ({ cursor: {}, created: 0, updated: 0, removed: 0 }) }));
 vi.mock("./teams.ts", () => ({ syncChats: (ctx: unknown) => chats.run(ctx) }));
+vi.mock("./outlook-calendar.ts", () => ({ syncCalendar: async () => ({ cursor: {}, created: 0, updated: 0, removed: 0 }) }));
 vi.mock("./mail/context.ts", () => ({ mailContext: () => ({}) }));
 
 const { provider } = await import("./m365.ts");
@@ -54,12 +55,12 @@ describe("one Microsoft 365 sign-in feeding mail and Teams chats", () => {
     const { sources, outcome } = run(store);
 
     expect(await outcome).toEqual({
-      cursor: { mail: { since: "2026-12-01T00:00:00Z", atSince: [], ids: "immutable" }, chat: { since: "2026-12-01T00:00:00.000Z", chats: {} } },
+      cursor: { mail: { since: "2026-12-01T00:00:00Z", atSince: [], ids: "immutable" }, chat: { since: "2026-12-01T00:00:00.000Z", chats: {} }, calendar: {} },
       created: 2,
       updated: 1,
       removed: 0,
     });
-    expect(sources).toEqual(["m365", "teams"]);
+    expect(sources).toEqual(["m365", "teams", "outlook-calendar"]);
     expect(seen).toEqual({ cursor: { since: "2026-11-30T00:00:00.000Z", chats: {} }, source: "teams" });
   });
 

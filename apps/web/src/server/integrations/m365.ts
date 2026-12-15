@@ -21,6 +21,7 @@ import {
   type GraphMessage,
   type GraphPage,
 } from "./m365-graph.ts";
+import { syncCalendar } from "./outlook-calendar.ts";
 import { itemProgress } from "./progress.ts";
 import { syncChats } from "./teams.ts";
 import { MAX_ITEMS_PER_RUN, type MailLocation, type MailPresence, type MailRef, type MailSource, type Provider, type SourceContext, type SyncContext, type SyncOutcome } from "./types.ts";
@@ -127,11 +128,12 @@ export async function syncMail(ctx: SyncContext): Promise<SyncOutcome> {
 
 /**
  * What one Microsoft sign-in feeds. Each part keeps its own cursor under its key and writes notes under its own
- * `source`, so mail notes stay `m365` and chat notes stay `teams`.
+ * `source`, so mail notes stay `m365`, chat notes stay `teams`, and calendar notes stay `outlook-calendar`.
  */
 const PARTS = [
   { key: "mail", source: "m365", sync: syncMail },
   { key: "chat", source: "teams", sync: syncChats },
+  { key: "calendar", source: "outlook-calendar", sync: syncCalendar },
 ] as const;
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

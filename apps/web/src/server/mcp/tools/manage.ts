@@ -71,7 +71,7 @@ export function registerManageTools({ access, tool }: ToolContext): void {
     "list_integrations",
     {
       title: "List integrations",
-      description: "List connected external sources (Notion, iCal feeds, IMAP mailboxes, and Microsoft 365 sign-ins that mirror Outlook mail and Teams chats) that mirror into notes: provider, target workspace, status, last sync, and last error. Owner-only. Credentials are never returned.",
+      description: "List connected external sources (Notion, iCal feeds, IMAP mailboxes, and Microsoft 365 sign-ins that mirror Outlook mail, Teams chats, and calendar events) that mirror into notes: provider, target workspace, status, last sync, and last error. Owner-only. Credentials are never returned.",
       input: z.object({}),
       manage: true,
     },
@@ -88,7 +88,7 @@ export function registerManageTools({ access, tool }: ToolContext): void {
     {
       title: "Connect an integration",
       description:
-        "Connect an external source that mirrors into notes of one workspace: notion (secret = integration token), ical (secret = the feed URL), imap (secret = the mailbox password; config needs host, port, username), or m365 (Microsoft 365: one sign-in mirrors Outlook mail and Teams chats, one note per chat per day; no secret, config needs tenantId and clientId; the row starts as signin and the owner presses 로그인 in the dashboard). Owner-only. The credential is passed in this tool call's arguments, so it appears in the conversation transcript; only call this when the user has chosen to hand it over. The credential is validated against the live service before saving. Run sync_integration afterward for a first import (m365: after the owner signs in).",
+        "Connect an external source that mirrors into notes of one workspace: notion (secret = integration token), ical (secret = the feed URL), imap (secret = the mailbox password; config needs host, port, username), or m365 (Microsoft 365: one sign-in mirrors Outlook mail, Teams chats (one note per chat per day), and calendar events; no secret, config needs tenantId and clientId; the row starts as signin and the owner presses 로그인 in the dashboard). Owner-only. The credential is passed in this tool call's arguments, so it appears in the conversation transcript; only call this when the user has chosen to hand it over. The credential is validated against the live service before saving. Run sync_integration afterward for a first import (m365: after the owner signs in).",
       input: z.object({
         provider: z.enum(INTEGRATION_PROVIDERS),
         name: z.string().trim().max(80).default("").describe("Display name; empty uses the account label."),
