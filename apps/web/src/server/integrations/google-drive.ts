@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { GoogleTokens } from "./google-auth.ts";
-import { SigninRequiredError } from "./oauth.ts";
-import { timeoutSignal } from "./types.ts";
+import { bearerCall } from "./oauth.ts";
 
 export const DRIVE_API = "https://www.googleapis.com/drive/v3";
 export const FOLDER_MIME = "application/vnd.google-apps.folder";
@@ -62,49 +61,41 @@ async function driveError(response: Response): Promise<DriveError> {
 export class DriveClient {
   constructor(private readonly tokens: Pick<GoogleTokens, "access">) {}
 
-  /** One Drive call; a 401 means the access token went stale early, so it refreshes once and tries again. Null on 404. */
-  async call(path: string, params: Record<string, string | boolean | undefined> = {}): Promise<Response | null> {
+  private url(path: string, params: Record<string, string | boolean | undefined>): URL {
     const url = new URL(`${DRIVE_API}${path}`);
     for (const [key, value] of Object.entries(params)) if (value !== undefined) url.searchParams.set(key, String(value));
-    const send = async (force: boolean) => fetch(url, { headers: { authorization: `Bearer ${await this.tokens.access(force)}` }, signal: timeoutSignal() });
-    let response = await send(false);
-    if (response.status === 401) {
-      await response.body?.cancel();
-      response = await send(true);
-      if (response.status === 401) throw new SigninRequiredError("Google이 로그인을 거부했습니다. 설정 → 연결에서 다시 로그인하세요.");
-    }
-    if (response.status === 404) {
-      await response.body?.cancel();
-      return null;
-    }
-    if (!response.ok) throw await driveError(response);
-    return response;
+    return url;
   }
 
-  private async json<T>(path: string, params: Record<string, string | boolean | undefined>, schema: z.ZodType<T>): Promise<T | null> {
-    const response = await this.call(path, params);
-    return response ? schema.parse(await response.json()) : null;
+  /** One Drive call; a 404 is an error. */
+  private call(path: string, params: Record<string, string | boolean | undefined> = {}): Promise<Response> {
+    return bearerCall((force) => this.tokens.access(force), this.url(path, params), {}, { fail: driveError });
+  }
+
+  /** One Drive call for a resource that may be gone: null on 404. */
+  private callOrNull(path: string, params: Record<string, string | boolean | undefined> = {}): Promise<Response | null> {
+    return bearerCall((force) => this.tokens.access(force), this.url(path, params), {}, { fail: driveError, nullOn404: true });
+  }
+
+  private async json<T>(path: string, params: Record<string, string | boolean | undefined>, schema: z.ZodType<T>): Promise<T> {
+    return schema.parse(await (await this.call(path, params)).json());
   }
 
   /** The token that marks "now" in the change feed, taken before an import so nothing that changes during it is missed. */
   async startPageToken(): Promise<string> {
-    const body = await this.json("/changes/startPageToken", { supportsAllDrives: true }, z.object({ startPageToken: z.string() }));
-    if (!body) throw new DriveError("Google Drive has no change feed for this account", 404);
-    return body.startPageToken;
+    return (await this.json("/changes/startPageToken", { supportsAllDrives: true }, z.object({ startPageToken: z.string() }))).startPageToken;
   }
 
   /** One page of files the account can see, in My Drive, Shared with me, and the shared drives it belongs to. */
   async listFiles(query: string, pageToken: string | undefined, pageSize = 100) {
-    return (
-      (await this.json(
-        "/files",
-        { q: query, corpora: "allDrives", includeItemsFromAllDrives: true, supportsAllDrives: true, pageSize: String(pageSize), pageToken, fields: `nextPageToken,files(${FILE_FIELDS})` },
-        filePageSchema,
-      )) ?? { files: [] }
+    return this.json(
+      "/files",
+      { q: query, corpora: "allDrives", includeItemsFromAllDrives: true, supportsAllDrives: true, pageSize: String(pageSize), pageToken, fields: `nextPageToken,files(${FILE_FIELDS})` },
+      filePageSchema,
     );
   }
 
-  async listChanges(pageToken: string, pageSize = 100): Promise<ChangePage | null> {
+  async listChanges(pageToken: string, pageSize = 100): Promise<ChangePage> {
     return this.json(
       "/changes",
       {
@@ -120,17 +111,18 @@ export class DriveClient {
   }
 
   /** A file's metadata, or null when it is gone or not visible. */
-  getFile(id: string, fields = "id,name,parents,driveId,mimeType"): Promise<DriveFile | null> {
-    return this.json(`/files/${encodeURIComponent(id)}`, { supportsAllDrives: true, fields }, driveFileSchema);
+  async getFile(id: string, fields = "id,name,parents,driveId,mimeType"): Promise<DriveFile | null> {
+    const response = await this.callOrNull(`/files/${encodeURIComponent(id)}`, { supportsAllDrives: true, fields });
+    return response ? driveFileSchema.parse(await response.json()) : null;
   }
 
   /** The bytes of a Google-native file in another format. Drive refuses an export above 10 MB. */
   export(id: string, mimeType: string): Promise<Response | null> {
-    return this.call(`/files/${encodeURIComponent(id)}/export`, { mimeType });
+    return this.callOrNull(`/files/${encodeURIComponent(id)}/export`, { mimeType });
   }
 
   /** The stored bytes of a file Drive keeps as it is. */
   media(id: string): Promise<Response | null> {
-    return this.call(`/files/${encodeURIComponent(id)}`, { alt: "media", supportsAllDrives: true });
+    return this.callOrNull(`/files/${encodeURIComponent(id)}`, { alt: "media", supportsAllDrives: true });
   }
 }

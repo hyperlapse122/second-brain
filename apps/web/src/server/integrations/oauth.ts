@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { toBase64Url } from "../lib/crypto.ts";
 import type { PatchSecret } from "./secret.ts";
+import { timeoutSignal } from "./types.ts";
 
 /** Thrown when the owner has to sign in again: no login yet, or the provider refused to refresh it. */
 export class SigninRequiredError extends Error {
@@ -89,4 +90,35 @@ export async function storeRefreshedTokens(input: {
   );
   if (!secret.tokens) throw new SigninRequiredError();
   return { secret, tokens: secret.tokens, issuedHere: secret.tokens.accessToken === next.accessToken };
+}
+
+interface BearerOptions {
+  /** Builds the error for a refused call. */
+  fail(response: Response): Promise<Error>;
+}
+
+/**
+ * One call with a bearer token. A 401 means the access token went stale early, so the token is refreshed once
+ * (`getToken(true)`) and the call repeated; a second 401 asks the owner to sign in again. With `nullOn404` a missing
+ * resource is the answer `null`, not an error. A body the caller will not read is cancelled.
+ */
+export async function bearerCall(getToken: (force: boolean) => Promise<string>, url: string | URL, init: RequestInit, options: BearerOptions & { nullOn404: true }): Promise<Response | null>;
+export async function bearerCall(getToken: (force: boolean) => Promise<string>, url: string | URL, init: RequestInit, options: BearerOptions & { nullOn404?: false }): Promise<Response>;
+export async function bearerCall(getToken: (force: boolean) => Promise<string>, url: string | URL, init: RequestInit, options: BearerOptions & { nullOn404?: boolean }): Promise<Response | null> {
+  const send = async (force: boolean) => fetch(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${await getToken(force)}` }, signal: timeoutSignal() });
+  let response = await send(false);
+  if (response.status === 401) {
+    await response.body?.cancel();
+    response = await send(true);
+    if (response.status === 401) {
+      await response.body?.cancel();
+      throw new SigninRequiredError();
+    }
+  }
+  if (response.status === 404 && options.nullOn404) {
+    await response.body?.cancel();
+    return null;
+  }
+  if (!response.ok) throw await options.fail(response);
+  return response;
 }
