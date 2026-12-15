@@ -3,6 +3,7 @@ import type { ModelMessage } from "@tanstack/ai";
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import {
   CONTAINER_KINDS,
+  DREAM_STATUSES,
   ENRICH_STATES,
   INTEGRATION_PROVIDERS,
   INTEGRATION_STATUSES,
@@ -19,6 +20,7 @@ import {
   type NoteKind,
   type NoteStatus,
 } from "../../shared/enums.ts";
+import type { DreamChange, NoteVersions } from "../../shared/dream.ts";
 
 /**
  * D1 schema. The FTS5 index (`notes_fts`) and its sync triggers live in hand-written SQL in
@@ -159,6 +161,33 @@ export const links = sqliteTable(
     createdAt: timestamp("created_at").notNull().default(now),
   },
   (t) => [primaryKey({ columns: [t.sourceId, t.targetId, t.type] }), index("links_target").on(t.targetId)],
+);
+
+/**
+ * Fixes the nightly dream pass found, waiting for the owner. `key` is unique per workspace, so a rerun, or a pair the
+ * owner dismissed, never makes a second row. `basis` holds the versions the proposal read and `applied` the versions
+ * applying it produced.
+ */
+export const dreamProposals = sqliteTable(
+  "dream_proposals",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id),
+    key: text("key").notNull(),
+    change: text("change", { mode: "json" }).$type<DreamChange>().notNull(),
+    reason: text("reason").notNull(),
+    basis: text("basis", { mode: "json" }).$type<NoteVersions>().notNull().default(sql`'{}'`),
+    applied: text("applied", { mode: "json" }).$type<NoteVersions | null>(),
+    status: text("status", { enum: DREAM_STATUSES }).notNull().default("pending"),
+    createdAt: timestamp("created_at").notNull().default(now),
+    resolvedAt: timestamp("resolved_at"),
+  },
+  (t) => [
+    uniqueIndex("dream_proposals_key").on(t.workspaceId, t.key),
+    index("dream_proposals_status").on(t.workspaceId, t.status, t.createdAt),
+  ],
 );
 
 export const accessTokens = sqliteTable("access_tokens", {
@@ -327,5 +356,6 @@ export type Link = typeof links.$inferSelect;
 export type Integration = typeof integrations.$inferSelect;
 export type McpServer = typeof mcpServers.$inferSelect;
 export type NoteSource = typeof noteSources.$inferSelect;
+export type DreamProposal = typeof dreamProposals.$inferSelect;
 
 export * from "./auth-schema.ts";

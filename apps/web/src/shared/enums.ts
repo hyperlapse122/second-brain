@@ -33,6 +33,9 @@ export const ENRICH_STATES = ["pending", "done", "failed"] as const;
 export const LINK_TYPES = ["relates_to", "supersedes", "duplicate_of", "part_of", "follows", "contradicts"] as const;
 export type LinkType = (typeof LINK_TYPES)[number];
 
+export const DREAM_STATUSES = ["pending", "applied", "dismissed", "reverted", "stale"] as const;
+export type DreamStatus = (typeof DREAM_STATUSES)[number];
+
 export const LINK_PROVENANCES = ["explicit", "inferred"] as const;
 
 export const INTEGRATION_PROVIDERS = ["notion", "ical", "imap", "m365", "google"] as const;
