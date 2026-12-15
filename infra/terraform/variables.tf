@@ -68,3 +68,25 @@ variable "ci_api_token" {
   type        = string
   sensitive   = true
 }
+
+variable "google_client_id" {
+  description = "OAuth client ID (Web application) the Worker signs in to Google Drive, Docs, and Sheets with to sync files. Created in Google Auth Platform; see README."
+  type        = string
+}
+
+variable "google_client_secret" {
+  description = "Secret of google_client_id."
+  type        = string
+  sensitive   = true
+}
+
+variable "google_agent_client_id" {
+  description = "OAuth client ID (Web application, \"Use this client for an AI-powered agent\" on) the Worker signs in to Google Workspace MCP servers with. Google offers no dynamic client registration, and its MCP servers reject clients not marked as agents."
+  type        = string
+}
+
+variable "google_agent_client_secret" {
+  description = "Secret of google_agent_client_id."
+  type        = string
+  sensitive   = true
+}

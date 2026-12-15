@@ -1,5 +1,6 @@
 import { env } from "cloudflare:workers";
 import type {
+  OAuthClientInformationContext,
   OAuthClientMetadata,
   OAuthClientProvider,
   OAuthDiscoveryState,
@@ -36,6 +37,31 @@ const CLIENT = {
   token_endpoint_auth_method: "none",
 } satisfies Partial<OAuthClientMetadata>;
 
+/** The issuer of the authorization server every Google Workspace MCP server names. */
+export const GOOGLE_ISSUER = "https://accounts.google.com";
+
+/**
+ * Google's own MCP servers, such as drivemcp.googleapis.com. Only these get the agent client: any server can name
+ * Google as its authorization server, and one that did would receive the owner's Google token.
+ */
+export function isGoogleWorkspaceServer(serverUrl: string): boolean {
+  const url = URL.parse(serverUrl);
+  return url?.protocol === "https:" && url.hostname.endsWith(".googleapis.com");
+}
+
+/**
+ * Google offers neither dynamic client registration nor CIMD, and its Workspace MCP servers reject a client not marked
+ * "Use this client for an AI-powered agent". So every Google server signs in with the one agent client Terraform deploys.
+ * It carries its issuer, so the SDK never stamps and saves it, and the secret stays out of `oauth_enc`.
+ */
+function googleAgentClient(): StoredOAuthClientInformation {
+  const { GOOGLE_AGENT_CLIENT_ID: client_id, GOOGLE_AGENT_CLIENT_SECRET: client_secret } = env;
+  if (!client_id || !client_secret) {
+    throw new Error("Google MCP servers need the GOOGLE_AGENT_CLIENT_ID and GOOGLE_AGENT_CLIENT_SECRET secrets; see infra/terraform/README.md");
+  }
+  return { client_id, client_secret, issuer: GOOGLE_ISSUER };
+}
+
 /** Everything an OAuth MCP server needs between requests. Stored encrypted in `mcp_servers.oauth_enc`. */
 export interface OAuthState {
   redirectUrl?: string;
@@ -65,6 +91,7 @@ export class StoredOAuthProvider implements OAuthClientProvider {
 
   constructor(
     private readonly serverId: string,
+    private readonly serverUrl: string,
     private data: OAuthState,
     private readonly interactive: boolean,
   ) {}
@@ -116,8 +143,8 @@ export class StoredOAuthProvider implements OAuthClientProvider {
     return value;
   }
 
-  clientInformation() {
-    return this.data.clientInformation;
+  clientInformation(ctx?: OAuthClientInformationContext) {
+    return ctx?.issuer === GOOGLE_ISSUER && isGoogleWorkspaceServer(this.serverUrl) ? googleAgentClient() : this.data.clientInformation;
   }
 
   saveClientInformation(info: StoredOAuthClientInformation) {
@@ -134,6 +161,12 @@ export class StoredOAuthProvider implements OAuthClientProvider {
 
   redirectToAuthorization(url: URL): void {
     if (!this.interactive) throw new Error("The OAuth login expired; sign in again under Settings → 도구");
+    if (url.origin === GOOGLE_ISSUER && isGoogleWorkspaceServer(this.serverUrl)) {
+      // Google issues a refresh token to a web client only on an offline request, and on a repeat sign-in only with
+      // fresh consent. Without one, unattended runs fail an hour after every login.
+      url.searchParams.set("access_type", "offline");
+      url.searchParams.set("prompt", "consent");
+    }
     this.authorizationUrl = url;
   }
 

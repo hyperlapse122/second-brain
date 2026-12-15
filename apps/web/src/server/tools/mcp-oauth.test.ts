@@ -2,7 +2,9 @@ import { createServer } from "node:http";
 import { expect, it, vi } from "vitest";
 import { z } from "zod";
 
-vi.mock("cloudflare:workers", () => ({ env: { ENCRYPTION_KEY: "test-key" } }));
+vi.mock("cloudflare:workers", () => ({
+  env: { ENCRYPTION_KEY: "test-key", GOOGLE_AGENT_CLIENT_ID: "agent.apps.googleusercontent.com", GOOGLE_AGENT_CLIENT_SECRET: "agent-secret" },
+}));
 // One in-memory mcp_servers row. The mock cannot evaluate the compare-and-swap WHERE, so it always applies.
 const row: { id: string; oauthEnc: string | null; oauthState: string | null } = { id: "mcp_1", oauthEnc: null, oauthState: null };
 vi.mock("../db/client.ts", () => ({
@@ -19,7 +21,7 @@ vi.mock("../db/client.ts", () => ({
   }),
 }));
 
-const { clientMetadataDocument, StoredOAuthProvider } = await import("./mcp-oauth.ts");
+const { clientMetadataDocument, GOOGLE_ISSUER, StoredOAuthProvider } = await import("./mcp-oauth.ts");
 const { describeError } = await import("./mcp-servers.ts");
 const { decryptString } = await import("../lib/crypto.ts");
 const { auth } = await import("@modelcontextprotocol/client");
@@ -81,7 +83,7 @@ it("signs in with dynamic client registration, then calls the server and refresh
   const { serverUrl } = server;
 
   // 1. Start login in the dashboard: interactive provider captures the authorization URL.
-  const start = new StoredOAuthProvider("mcp_1", {}, true);
+  const start = new StoredOAuthProvider("mcp_1", server.serverUrl, {}, true);
   await start.prepareLogin("https://brain.test/api/mcp-oauth/callback", undefined);
   expect(await auth(start, { serverUrl })).toBe("REDIRECT");
   const authUrl = start.authorizationUrl!;
@@ -93,7 +95,7 @@ it("signs in with dynamic client registration, then calls the server and refresh
 
   // 2. Callback: a fresh, non-interactive provider built from what was persisted.
   const persisted = async () => JSON.parse(await decryptString("test-key", row.oauthEnc!));
-  const callback = new StoredOAuthProvider("mcp_1", await persisted(), false);
+  const callback = new StoredOAuthProvider("mcp_1", server.serverUrl, await persisted(), false);
   expect(await auth(callback, { serverUrl, authorizationCode: "code-1" })).toBe("AUTHORIZED");
   await callback.invalidateCredentials("verifier");
   const afterLogin = await persisted();
@@ -101,7 +103,7 @@ it("signs in with dynamic client registration, then calls the server and refresh
   expect(afterLogin.codeVerifier).toBeUndefined();
 
   // 3. Runtime: ai-mcp with the stored provider lists and calls tools.
-  const runtime = new StoredOAuthProvider("mcp_1", afterLogin, false);
+  const runtime = new StoredOAuthProvider("mcp_1", server.serverUrl, afterLogin, false);
   const client = await createMCPClient({ transport: { type: "http", url: serverUrl, authProvider: runtime }, clientOptions: { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() } });
   const tools = await client.tools();
   expect(tools.map((t) => t.metadata.mcp.serverToolName)).toEqual(["whoami"]);
@@ -110,7 +112,7 @@ it("signs in with dynamic client registration, then calls the server and refresh
   // 4. Token expires server-side: the next connection refreshes and persists the new token.
   server.grant.valid = "rotated-away";
   server.grant.issued = 1;
-  const later = new StoredOAuthProvider("mcp_1", await persisted(), false);
+  const later = new StoredOAuthProvider("mcp_1", server.serverUrl, await persisted(), false);
   const client2 = await createMCPClient({ transport: { type: "http", url: serverUrl, authProvider: later }, clientOptions: { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() } });
   await client2.close();
   expect((await persisted()).tokens.access_token).toBe("at2");
@@ -120,7 +122,7 @@ it("signs in with dynamic client registration, then calls the server and refresh
   // winner's newer tokens, which this run then adopts and refreshes with instead of failing.
   server.grant.valid = "rotated-away-again";
   const current = await persisted();
-  const loser = new StoredOAuthProvider("mcp_1", { ...current, tokens: { ...current.tokens, access_token: "x", refresh_token: "rt-lost-race" } }, false);
+  const loser = new StoredOAuthProvider("mcp_1", server.serverUrl, { ...current, tokens: { ...current.tokens, access_token: "x", refresh_token: "rt-lost-race" } }, false);
   const client3 = await createMCPClient({ transport: { type: "http", url: serverUrl, authProvider: loser }, clientOptions: { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() } });
   await client3.close();
   expect((await persisted()).tokens.access_token).toBe("at3");
@@ -128,7 +130,7 @@ it("signs in with dynamic client registration, then calls the server and refresh
   // 6. When refresh fails too, an unattended run fails with a sign-in hint and leaves the login state alone.
   server.grant.valid = "gone";
   const latest = await persisted();
-  const stale = new StoredOAuthProvider("mcp_1", { ...latest, tokens: { ...latest.tokens, refresh_token: undefined } }, false);
+  const stale = new StoredOAuthProvider("mcp_1", server.serverUrl, { ...latest, tokens: { ...latest.tokens, refresh_token: undefined } }, false);
   const failure = await createMCPClient({ transport: { type: "http", url: serverUrl, authProvider: stale }, clientOptions: { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() } }).catch((e: unknown) => e);
   expect(describeError(failure)).toMatch(/sign in again/);
   expect(row.oauthState).toBe(state);
@@ -138,7 +140,7 @@ it("signs in with dynamic client registration, then calls the server and refresh
 it("uses the dashboard's client metadata document as the client_id when the server supports CIMD", async () => {
   Object.assign(row, { oauthEnc: null, oauthState: null });
   const server = await oauthServer({ cimd: true });
-  const start = new StoredOAuthProvider("mcp_1", {}, true);
+  const start = new StoredOAuthProvider("mcp_1", server.serverUrl, {}, true);
   await start.prepareLogin("https://brain.test/api/mcp-oauth/callback", undefined);
   expect(await auth(start, { serverUrl: server.serverUrl })).toBe("REDIRECT");
   expect(start.authorizationUrl!.searchParams.get("client_id")).toBe("https://brain.test/api/mcp-oauth/client-metadata");
@@ -146,7 +148,7 @@ it("uses the dashboard's client metadata document as the client_id when the serv
 
   // A plain-http dev origin cannot be fetched by the server, so it still registers.
   Object.assign(row, { oauthEnc: null, oauthState: null });
-  const local = new StoredOAuthProvider("mcp_1", {}, true);
+  const local = new StoredOAuthProvider("mcp_1", server.serverUrl, {}, true);
   await local.prepareLogin("http://localhost:3000/api/mcp-oauth/callback", undefined);
   expect(await auth(local, { serverUrl: server.serverUrl })).toBe("REDIRECT");
   expect(local.authorizationUrl!.searchParams.get("client_id")).toBe("client-1");
@@ -159,4 +161,83 @@ it("publishes a metadata document that names its own URL and the callback", () =
     redirect_uris: ["https://brain.test/api/mcp-oauth/callback"],
     token_endpoint_auth_method: "none",
   });
+});
+
+/** Google's real discovery documents, served for any host: the resource names "https://accounts.google.com/" with a
+ * trailing slash, the issuer has none, and there is no registration endpoint. Token requests land in `tokenRequests`. */
+function googleFetch(tokenRequests: Array<{ authorization: string | null; body: URLSearchParams }>) {
+  const json = (v: unknown) => new Response(JSON.stringify(v), { headers: { "content-type": "application/json" } });
+  return async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.pathname.startsWith("/.well-known/oauth-protected-resource")) {
+      return json({ resource: `${url.origin}/mcp/v1`, authorization_servers: ["https://accounts.google.com/"], scopes_supported: ["https://www.googleapis.com/auth/drive.readonly"] });
+    }
+    if (url.href === "https://accounts.google.com/.well-known/openid-configuration") {
+      return json({
+        issuer: "https://accounts.google.com",
+        authorization_endpoint: "https://accounts.google.com/o/oauth2/v2/auth",
+        token_endpoint: "https://oauth2.googleapis.com/token",
+        jwks_uri: "https://www.googleapis.com/oauth2/v3/certs",
+        subject_types_supported: ["public"],
+        id_token_signing_alg_values_supported: ["RS256"],
+        response_types_supported: ["code"],
+        code_challenge_methods_supported: ["S256"],
+        token_endpoint_auth_methods_supported: ["client_secret_post", "client_secret_basic"],
+      });
+    }
+    if (url.href === "https://oauth2.googleapis.com/token") {
+      const body = new URLSearchParams(String(init?.body));
+      tokenRequests.push({ authorization: new Headers(init?.headers).get("authorization"), body });
+      // Google returns the refresh token only from the code exchange.
+      return body.get("grant_type") === "authorization_code"
+        ? json({ access_token: "at1", refresh_token: "rt1", token_type: "Bearer", expires_in: 3599 })
+        : json({ access_token: "at2", token_type: "Bearer", expires_in: 3599 });
+    }
+    return new Response("", { status: 404 });
+  };
+}
+
+const persistedState = async () => JSON.parse(await decryptString("test-key", row.oauthEnc!));
+const SCOPE = "https://www.googleapis.com/auth/drive.readonly";
+
+it("signs in to a Google Workspace MCP server with the deployed agent client, offline, and never stores its secret", async () => {
+  Object.assign(row, { oauthEnc: null, oauthState: null });
+  const drive = "https://drivemcp.googleapis.com/mcp/v1";
+  const tokenRequests: Array<{ authorization: string | null; body: URLSearchParams }> = [];
+  const fetchFn = googleFetch(tokenRequests);
+
+  const start = new StoredOAuthProvider(row.id, drive, {}, true);
+  await start.prepareLogin("https://brain.example.com/api/mcp-oauth/callback", SCOPE);
+  expect(await auth(start, { serverUrl: drive, fetchFn, scope: SCOPE, forceReauthorization: true })).toBe("REDIRECT");
+  const url = start.authorizationUrl!;
+  expect(url.origin + url.pathname).toBe("https://accounts.google.com/o/oauth2/v2/auth");
+  expect(url.searchParams.get("client_id")).toBe("agent.apps.googleusercontent.com");
+  expect(url.searchParams.get("access_type")).toBe("offline");
+  expect(url.searchParams.get("prompt")).toBe("consent");
+
+  const callback = new StoredOAuthProvider(row.id, drive, await persistedState(), false);
+  expect(await auth(callback, { serverUrl: drive, fetchFn, authorizationCode: "code-1", iss: GOOGLE_ISSUER, scope: SCOPE })).toBe("AUTHORIZED");
+  // An unattended run with a stored refresh token refreshes it.
+  const runtime = new StoredOAuthProvider(row.id, drive, await persistedState(), false);
+  expect(await auth(runtime, { serverUrl: drive, fetchFn })).toBe("AUTHORIZED");
+
+  const basic = `Basic ${btoa("agent.apps.googleusercontent.com:agent-secret")}`;
+  expect(tokenRequests.map((r) => [r.body.get("grant_type"), r.authorization])).toEqual([
+    ["authorization_code", basic],
+    ["refresh_token", basic],
+  ]);
+  const stored = await decryptString("test-key", row.oauthEnc!);
+  expect(stored).not.toContain("agent-secret");
+  expect(JSON.parse(stored).tokens.refresh_token).toBe("rt1");
+});
+
+it("keeps the agent client from a server outside googleapis.com that names Google as its authorization server", async () => {
+  Object.assign(row, { oauthEnc: null, oauthState: null });
+  const imposter = "https://mcp.example.com/mcp/v1";
+  const provider = new StoredOAuthProvider(row.id, imposter, {}, true);
+  await provider.prepareLogin("https://brain.example.com/api/mcp-oauth/callback", SCOPE);
+
+  await expect(auth(provider, { serverUrl: imposter, fetchFn: googleFetch([]), scope: SCOPE })).rejects.toThrow();
+
+  expect(provider.authorizationUrl).toBeNull();
 });

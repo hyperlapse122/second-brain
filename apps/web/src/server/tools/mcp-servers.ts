@@ -7,7 +7,7 @@ import { assertFullAccess, resolveWorkspace, type Access } from "../domain/acces
 import { invalid, notFound } from "../domain/errors.ts";
 import { decryptString, encryptString } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
-import { CLIENT_METADATA_PATH, OAUTH_CALLBACK_PATH, readOAuthState, StoredOAuthProvider } from "./mcp-oauth.ts";
+import { CLIENT_METADATA_PATH, GOOGLE_ISSUER, isGoogleWorkspaceServer, OAUTH_CALLBACK_PATH, readOAuthState, StoredOAuthProvider } from "./mcp-oauth.ts";
 
 const CONNECT_TIMEOUT_MS = 10_000;
 const CALL_TIMEOUT_MS = 30_000;
@@ -61,7 +61,7 @@ async function view(row: McpServer): Promise<McpServerView> {
 
 async function credentials(row: McpServer): Promise<Credentials> {
   if (row.authKind === "headers") return { headers: await readHeaders(row) };
-  return { authProvider: new StoredOAuthProvider(row.id, await readOAuthState(row), false) };
+  return { authProvider: new StoredOAuthProvider(row.id, row.url, await readOAuthState(row), false) };
 }
 
 function parseServerUrl(raw: string): string {
@@ -207,10 +207,11 @@ export async function startMcpLogin(access: Access, id: string, origin: string, 
   assertManage(access);
   const row = await loadServer(id);
   if (row.authKind !== "oauth") throw invalid("This MCP server signs in with headers, not OAuth");
-  const provider = new StoredOAuthProvider(row.id, await readOAuthState(row), true);
+  const state = await readOAuthState(row);
+  const provider = new StoredOAuthProvider(row.id, row.url, state, true);
   const { auth } = await import("@modelcontextprotocol/client");
   try {
-    await provider.prepareLogin(new URL(OAUTH_CALLBACK_PATH, origin).href, scope);
+    await provider.prepareLogin(new URL(OAUTH_CALLBACK_PATH, origin).href, scope ?? (state.scope ? undefined : await googleReadOnlyScope(row.url)));
     // Forced, so 다시 로그인 really asks again (another account, new scopes) instead of quietly refreshing.
     const result = await auth(provider, { serverUrl: row.url, forceReauthorization: true, ...(provider.scope ? { scope: provider.scope } : {}) });
     if (result === "REDIRECT" && provider.authorizationUrl) {
@@ -226,6 +227,19 @@ export async function startMcpLogin(access: Access, id: string, origin: string, 
 }
 
 /**
+ * With no scope named, the SDK asks for every scope a server lists, and a Google Workspace server lists full Drive
+ * access. Ask a Google server for its read-only scopes instead; the brain only reads.
+ */
+async function googleReadOnlyScope(url: string): Promise<string | undefined> {
+  if (!isGoogleWorkspaceServer(url)) return undefined;
+  const { discoverOAuthProtectedResourceMetadata } = await import("@modelcontextprotocol/client");
+  const metadata = await discoverOAuthProtectedResourceMetadata(url).catch(() => undefined);
+  if (!metadata?.authorization_servers?.some((s) => URL.parse(s)?.origin === GOOGLE_ISSUER)) return undefined;
+  const readOnly = metadata.scopes_supported?.filter((s) => s.endsWith(".readonly")) ?? [];
+  return readOnly.length ? readOnly.join(" ") : undefined;
+}
+
+/**
  * The OAuth callback: trades the code for tokens, then lists tools so the read-only ones start allowed.
  * Returns null when the state matches no login in progress (stale, or already used).
  */
@@ -235,7 +249,7 @@ export async function finishMcpLogin(access: Access, input: { state: string; cod
   const row = await db().update(mcpServers).set({ oauthState: null }).where(eq(mcpServers.oauthState, input.state)).returning().get();
   if (!row) return null;
   const state = await readOAuthState(row);
-  const provider = new StoredOAuthProvider(row.id, state, false);
+  const provider = new StoredOAuthProvider(row.id, row.url, state, false);
   const { auth } = await import("@modelcontextprotocol/client");
   try {
     await auth(provider, {

@@ -40,6 +40,10 @@ export default defineConfig({
       ENCRYPTION_KEY: bindings.secret(),
       ANTHROPIC_API_KEY: bindings.secret(),
       VAPID_PRIVATE_KEY: bindings.secret(),
+      GOOGLE_CLIENT_ID: bindings.secret(),
+      GOOGLE_CLIENT_SECRET: bindings.secret(),
+      GOOGLE_AGENT_CLIENT_ID: bindings.secret(),
+      GOOGLE_AGENT_CLIENT_SECRET: bindings.secret(),
     },
     exports: {
       MipDecryptor: exports.durableObject({ storage: "sqlite", container: mip }),
