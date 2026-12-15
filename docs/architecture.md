@@ -44,7 +44,8 @@ Building a Second Brain method:
   - **Calendars.** Reads secret iCal URLs from Google, Outlook, or iCloud.
   - **Email over IMAP.** Logs in with an app password over `cloudflare:sockets`.
   - **Microsoft 365.** One integration per workspace, and one sign-in that feeds every Microsoft source the row
-    reads: Outlook mail and Teams chats. The authorize request asks consent for Graph (`Mail.Read`, `Chat.Read`),
+    reads: Outlook mail, Teams chats, and the Outlook calendar. The authorize request asks consent for Graph (`Mail.Read`,
+    `Chat.Read`, `Calendars.Read`),
     Azure RMS, and the MIP sync service at once. Each source keeps its own cursor under its key (`cursor.mail`,
     `cursor.chat`) and its own policy (`config.mail`, `config.chat`), and writes notes under its own `source` (`m365`
     for mail, `teams` for chats). One run syncs both; a source that fails does not hold back the other, and the run
@@ -75,6 +76,16 @@ Building a Second Brain method:
     a kept day rebuilds it without asking again. A dropped day is not recorded, so each later change to it asks the
     model again and a day that grows meaningful can then be kept. Switching the mode later does not bring dropped days
     back: a skipped day returns only when a message in it changes.
+  - **Outlook calendar (part of Microsoft 365).** Read through the same sign-in with delegated `Calendars.Read` (add it
+    to the Entra app's API permissions). Only the authorize request asks for it, so a login from before it keeps
+    syncing mail and chats, and the calendar part fails the row with a sign-in-again message until the owner consents.
+    Each run reads Graph `calendarView` (recurring events already expanded, immutable ids, UTC times) from two days back
+    to thirty days ahead, the same window as an iCal feed, and writes one `meeting` note per occurrence under source
+    `outlook-calendar` (`outlook:<eventId>|<startMs>`, version `changeKey`). A cancelled occurrence, or a future one
+    that left the window, trashes its note; a window cut short by the page cap removes nothing. The cursor is
+    `cursor.calendar = { syncedAt }`. While the workspace has a live iCal row on an Outlook host, the calendar part
+    fails with a message asking the owner to remove that row, so one event never lands in two notes; removing the iCal
+    row keeps the notes it made.
   - **One mail pipeline.** IMAP and Microsoft 365 both produce raw RFC 822 bytes (Graph `/me/messages/{id}/$value`) and
     share `integrations/mail/`: parse, triage, attachments, summary, note text. `config.mail` holds the `MailPolicy`:
     - **Triage.** `heuristic` skips mail that looks automated. `model` asks a Workers AI Clef decision model
