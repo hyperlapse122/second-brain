@@ -21,7 +21,7 @@ const labelsOf = (groups: ReturnType<typeof groupMentionItems>, kind?: MentionIt
 describe("findMention", () => {
   it("stays closed after a pick whose label holds an @", () => {
     const range = findMention("보기 @메", 5)!;
-    const picked = applyMentionPick("보기 @메", range, mentionLink({ kind: "note", id: "n_0123456789abcdefghjkmn", label: "메일 @김", workspaceId: "ws_a" }));
+    const picked = applyMentionPick("보기 @메", range, mentionLink({ kind: "note", id: "n_0123456789abcdefghjkmn", label: "메일 @김" }));
     expect(findMention(picked.text, picked.caret)).toBeNull();
   });
 
