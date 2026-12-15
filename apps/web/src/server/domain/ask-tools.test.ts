@@ -15,13 +15,14 @@ vi.mock("./links.ts", () => links);
 vi.mock("./recall.ts", () => ({ recall: vi.fn() }));
 
 const { askTools } = await import("./ask-tools.ts");
+const { recall } = await import("./recall.ts");
 
 const owner: Access = { actor: "owner", channel: "web", client: "ask", workspaces: "all", defaultWorkspaceId: "ws_personal", canWrite: true };
 const readOnly: Access = { ...owner, actor: "mcp:x", channel: "mcp", canWrite: false };
 
 /** Runs a tool the way chat() does once the owner approved it. */
-function run(name: string, args: Record<string, unknown>) {
-  const found = askTools(owner, { write: true }).find((t) => t.name === name);
+function run(name: string, args: Record<string, unknown>, workspace?: string) {
+  const found = askTools(owner, { write: true, workspace }).find((t) => t.name === name);
   if (!found?.execute) throw new Error(`no tool ${name}`);
   return (found.execute as (input: unknown) => Promise<unknown>)(args);
 }
@@ -36,6 +37,25 @@ describe("askTools", () => {
     expect(names(owner, false)).toEqual(["recall", "get_note", "read_original_mail", "read_linked_file"]);
     const writes = askTools(owner, { write: true }).filter((t) => !["recall", "get_note", "read_original_mail", "read_linked_file"].includes(t.name));
     expect(writes.every((t) => t.needsApproval)).toBe(true);
+  });
+
+  describe("recall", () => {
+    beforeEach(() => vi.mocked(recall).mockResolvedValue({ hits: [], semantic: true }));
+
+    it("narrows the search to a mentioned container and workspace", async () => {
+      await run("recall", { query: "결정", container: "pj_web", workspace: "work" });
+      expect(recall).toHaveBeenCalledWith(owner, { query: "결정", workspace: "work", container: "pj_web", limit: 8 });
+    });
+
+    it("keeps the page's workspace scope over a mentioned workspace", async () => {
+      await run("recall", { query: "결정", workspace: "personal" }, "work");
+      expect(recall).toHaveBeenCalledWith(owner, expect.objectContaining({ workspace: "work" }));
+    });
+
+    it("searches as before when nothing was mentioned", async () => {
+      await run("recall", { query: "결정" });
+      expect(recall).toHaveBeenCalledWith(owner, { query: "결정", workspace: undefined, container: undefined, limit: 8 });
+    });
   });
 
   it("update_note passes the version the model read, so a stale proposal conflicts", async () => {

@@ -41,9 +41,14 @@ function recallTool(access: Access, workspace?: string, onNote?: (id: string) =>
   return toolDefinition({
     name: "recall",
     description: "Search the owner's notes by meaning and keywords. Returns the best matching notes with ids.",
-    inputSchema: z.object({ query: z.string().min(1).describe("What to look for, in natural language") }),
-  }).server(async ({ query }) => {
-    const result = await recall(access, { query, workspace, limit: 8 });
+    inputSchema: z.object({
+      query: z.string().min(1).describe("What to look for, in natural language"),
+      container: z.string().optional().describe("Container id from a /para/<id> link in the owner's message; searches only that container"),
+      workspace: z.string().optional().describe("Workspace slug from a /?ws=<slug> link in the owner's message; searches only that workspace"),
+    }),
+  }).server(async ({ query, container, workspace: mentioned }) => {
+    // The page's own workspace scope wins over a workspace the owner mentioned.
+    const result = await recall(access, { query, workspace: workspace ?? mentioned, container, limit: 8 });
     return {
       notes: result.hits.map((h) => {
         onNote?.(h.note.id);
