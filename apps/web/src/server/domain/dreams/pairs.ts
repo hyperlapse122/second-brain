@@ -173,8 +173,11 @@ export async function runPairs(activeWorkspaces: ReadonlySet<string>): Promise<P
     for (const candidate of await candidatePairs(activeWorkspaces)) {
       if (run.judged >= MAX_JUDGMENTS || queriesLeft() < QUERY_RESERVE) break;
       const pair = byAge(candidate);
-      let existing = await dreamStatus(pair[0].workspaceId, pairKey(pair[0].id, pair[1].id));
-      if (existing?.status === "pending" && !pair.every((n) => existing!.basis[n.id] === n.version) && (await staleIfPending(existing.id))) existing = undefined;
+      const key = pairKey(pair[0].id, pair[1].id);
+      let existing = await dreamStatus(pair[0].workspaceId, key);
+      if (existing?.status === "pending" && !pair.every((n) => existing!.basis[n.id] === n.version)) {
+        existing = (await staleIfPending(existing.id)) ? undefined : await dreamStatus(pair[0].workspaceId, key);
+      }
       if (existing === undefined) {
         const proposal = proposalOf(...pair, await judge(...pair));
         run.judged++;
