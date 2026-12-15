@@ -15,7 +15,8 @@ vi.mock("../vectors.ts", () => ({ searchVectors: vi.fn(), upsertNoteVectors: vi.
 const { chat } = await import("@tanstack/ai");
 const { runDreams } = await import("./run.ts");
 const { MAX_JUDGMENTS } = await import("./pairs.ts");
-const { resolveDream } = await import("./proposals.ts");
+const { listDreams, resolveDream } = await import("./proposals.ts");
+const { brief } = await import("../brief.ts");
 const { MAX_RETAG_NOTES } = await import("./kinds.ts");
 
 const owner = ownerAccess("web");
@@ -459,5 +460,37 @@ describe("applying and reverting", () => {
       expect((await noteOf("t1")).version).toBe(1);
       await expect(resolveDream(owner, row.id, "apply")).rejects.toThrow("dismissed");
     });
+  });
+});
+
+describe("the queue", () => {
+  it("lists proposals with the titles of the notes they name and how many notes a retag rewrites", async () => {
+    await addNote("n1", { title: "VPN 설정" });
+    await addNote("n2", { title: "VPN 메모", tags: ["x-y"] });
+    await addNote("n3", { tags: ["xy"] });
+    await addLink("n1", "n2");
+    vi.mocked(chat).mockResolvedValue(duplicate);
+    await runDreams();
+
+    const views = await listDreams(owner, { status: "pending" });
+    const byKind = Object.fromEntries(views.map((v) => [v.change.kind, v]));
+    expect(byKind.merge).toMatchObject({ titles: { n1: "VPN 설정", n2: "VPN 메모" }, affected: null });
+    expect(byKind.retag).toMatchObject({ affected: 1 });
+  });
+
+  it("counts only pending proposals in the brief, for the workspaces asked", async () => {
+    await db().insert(workspaces).values({ id: "ws_2", slug: "v", name: "V" });
+    const row = (workspaceId: string, key: string, status: "pending" | "dismissed") => ({
+      id: `dr_${key}`,
+      workspaceId,
+      key,
+      status,
+      reason: "r",
+      change: { kind: "retag" as const, from: ["a"], to: "b" },
+    });
+    await db().insert(dreamProposals).values([row("ws_1", "a", "pending"), row("ws_1", "b", "dismissed"), row("ws_2", "c", "pending")]);
+
+    expect((await brief(owner)).dreams).toEqual({ pending: 2 });
+    expect((await brief(owner, "w")).dreams).toEqual({ pending: 1 });
   });
 });

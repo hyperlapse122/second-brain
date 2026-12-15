@@ -2,6 +2,7 @@ import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, lte } f
 import { db } from "../db/client.ts";
 import { inboxNote, notes, type Note } from "../db/schema.ts";
 import { readScope, type Access } from "./access.ts";
+import { countPendingDreams } from "./dreams/proposals.ts";
 import { listContainers, type ContainerSummary } from "./organize.ts";
 
 const DAY = 86_400_000;
@@ -14,6 +15,7 @@ export interface Brief {
   staleProjects: ContainerSummary[];
   latestReview: Note | null;
   capturedThisWeek: number;
+  dreams: { pending: number };
 }
 
 export async function brief(access: Access, workspace?: string): Promise<Brief> {
@@ -22,7 +24,7 @@ export async function brief(access: Access, workspace?: string): Promise<Brief> 
   const live = and(inArray(notes.workspaceId, scope), isNull(notes.deletedAt));
   const open = and(live, isNotNull(notes.dueAt), isNull(notes.doneAt));
   const inbox = and(live, inboxNote);
-  const [overdue, upcoming, inboxCount, inboxOldest, latestReview, week, projects] = await Promise.all([
+  const [overdue, upcoming, inboxCount, inboxOldest, latestReview, week, projects, pendingDreams] = await Promise.all([
     db().select().from(notes).where(and(open, lt(notes.dueAt, now))).orderBy(asc(notes.dueAt)).limit(20),
     db()
       .select()
@@ -35,6 +37,7 @@ export async function brief(access: Access, workspace?: string): Promise<Brief> 
     db().select().from(notes).where(and(live, eq(notes.kind, "review"))).orderBy(desc(notes.createdAt)).limit(1).get(),
     db().select({ n: count() }).from(notes).where(and(live, gte(notes.createdAt, now - 7 * DAY))).get(),
     listContainers(access, { workspace, kind: "project", status: "active" }),
+    countPendingDreams(scope),
   ]);
   const staleProjects = projects.filter(
     (p) => (p.lastActivityAt ?? p.createdAt) < now - STALE_PROJECT_DAYS * DAY,
@@ -46,5 +49,6 @@ export async function brief(access: Access, workspace?: string): Promise<Brief> 
     staleProjects,
     latestReview: latestReview ?? null,
     capturedThisWeek: week?.n ?? 0,
+    dreams: { pending: pendingDreams },
   };
 }

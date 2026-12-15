@@ -125,5 +125,6 @@ export async function briefView(b: Brief) {
     staleProjects: b.staleProjects.map((p) => ({ id: p.id, name: p.name, lastActivity: iso(p.lastActivityAt) })),
     latestReview: b.latestReview ? byId.get(b.latestReview.id)! : null,
     capturedThisWeek: b.capturedThisWeek,
+    dreams: b.dreams,
   };
 }

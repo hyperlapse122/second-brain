@@ -14,7 +14,7 @@ export function registerOverviewTools({ access, tool }: ToolContext): void {
     {
       title: "Brief",
       description:
-        "What needs attention now: overdue and upcoming tasks, the Inbox backlog, quiet projects, and the latest weekly review. Call it at the start of a work session, or when the user asks what is on their plate.",
+        "What needs attention now: overdue and upcoming tasks, the Inbox backlog, quiet projects, cleanup proposals waiting for approval, and the latest weekly review. Call it at the start of a work session, or when the user asks what is on their plate.",
       input: z.object({ workspace }),
     },
     async (a) => {
@@ -29,6 +29,7 @@ export function registerOverviewTools({ access, tool }: ToolContext): void {
         ...list(b.inbox.oldest),
         `Quiet projects (${b.staleProjects.length}): ${b.staleProjects.map((p) => p.name).join(", ") || "none"}`,
         `Captured in the last 7 days: ${b.capturedThisWeek}`,
+        ...(b.dreams.pending > 0 ? [`Cleanup proposals waiting for the owner: ${b.dreams.pending} (list_proposals)`] : []),
         b.latestReview ? `Latest weekly review: [${b.latestReview.id}] ${b.latestReview.title}` : "No weekly review yet.",
       ].join("\n");
       return {
@@ -39,6 +40,7 @@ export function registerOverviewTools({ access, tool }: ToolContext): void {
           inbox: { count: b.inbox.count },
           staleProjects: b.staleProjects.map((p) => p.name),
           capturedThisWeek: b.capturedThisWeek,
+          dreams: b.dreams,
           latestReview: b.latestReview?.id ?? null,
         },
       };
