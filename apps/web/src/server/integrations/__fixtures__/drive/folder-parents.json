@@ -1,7 +1,0 @@
-{
-  "team-sub-folder-1": { "id": "team-sub-folder-1", "parents": ["team-folder-00001"] },
-  "team-folder-00001": { "id": "team-folder-00001", "parents": ["my-drive-root-0001"] },
-  "shared-root-0001": { "id": "shared-root-0001", "parents": [] },
-  "my-drive-root-0001": { "id": "my-drive-root-0001", "parents": [] },
-  "elsewhere-folder-1": { "id": "elsewhere-folder-1", "parents": ["my-drive-root-0001"] }
-}

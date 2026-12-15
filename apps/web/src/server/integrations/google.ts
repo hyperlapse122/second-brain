@@ -1,52 +1,59 @@
 import { env } from "cloudflare:workers";
 import { z } from "zod";
-import type { DriveSource } from "../../shared/drive.ts";
+import { driveSourceSchema, type DriveSource } from "../../shared/drive.ts";
 import { MAX_CONTENT_CHARS } from "../domain/notes.ts";
 import { toBase64Url } from "../lib/crypto.ts";
 import { googleClient, GoogleTokens } from "./google-auth.ts";
 import { googleConfigSchema, type GoogleConfig } from "./google-config.ts";
 import { driveKind, readDriveContent, type DriveContent, type DriveKind } from "./google-content.ts";
-import { DriveClient, DriveError, FOLDER_MIME, type DriveChange, type DriveFile } from "./google-drive.ts";
+import { DriveClient, DriveError, FILE_FIELDS, FOLDER_MIME, type DriveChange, type DriveFile } from "./google-drive.ts";
+import { Selector } from "./google-selector.ts";
 import type { Mirror, MirrorItem } from "./mirror.ts";
 import { NetworkError, parseOAuthSecret, SigninRequiredError } from "./oauth.ts";
 import { itemProgress } from "./progress.ts";
 import { IDS_PER_QUERY, MAX_ITEMS_PER_RUN, type Provider, type SyncContext, type SyncOutcome } from "./types.ts";
 
 /**
- * What one run may spend. D1 allows 1,000 queries per invocation, shared by every integration the cron runs in it, so
- * the caps below bound a Drive row's worst run (counts from reading the code, not measured):
- * - saving the cursor: 1 per page, plus 2 around each file read (`itemProgress`), so at most 5 + 2 * 10 = 25;
- * - looking up mirrored versions and marking files seen: 2 per page, so at most 10;
- * - reading and writing a note: about 12 queries a file (the lookup, the note and its history, the item row, and the
- *   enrichment that follows), so at most 10 * 12 = 120;
- * - removing a note: about 6 queries, so at most 15 * 6 = 90;
- * - the sync's own bookkeeping around the run: about 5.
- * That is about 250 queries in the worst run; folder lookups and Drive calls are HTTP only and cost none.
+ * Pages of files or changes one run reads before it saves its place and stops; the next run goes on. This and the
+ * caps below (`MAX_REMOVALS_PER_RUN`, `MAX_ITEMS_PER_RUN` reads, `MAX_FOLDER_LOOKUPS_PER_RUN`) are what one run may
+ * spend. D1 allows 1,000 queries per invocation, and the cron runs up to five integrations in one, so they bound a
+ * Drive row's worst run. The counts come from reading the code, not from a measurement:
+ * - the cursor is saved once per page, once at the start of a fresh import, and twice around each file read
+ *   (`itemProgress`): at most 5 + 1 + 2 * 10 = 26;
+ * - each page looks up the mirrored versions once, and an import page also marks its files seen once: at most 5 * 2 = 10;
+ * - a read that writes a note costs about 13 queries (the lookup, the workspace and container, the note, its event or
+ *   history, the item row, and the enrichment that follows): at most 10 * 13 = 130;
+ * - a removal costs about 6 queries, and a sweep also spends 2 on listing its candidates and marking the kept ones
+ *   seen: at most 15 * 6 + 2 = 92;
+ * - the run's own bookkeeping (loading the row, stamping the attempt, rotating a token, saving the outcome): about 8.
+ * That is about 270 queries in the worst run, which an import that ends in its sweep can reach. Drive calls, folder
+ * lookups, and the checks a sweep makes are HTTP and cost no D1 query: at most 1 token refresh, 1 start token, 5
+ * listing pages, 10 reads, 100 folder lookups, and the 15 candidate checks, which is under 135 subrequests.
  */
-/** Pages of files or changes one run reads before it saves its place and stops; the next run goes on. */
 const MAX_PAGES_PER_RUN = 5;
-/** Notes one run removes. A large deselection is spread over runs. */
+/** Notes one run removes or checks for removal. A large deselection is spread over runs. */
 const MAX_REMOVALS_PER_RUN = 15;
-/** Folders one run looks up while walking a file's ancestors. A file whose walk would pass this is not yet known and waits for the next run. */
-const MAX_FOLDER_LOOKUPS_PER_RUN = 100;
 /** Files or changes per page: what one lookup by id can carry under D1's bound-parameter limit. */
 const PAGE_SIZE = IDS_PER_QUERY;
-/** Folders above a file the selector walks before it gives up; Drive has no cycles, so this only bounds a deep tree. */
-const MAX_FOLDER_DEPTH = 30;
+/** How long a listing stays good: a full import starts again after this, which catches what the change feed cannot show (a folder moved out of the selection). */
+const REIMPORT_AFTER_MS = 7 * 86_400_000;
 
 /**
  * Where a Drive sync is. Each place carries a fingerprint of the account and selectors it was made for, so a cursor
  * saved before the owner changed either is not followed. With no usable cursor the sync takes the change feed's
- * current token, then lists every selected file (`import`), then removes the notes the listing no longer showed
- * (`sweep`), then follows the feed from the token it took before listing (`changes`), so a file that changed during the
- * import is applied once the import ends. An import that Drive said was incomplete skips the sweep, since a file it left
- * out would look deselected.
+ * current token, then reads a queue of listings (`import`): one per selector, plus one for every folder a listing
+ * meets, each read page by page. Then it removes the notes no listing showed and Drive no longer backs (`sweep`). Then
+ * it follows the feed from the token it took before listing (`changes`), so a file that changed during the import is
+ * applied once the import ends. A change to a folder the selectors cover adds a listing of that folder to `rescan`,
+ * which is read before more changes are, and a shared drive the row selected does the same. `lastFullImportAt` is when
+ * the last import began; after a week the sync imports again.
  */
 const fingerprint = z.string();
+const listings = z.array(driveSourceSchema);
 const cursorSchema = z.discriminatedUnion("phase", [
-  z.object({ phase: z.literal("import"), fingerprint, startPageToken: z.string(), pageToken: z.string().optional(), startedAt: z.number(), incompleteSearch: z.literal(true).optional() }),
+  z.object({ phase: z.literal("import"), fingerprint, queue: listings, pageToken: z.string().optional(), startPageToken: z.string(), startedAt: z.number() }),
   z.object({ phase: z.literal("sweep"), fingerprint, startPageToken: z.string(), startedAt: z.number() }),
-  z.object({ phase: z.literal("changes"), fingerprint, pageToken: z.string() }),
+  z.object({ phase: z.literal("changes"), fingerprint, pageToken: z.string(), done: z.number().optional(), rescan: listings, rescanPageToken: z.string().optional(), lastFullImportAt: z.number() }),
 ]);
 export type DriveCursor = z.infer<typeof cursorSchema>;
 type CursorIn<Phase extends DriveCursor["phase"]> = Extract<DriveCursor, { phase: Phase }>;
@@ -57,87 +64,29 @@ export const readCursor = (raw: Record<string, unknown>, expected: string): Driv
   return cursor?.fingerprint === expected ? cursor : null;
 };
 
+const listingKey = (listing: DriveSource) => (listing.kind === "shared" ? "shared" : `${listing.kind}:${listing.id}`);
+
 /** What a cursor is valid for: the account and the selectors, in any order. */
 export async function fingerprintOf(config: Pick<GoogleConfig, "email" | "sources">): Promise<string> {
-  const sources = config.sources.map((s) => (s.kind === "shared" ? "shared" : `${s.kind}:${s.id}`)).sort();
+  const sources = config.sources.map(listingKey).sort();
   return toBase64Url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([config.email ?? "", sources])))).slice(0, 16);
 }
 
-/** Whether a file belongs to the row. `unknown` means the run's folder lookups ran out before the walk finished, which must never count as `no`. */
-export type Match = "yes" | "no" | "unknown";
-
-class LookupsSpent extends Error {}
-
-/** Whether a file belongs to the row: any one selector is enough. Folder selectors walk `parents`, once per folder per run, within the run's lookup budget. */
-export class Selector {
-  private readonly folders: ReadonlySet<string>;
-  private readonly watchesDrives: boolean;
-  private readonly parents = new Map<string, Promise<string[]>>();
-  private lookupsLeft: number;
-
-  constructor(
-    private readonly sources: readonly DriveSource[],
-    private readonly drive: Pick<DriveClient, "getFile">,
-    lookups = MAX_FOLDER_LOOKUPS_PER_RUN,
-  ) {
-    this.lookupsLeft = lookups;
-    this.folders = new Set(sources.flatMap((s) => (s.kind === "folder" ? [s.id] : [])));
-    this.watchesDrives = sources.some((s) => s.kind === "drive" || s.kind === "shared");
+/**
+ * `found` ahead of `queue`, so a folder's subfolders are read before its siblings and the queue stays short, without
+ * any listing the queue already holds. The listing being read, which carries a page token, stays first. A folder that an
+ * earlier listing of the same import read is not remembered, which Drive's one parent per folder makes harmless.
+ */
+const enqueue = (found: readonly DriveSource[], queue: readonly DriveSource[]): DriveSource[] => {
+  const seen = new Set(queue.map(listingKey));
+  const fresh: DriveSource[] = [];
+  for (const listing of found) {
+    if (seen.has(listingKey(listing))) continue;
+    seen.add(listingKey(listing));
+    fresh.push(listing);
   }
-
-  /**
-   * Whether a change reshapes what the selectors cover instead of touching one file. A moved folder changes only its own
-   * parents while the files under it get no change, and a shared drive that appears or goes changes the files of all its
-   * members; only a full listing sees what either did.
-   */
-  reshapes(change: DriveChange): boolean {
-    if (change.changeType === "drive") return this.watchesDrives;
-    return this.folders.size > 0 && !change.removed && change.file?.mimeType === FOLDER_MIME;
-  }
-
-  async matches(file: DriveFile): Promise<Match> {
-    if (file.trashed) return "no";
-    for (const source of this.sources) {
-      if (source.kind === "shared" && file.sharedWithMeTime && !file.ownedByMe) return "yes";
-      if (source.kind === "drive" && file.driveId === source.id) return "yes";
-    }
-    if (this.folders.size === 0) return "no";
-    try {
-      return (await this.under(file.parents, 0)) ? "yes" : "no";
-    } catch (error) {
-      if (error instanceof LookupsSpent) return "unknown";
-      throw error;
-    }
-  }
-
-  private async under(parents: readonly string[], depth: number): Promise<boolean> {
-    if (parents.some((p) => this.folders.has(p))) return true;
-    if (depth >= MAX_FOLDER_DEPTH) return false;
-    for (const parent of parents) if (await this.under(await this.parentsOf(parent), depth + 1)) return true;
-    return false;
-  }
-
-  private parentsOf(folderId: string): Promise<string[]> {
-    let known = this.parents.get(folderId);
-    if (!known) {
-      if (this.lookupsLeft === 0) throw new LookupsSpent();
-      this.lookupsLeft--;
-      known = this.drive.getFile(folderId, "id,parents").then(
-        (folder) => folder?.parents ?? [],
-        (error: unknown) => {
-          if (error instanceof DriveError && error.status === 403) return [];
-          throw error;
-        },
-      );
-      this.parents.set(folderId, known);
-    }
-    return known;
-  }
-}
-
-/** The listing an import reads: every non-folder file the account can see, narrowed server-side when only Shared with me is wanted. */
-export const importQuery = (sources: readonly DriveSource[]): string =>
-  ["trashed = false", `mimeType != '${FOLDER_MIME}'`, ...(sources.every((s) => s.kind === "shared") ? ["sharedWithMe = true"] : [])].join(" and ");
+  return [...fresh, ...queue];
+};
 
 const KIND_LABEL: Record<DriveKind, string> = { doc: "문서", sheet: "스프레드시트", slides: "프레젠테이션", file: "파일" };
 
@@ -204,12 +153,13 @@ export type DriveContext = Omit<SyncContext, "mirror"> & { mirror: DriveMirror }
 
 interface Run {
   ctx: DriveContext;
+  fingerprint: string;
   drive: DriveClient;
   selector: Selector;
   tally: { created: number; updated: number; removed: number };
   /** Files left to read in this run, by export or download; reading a file is the costly step. */
   readsLeft: number;
-  /** Notes left to remove in this run. */
+  /** Notes left to remove or to check for removal in this run. */
   removalsLeft: number;
   progress: ReturnType<typeof itemProgress>;
 }
@@ -259,63 +209,132 @@ async function dropNote(run: Run, id: string, known: Known): Promise<"done" | "d
   return "done";
 }
 
-async function applyChange(run: Run, id: string, change: DriveChange, known: Known, position: Record<string, unknown>): Promise<"done" | "deferred"> {
-  const { file } = change;
-  const match = change.removed || !file ? "no" : await run.selector.matches(file);
-  if (match === "unknown") return "deferred";
-  if (match === "no" || !file) return dropNote(run, id, known);
-  return mirrorFile(run, file, known, position);
-}
-
 /** What one step of the sync decided: the next place to go on from, or the place to stop and save. */
 type Step = { next: DriveCursor } | { stop: Record<string, unknown> };
 
-async function importStep(run: Run, config: GoogleConfig, cursor: CursorIn<"import">): Promise<Step> {
-  const { mirror, now } = run.ctx;
-  const page = await run.drive.listFiles(importQuery(config.sources), cursor.pageToken, PAGE_SIZE).catch((error: unknown) => {
-    if (cursor.pageToken && rejectsPageToken(error)) return null;
+/** What reading one page of a listing found. `restart` means Drive no longer accepts the page token the listing was at. */
+type Scanned = "deferred" | "restart" | { nextPageToken: string | undefined; folders: DriveSource[] };
+
+/**
+ * Reads one page of a listing and brings every file on it up to date; an import and a rescan both do this. The
+ * folders on the page are handed back for the caller to read next. With `seen`, the page's files are marked seen for
+ * the sweep that follows an import.
+ */
+async function scanListing(run: Run, listing: DriveSource, pageToken: string | undefined, position: Record<string, unknown>, seen: boolean): Promise<Scanned> {
+  const page = await run.drive.listFiles(listing, pageToken, PAGE_SIZE).catch((error: unknown) => {
+    if (pageToken && rejectsPageToken(error)) return null;
     throw error;
   });
-  // Drive rejected the saved page token; a listing that spans several cron runs can outlive one.
-  if (!page) return { stop: {} };
-  const files: DriveFile[] = [];
-  for (const file of page.files) {
-    if (!driveKind(file.mimeType)) continue;
-    const match = await run.selector.matches(file);
-    if (match === "unknown") return { stop: cursor };
-    if (match === "yes") files.push(file);
-  }
-  const known = await mirror.versions(files.map((f) => f.id));
-  for (const file of files) if ((await mirrorFile(run, file, known, cursor)) === "deferred") return { stop: cursor };
-  // Every selected file the listing showed counts as seen, including one whose read failed.
-  await mirror.touch(files.map((f) => f.id), now);
-  const incomplete = cursor.incompleteSearch || page.incompleteSearch;
-  if (page.nextPageToken) return { next: { ...cursor, pageToken: page.nextPageToken, ...(incomplete ? { incompleteSearch: true } : {}) } };
-  const { fingerprint, startPageToken, startedAt } = cursor;
-  return { next: incomplete ? { phase: "changes", fingerprint, pageToken: startPageToken } : { phase: "sweep", fingerprint, startPageToken, startedAt } };
+  if (!page) return "restart";
+  const files = page.files.filter((file) => !file.trashed && driveKind(file.mimeType));
+  const known = await run.ctx.mirror.versions(files.map((f) => f.id));
+  for (const file of files) if ((await mirrorFile(run, file, known, position)) === "deferred") return "deferred";
+  // Every file the listing showed counts as seen, including one whose read failed.
+  if (seen) await run.ctx.mirror.touch(files.map((f) => f.id), run.ctx.now);
+  const folders = page.files.filter((file) => !file.trashed && file.mimeType === FOLDER_MIME).map((file): DriveSource => ({ kind: "folder", id: file.id }));
+  return { nextPageToken: page.nextPageToken, folders };
 }
 
+async function importStep(run: Run, cursor: CursorIn<"import">): Promise<Step> {
+  const [listing, ...rest] = cursor.queue;
+  const { fingerprint, startPageToken, startedAt } = cursor;
+  if (!listing) return { next: { phase: "sweep", fingerprint, startPageToken, startedAt } };
+  const scanned = await scanListing(run, listing, cursor.pageToken, cursor, true);
+  if (scanned === "deferred") return { stop: cursor };
+  const { pageToken: _page, ...atFirstPage } = cursor;
+  // A listing that spans several cron runs can outlive its page token; it starts again from its first page.
+  if (scanned === "restart") return { next: atFirstPage };
+  const queue = scanned.nextPageToken ? [listing, ...enqueue(scanned.folders, rest)] : enqueue(scanned.folders, rest);
+  return { next: { ...atFirstPage, queue, ...(scanned.nextPageToken ? { pageToken: scanned.nextPageToken } : {}) } };
+}
+
+/** How a sweep candidate stands: its file is gone, or still there. A candidate Drive cannot settle yet is kept. */
+async function stillSelected(run: Run, id: string): Promise<boolean> {
+  const file = await run.drive.getFile(id, FILE_FIELDS).catch((error: unknown) => {
+    if (error instanceof DriveError && !endsRun(error)) return undefined;
+    throw error;
+  });
+  if (file === undefined) return true;
+  return file !== null && (await run.selector.matches(file)) !== "no";
+}
+
+/**
+ * Removes the notes no listing of the import showed, once Drive says their file is gone, trashed, or no longer
+ * selected; a note whose file still matches (a listing missed it) or that Drive cannot settle yet is marked seen and
+ * kept, and the next import looks at it again. Each candidate costs one check, and checks and removals together stop at
+ * the run's removal cap.
+ */
 async function sweepStep(run: Run, cursor: CursorIn<"sweep">): Promise<Step> {
   if (run.removalsLeft === 0) return { stop: cursor };
   const unseen = await run.ctx.mirror.unseenSince(cursor.startedAt, run.removalsLeft + 1);
   const batch = unseen.slice(0, run.removalsLeft);
-  for (const id of batch) if (await run.ctx.mirror.remove(id)) run.tally.removed++;
+  const kept: string[] = [];
+  for (const id of batch) {
+    if (await stillSelected(run, id)) kept.push(id);
+    else if (await run.ctx.mirror.remove(id)) run.tally.removed++;
+  }
+  if (kept.length) await run.ctx.mirror.touch(kept, run.ctx.now);
   run.removalsLeft -= batch.length;
   if (unseen.length > batch.length) return { stop: cursor };
-  return { next: { phase: "changes", fingerprint: cursor.fingerprint, pageToken: cursor.startPageToken } };
+  return { next: { phase: "changes", fingerprint: cursor.fingerprint, pageToken: cursor.startPageToken, rescan: [], lastFullImportAt: cursor.startedAt } };
 }
 
+/** What one change adds to the listings still to read: nothing for a file, the folder for a covered folder, the drive for a selected one. */
+async function rescanFor(run: Run, change: DriveChange): Promise<DriveSource | "unknown" | null> {
+  if (change.changeType === "drive") return !change.removed && run.selector.selectsDrive(change.driveId) ? { kind: "drive", id: change.driveId! } : null;
+  const { file } = change;
+  if (change.removed || file?.mimeType !== FOLDER_MIME) return null;
+  const covered = await run.selector.coversFolder(file);
+  return covered === "yes" ? { kind: "folder", id: file.id } : covered === "unknown" ? "unknown" : null;
+}
+
+async function applyFileChange(run: Run, change: DriveChange, known: Known, position: Record<string, unknown>): Promise<"done" | "deferred"> {
+  const { file, fileId } = change;
+  if (!fileId) return "done";
+  const match = change.removed || !file ? "no" : await run.selector.matches(file);
+  if (match === "unknown") return "deferred";
+  if (match === "no" || !file) return dropNote(run, fileId, known);
+  return mirrorFile(run, file, known, position);
+}
+
+/** One page of the change feed, or one page of a listing a change asked for; a rescan is read before the feed goes on. */
 async function changesStep(run: Run, cursor: CursorIn<"changes">): Promise<Step> {
+  const { fingerprint, lastFullImportAt } = cursor;
+  const [listing, ...rest] = cursor.rescan;
+  if (listing) {
+    const scanned = await scanListing(run, listing, cursor.rescanPageToken, cursor, false);
+    if (scanned === "deferred") return { stop: cursor };
+    const { rescanPageToken: _page, ...atFirstPage } = cursor;
+    if (scanned === "restart") return { next: atFirstPage };
+    const rescan = scanned.nextPageToken ? [listing, ...enqueue(scanned.folders, rest)] : enqueue(scanned.folders, rest);
+    return { next: { ...atFirstPage, rescan, ...(scanned.nextPageToken ? { rescanPageToken: scanned.nextPageToken } : {}) } };
+  }
   const page = await run.drive.listChanges(cursor.pageToken, PAGE_SIZE).catch((error: unknown) => {
     if (rejectsPageToken(error)) return null;
     throw error;
   });
-  if (!page || page.changes.some((change) => run.selector.reshapes(change))) return { stop: {} };
-  const fileChanges = page.changes.flatMap((change) => (change.changeType === "file" && change.fileId ? [{ id: change.fileId, change }] : []));
-  const known = await run.ctx.mirror.versions(fileChanges.map((c) => c.id));
-  for (const { id, change } of fileChanges) if ((await applyChange(run, id, change, known, cursor)) === "deferred") return { stop: cursor };
-  if (!page.nextPageToken) return { stop: { phase: "changes", fingerprint: cursor.fingerprint, pageToken: page.newStartPageToken ?? cursor.pageToken } };
-  return { next: { phase: "changes", fingerprint: cursor.fingerprint, pageToken: page.nextPageToken } };
+  if (!page) return { stop: {} };
+  const start = cursor.done ?? 0;
+  const known = await run.ctx.mirror.versions(page.changes.slice(start).flatMap((c) => (c.changeType === "file" && c.fileId ? [c.fileId] : [])));
+  let rescan = cursor.rescan;
+  for (let i = start; i < page.changes.length; i++) {
+    const change = page.changes[i]!;
+    const wanted = await rescanFor(run, change);
+    // A change this run cannot place yet, or one past its budget, waits where it is; what came before it is done.
+    const waitsHere = { stop: { ...cursor, done: i, rescan } };
+    if (wanted === "unknown") return waitsHere;
+    if (wanted) rescan = enqueue([wanted], rescan);
+    else if (change.changeType === "file" && (await applyFileChange(run, change, known, cursor)) === "deferred") return waitsHere;
+  }
+  const next = { phase: "changes" as const, fingerprint, lastFullImportAt, rescan, pageToken: page.nextPageToken ?? page.newStartPageToken ?? cursor.pageToken };
+  return page.nextPageToken || rescan.length ? { next } : { stop: next };
+}
+
+/** A fresh import of everything the selectors cover, from a start token taken now so nothing that changes during it is missed. */
+async function startImport(run: Run, sources: readonly DriveSource[]): Promise<CursorIn<"import">> {
+  const cursor: CursorIn<"import"> = { phase: "import", fingerprint: run.fingerprint, queue: enqueue(sources, []), startPageToken: await run.drive.startPageToken(), startedAt: run.ctx.now };
+  await run.ctx.saveCursor(cursor);
+  return cursor;
 }
 
 export async function syncDrive(ctx: DriveContext): Promise<SyncOutcome> {
@@ -326,6 +345,7 @@ export async function syncDrive(ctx: DriveContext): Promise<SyncOutcome> {
   const drive = new DriveClient(tokens);
   const run: Run = {
     ctx,
+    fingerprint,
     drive,
     selector: new Selector(config.sources, drive),
     tally: { created: 0, updated: 0, removed: 0 },
@@ -335,14 +355,10 @@ export async function syncDrive(ctx: DriveContext): Promise<SyncOutcome> {
   };
   const finish = (cursor: Record<string, unknown>): SyncOutcome => ({ cursor, ...run.tally });
 
-  let cursor: DriveCursor;
-  if (saved) cursor = saved;
-  else {
-    cursor = { phase: "import", fingerprint, startPageToken: await drive.startPageToken(), startedAt: ctx.now };
-    await ctx.saveCursor(cursor);
-  }
+  let cursor: DriveCursor = saved ?? (await startImport(run, config.sources));
+  if (cursor.phase === "changes" && ctx.now - cursor.lastFullImportAt > REIMPORT_AFTER_MS) cursor = await startImport(run, config.sources);
   for (let pages = 0; pages < MAX_PAGES_PER_RUN; pages++) {
-    const step = await (cursor.phase === "import" ? importStep(run, config, cursor) : cursor.phase === "sweep" ? sweepStep(run, cursor) : changesStep(run, cursor));
+    const step = await (cursor.phase === "import" ? importStep(run, cursor) : cursor.phase === "sweep" ? sweepStep(run, cursor) : changesStep(run, cursor));
     if ("stop" in step) return finish(step.stop);
     cursor = step.next;
     await ctx.saveCursor(cursor);

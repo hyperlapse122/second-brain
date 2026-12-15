@@ -10,7 +10,8 @@ const ai = vi.hoisted(() => ({ toMarkdown: async (files: Array<{ name: string }>
 vi.mock("cloudflare:workers", () => ({ env: { AI: ai, GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "csecret", ENCRYPTION_KEY: "k" } }));
 vi.mock("../domain/notes.ts", () => ({ MAX_CONTENT_CHARS: 100_000 }));
 
-const { fingerprintOf, Selector, syncDrive } = await import("./google.ts");
+const { fingerprintOf, syncDrive } = await import("./google.ts");
+const { Selector } = await import("./google-selector.ts");
 const { DriveError } = await import("./google-drive.ts");
 const { NetworkError } = await import("./oauth.ts");
 type DriveContext = import("./google.ts").DriveContext;
@@ -28,8 +29,11 @@ const TIMES_OUT = "__times_out__";
 const BODY_BREAKS = "__body_breaks__";
 /** An export Drive answers with a rate limit. */
 const THROTTLED = "__throttled__";
+const DAY = 86_400_000;
 const NOW = Date.parse("2026-12-02T00:00:00Z");
 const TEAM = "team-folder-00001";
+const SUB = "team-sub-folder-1";
+const SHARED_DRIVE = "some-shared-drive-1";
 const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: NOW + 3_600_000 * 24 * 365, scope: "x" } });
 
 const failure = (status: number, reason: string, location?: string) => ({ __failure__: { error: { code: status, errors: [{ reason, ...(location ? { location, locationType: "parameter" } : {}) }] } }, status });
@@ -70,41 +74,73 @@ function fakeMirror() {
 }
 type FakeMirror = ReturnType<typeof fakeMirror>;
 
+/** What Drive holds: files and folders by id, answered the way files.list and files.get answer. */
+interface World {
+  files: Map<string, Json>;
+  /** Files Drive has but does not list, as a flaky listing would leave out. */
+  hidden: Set<string>;
+  /** The most files one listing page carries, whatever page size is asked. */
+  pageLimit: number;
+  /** Drive no longer accepts any page token. */
+  rejectPageTokens: boolean;
+  /** Every files.list answers with this failure. */
+  listFailure?: ReturnType<typeof failure>;
+}
+
+function newWorld(): World {
+  const files = new Map<string, Json>();
+  const seed = [...fixture<{ files: Json[] }>("files-page-1").files, ...fixture<{ files: Json[] }>("files-page-2").files, ...fixture<Json[]>("folders")];
+  for (const file of seed) files.set(file.id as string, file);
+  return { files, hidden: new Set(), pageLimit: 1000, rejectPageTokens: false };
+}
+
+const DOC = "application/vnd.google-apps.document";
+const addFile = (world: World, file: Json) => void world.files.set(file.id as string, { mimeType: DOC, modifiedTime: "2026-12-01T09:00:00.000Z", parents: [], ownedByMe: true, trashed: false, name: file.id, ...file });
+const sharedDoc = (id: string, extra: Json = {}) => ({ id, name: `Doc ${id}`, sharedWithMeTime: "2026-11-20T00:00:00.000Z", ownedByMe: false, ...extra });
+
 interface Pages {
-  /** Listing pages by page token ("" is the first); a token with no page is one Drive rejects. */
-  files?: Record<string, Json | ReturnType<typeof failure>>;
   changes?: Record<string, Json | ReturnType<typeof failure>>;
   exports?: Record<string, string>;
-  parents?: Record<string, Json>;
   /** The network drops the call to the token endpoint, or to files.list. */
   offline?: "token" | "list";
 }
 
-/** A Drive that answers from recorded JSON, and counts what it was asked to read. */
-function drive(pages: Pages) {
+interface Listing {
+  q: string;
+  corpora: string | null;
+  driveId: string | null;
+  pageToken: string | null;
+}
+
+/** A Drive that answers from a world and recorded change pages, and keeps count of what it was asked. */
+function drive(pages: Pages, world = newWorld()) {
   const reads: string[] = [];
-  const listings: URLSearchParams[] = [];
-  const parents = pages.parents ?? fixture<Record<string, Json>>("folder-parents");
+  const listings: Listing[] = [];
+  const lookups: string[] = [];
+  const calls = { startPageToken: 0 };
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input));
     const q = url.searchParams;
     if (url.host === "oauth2.googleapis.com" && pages.offline === "token") throw new TypeError("fetch failed");
     if (url.host === "oauth2.googleapis.com") return Response.json(fixture("token-invalid-grant"), { status: 400 });
-    if (url.pathname === "/drive/v3/changes/startPageToken") return Response.json(fixture("start-page-token"));
+    if (url.pathname === "/drive/v3/changes/startPageToken") {
+      calls.startPageToken++;
+      return Response.json(fixture("start-page-token"));
+    }
     if (url.pathname === "/drive/v3/files") {
       if (pages.offline === "list") throw new TypeError("fetch failed");
-      listings.push(q);
-      const page = pages.files?.[q.get("pageToken") ?? ""];
-      if (isFailure(page)) return Response.json(page.__failure__, { status: page.status });
-      if (!page) return Response.json(failure(400, "invalid", "pageToken").__failure__, { status: 400 });
-      const copy = structuredClone(page) as { files: Array<{ sharedWithMeTime?: string }> };
-      // Drive applies the query server-side; only the one narrowing the sync relies on is reproduced.
-      if (q.get("q")?.includes("sharedWithMe = true")) copy.files = copy.files.filter((f) => f.sharedWithMeTime);
-      return Response.json(copy);
+      listings.push({ q: q.get("q") ?? "", corpora: q.get("corpora"), driveId: q.get("driveId"), pageToken: q.get("pageToken") });
+      if (world.listFailure) return Response.json(world.listFailure.__failure__, { status: world.listFailure.status });
+      if (q.get("pageToken") && world.rejectPageTokens) return Response.json(failure(400, "invalid", "pageToken").__failure__, { status: 400 });
+      return Response.json(listPage(world, q));
     }
     if (url.pathname === "/drive/v3/changes") {
-      const page = pages.changes?.[q.get("pageToken")!];
+      const token = q.get("pageToken")!;
+      const page = pages.changes?.[token];
       if (isFailure(page)) return Response.json(page.__failure__, { status: page.status });
+      // A token Drive handed out as `newStartPageToken` is good, and nothing has changed since.
+      const issued = Object.values(pages.changes ?? {}).some((p) => !isFailure(p) && p.newStartPageToken === token);
+      if (!page && issued) return Response.json({ changes: [], newStartPageToken: token });
       return page ? Response.json(page) : Response.json(failure(400, "invalid", "pageToken").__failure__, { status: 400 });
     }
     const exported = /^\/drive\/v3\/files\/([^/]+)\/export$/.exec(url.pathname);
@@ -122,11 +158,32 @@ function drive(pages: Pages) {
       reads.push(one[1]!);
       return new Response(new Uint8Array([37, 80, 68, 70]));
     }
-    if (one && parents[one[1]!]) return Response.json(parents[one[1]!]);
+    if (one) {
+      lookups.push(one[1]!);
+      const file = world.files.get(one[1]!);
+      return file ? Response.json(file) : Response.json(failure(404, "notFound").__failure__, { status: 404 });
+    }
     return new Response("{}", { status: 404 });
   });
   vi.stubGlobal("fetch", fetchMock);
-  return { reads, listings, fetchMock };
+  return { world, reads, listings, lookups, calls, fetchMock };
+}
+
+/** One page of files.list, for the three queries the sync sends (Shared with me, a shared drive, a folder's children), oldest edit first. */
+function listPage(world: World, q: URLSearchParams) {
+  const query = q.get("q") ?? "";
+  const parent = /'([^']+)' in parents/.exec(query)?.[1];
+  const matching = [...world.files.values()]
+    .filter((f) => !world.hidden.has(f.id as string))
+    .filter((f) => !query.includes("trashed = false") || !f.trashed)
+    .filter((f) => !query.includes("mimeType !=") || f.mimeType !== "application/vnd.google-apps.folder")
+    .filter((f) => !query.includes("sharedWithMe = true") || f.sharedWithMeTime)
+    .filter((f) => !parent || (f.parents as string[]).includes(parent))
+    .filter((f) => q.get("corpora") !== "drive" || f.driveId === q.get("driveId"))
+    .sort((a, b) => String(a.modifiedTime).localeCompare(String(b.modifiedTime)) || String(a.id).localeCompare(String(b.id)));
+  const start = Number((q.get("pageToken") ?? "p0").slice(1));
+  const size = Math.min(Number(q.get("pageSize")), world.pageLimit);
+  return { files: matching.slice(start, start + size), ...(start + size < matching.length ? { nextPageToken: `p${start + size}` } : {}) };
 }
 
 interface Store {
@@ -146,9 +203,8 @@ function context(store: Store, mirror: FakeMirror, sources: DriveSource[], { now
   };
 }
 
-const listing = () => ({ "": fixture<Json>("files-page-1"), "files-p2": fixture<Json>("files-page-2") });
 const noChanges: Pages["changes"] = { "100": { changes: [], newStartPageToken: "100" } };
-const exports = { "doc-roadmap-0000": "# Roadmap\n\nShip it.", "slides-kickoff-00": "Kickoff slides", "sheet-budget-0000": "xlsx-bytes" };
+const exports = { "doc-roadmap-0000": "# Roadmap\n\nShip it.", "slides-kickoff-00": "Kickoff slides", "sheet-budget-0000": "xlsx-bytes", "doc-moved-in-0000": "Moved in text", "doc-nested-in-0000": "Nested text" };
 
 async function run(store: Store, mirror: FakeMirror, sources: DriveSource[], options?: Parameters<typeof context>[3]) {
   const outcome = await syncDrive(context(store, mirror, sources, options));
@@ -159,34 +215,40 @@ async function run(store: Store, mirror: FakeMirror, sources: DriveSource[], opt
 const titles = (mirror: FakeMirror) => [...mirror.notes.values()].map((n) => n.title).sort();
 const SOURCES: DriveSource[] = [{ kind: "shared" }, { kind: "folder", id: TEAM }];
 const IMPORTED = ["Budget", "Kickoff", "Roadmap", "contract.pdf"];
-const followingFrom = (pageToken: string) => ({ phase: "changes", pageToken, fingerprint: expect.any(String) });
+const followingFrom = (pageToken: string, rescan: DriveSource[] = []) => ({ phase: "changes", pageToken, rescan, lastFullImportAt: expect.any(Number), fingerprint: expect.any(String) });
+const folderListings = (listings: Listing[]) => listings.map((l) => /'([^']+)' in parents/.exec(l.q)?.[1]);
 
 /** A cursor Drive's sync would have saved for these selectors. */
 const savedCursor = async (sources: DriveSource[], cursor: Record<string, unknown>, email?: string) => ({ ...cursor, fingerprint: await fingerprintOf({ sources, ...(email ? { email } : {}) }) });
 
-/** A listing with files that nothing selected shows, so a sweep has something to remove. */
+/** Notes no selector shows, so a sweep has something to look at. */
 const withStale = (mirror: FakeMirror, count: number, checkedAt = NOW - 10_000) => {
   for (let i = 0; i < count; i++) mirror.notes.set(`stale-${i}`, { externalId: `stale-${i}`, version: "v", title: `Stale ${i}`, content: "", checkedAt });
 };
 
 afterEach(() => vi.unstubAllGlobals());
 
-/** A mirror that has finished the first import of the recorded listing, and the change feed from there. */
-async function imported(changes: Pages["changes"], sources = SOURCES) {
+/** A mirror that has finished the first import of the recorded world, and the change feed from there. */
+async function imported(changes: Pages["changes"], sources = SOURCES, { before = () => undefined, after = () => undefined }: { before?: (world: World) => void; after?: (world: World) => void } = {}) {
   const feed: NonNullable<Pages["changes"]> = { ...noChanges };
   const served = { ...exports };
-  const state = drive({ files: listing(), changes: feed, exports: served });
+  const world = newWorld();
+  before(world);
+  const state = drive({ changes: feed, exports: served }, world);
   const mirror = fakeMirror();
   const store: Store = { cursor: {} };
   await run(store, mirror, sources);
+  after(world);
   Object.assign(feed, changes);
   state.reads.length = 0;
+  state.listings.length = 0;
+  state.lookups.length = 0;
   return { mirror, store, served, ...state };
 }
 
 describe("the first run", () => {
   it("imports what the selectors match, reads each kind of file its own way, and moves on to following changes", async () => {
-    const { reads } = drive({ files: listing(), changes: noChanges, exports });
+    const { reads } = drive({ changes: noChanges, exports });
     const mirror = fakeMirror();
     const store: Store = { cursor: {} };
 
@@ -204,40 +266,117 @@ describe("the first run", () => {
     expect(mirror.notes.get("pdf-contract-0000")!.tags).toEqual(["drive", "drive:file"]);
   });
 
+  it("lists Shared with me, then each selected folder and the folders found in it, and never every drive at once", async () => {
+    const { listings } = drive({ changes: noChanges, exports });
+
+    await run({ cursor: {} }, fakeMirror(), SOURCES);
+
+    expect(listings.map((l) => [l.corpora, l.driveId, /'([^']+)' in parents/.exec(l.q)?.[1] ?? l.q.split(" and ")[0]])).toEqual([
+      ["user", null, "sharedWithMe = true"],
+      ["user", null, TEAM],
+      ["user", null, SUB],
+    ]);
+    expect(listings.some((l) => l.corpora === "allDrives")).toBe(false);
+  });
+
   it("looks up what is mirrored once per page and marks the page's files seen in one write", async () => {
-    const { listings } = drive({ files: listing(), changes: noChanges, exports });
+    const { listings } = drive({ changes: noChanges, exports });
     const mirror = fakeMirror();
 
     await run({ cursor: {} }, mirror, SOURCES);
 
-    expect(listings).toHaveLength(2);
+    // Three listings, two of them with files on their page: Shared with me (2) and the subfolder (3).
+    expect(listings).toHaveLength(3);
     expect(mirror.calls).toMatchObject({ versions: 2, touch: 2 });
-    // Drive's own list order keeps a page boundary from hiding a file that is edited mid-import.
-    expect(listings[0]!.get("orderBy")).toBe("modifiedTime");
+  });
+
+  it("asks for the oldest edit first, which Drive documents as the sort that stays cheap on a large Drive", async () => {
+    const state = drive({ changes: noChanges, exports });
+    await run({ cursor: {} }, fakeMirror(), SOURCES);
+    const orders = state.fetchMock.mock.calls.map(([input]) => new URL(String(input))).filter((u) => u.pathname === "/drive/v3/files");
+    expect(orders.map((u) => u.searchParams.get("orderBy"))).toEqual(["modifiedTime", "modifiedTime", "modifiedTime"]);
   });
 
   it("reads only so many files per run and finishes the import on the next", async () => {
-    const files = Array.from({ length: 12 }, (_, i) => ({ id: `shared-doc-${String(i).padStart(4, "0")}`, name: `Doc ${i}`, mimeType: "application/vnd.google-apps.document", modifiedTime: "2026-12-01T09:00:00.000Z", sharedWithMeTime: "2026-11-20T00:00:00.000Z", ownedByMe: false }));
-    drive({ files: { "": { files } }, changes: noChanges, exports: {} });
+    const world = newWorld();
+    world.files.clear();
+    for (let i = 0; i < 12; i++) addFile(world, sharedDoc(`shared-doc-${String(i).padStart(4, "0")}`));
+    drive({ changes: noChanges, exports: {} }, world);
     const mirror = fakeMirror();
     const store: Store = { cursor: {} };
 
     expect(await run(store, mirror, [{ kind: "shared" }])).toMatchObject({ created: 10 });
-    expect(store.cursor).toMatchObject({ phase: "import", startPageToken: "100" });
+    expect(store.cursor).toMatchObject({ phase: "import", startPageToken: "100", queue: [{ kind: "shared" }] });
     expect(await run(store, mirror, [{ kind: "shared" }], { now: NOW + 1000 })).toMatchObject({ created: 2 });
     expect(mirror.notes.size).toBe(12);
     expect(store.cursor).toEqual(followingFrom("100"));
   });
 
-  it("starts the import over when Drive rejects the saved listing page token", async () => {
-    drive({ files: listing(), changes: noChanges, exports });
-    const store: Store = { cursor: await savedCursor(SOURCES, { phase: "import", startPageToken: "100", pageToken: "expired", startedAt: NOW }) };
+  it("works through the queue over several runs: Shared with me, a selected drive, and a folder with nested subfolders, each once", async () => {
+    const world = newWorld();
+    addFile(world, { id: "drive-doc-000001", driveId: SHARED_DRIVE });
+    addFile(world, { id: "drive-doc-000002", driveId: SHARED_DRIVE });
+    world.pageLimit = 1;
+    const { listings } = drive({ changes: noChanges, exports }, world);
+    const sources: DriveSource[] = [{ kind: "shared" }, { kind: "folder", id: TEAM }, { kind: "drive", id: SHARED_DRIVE }];
+    const mirror = fakeMirror();
+    const store: Store = { cursor: {} };
 
-    expect((await run(store, fakeMirror(), SOURCES)).cursor).toEqual({});
+    await run(store, mirror, sources);
+    // Five one-file pages in: Shared with me (2), the folder (1), and two of the subfolder's three.
+    expect(listings).toHaveLength(5);
+    expect(store.cursor).toMatchObject({ phase: "import", queue: [{ kind: "folder", id: SUB }, { kind: "drive", id: SHARED_DRIVE }], pageToken: "p2" });
+
+    for (let n = 1; store.cursor.phase !== "changes"; n++) {
+      expect(n).toBeLessThan(5);
+      await run(store, mirror, sources, { now: NOW + n * 1000 });
+    }
+
+    expect(titles(mirror)).toEqual([...IMPORTED, "drive-doc-000001", "drive-doc-000002"].sort());
+    const visited = listings.map((l) => (l.corpora === "drive" ? `drive:${l.driveId}` : (/'([^']+)' in parents/.exec(l.q)?.[1] ?? "shared")));
+    expect([...new Set(visited)]).toEqual(["shared", TEAM, SUB, `drive:${SHARED_DRIVE}`]);
+    expect(listings.filter((l) => l.corpora === "drive").every((l) => l.q.includes("trashed = false"))).toBe(true);
+    expect(store.cursor).toEqual(followingFrom("100"));
+  });
+
+  it("reads every page of a folder, even when its first page shows a subfolder to go into", async () => {
+    const world = newWorld();
+    addFile(world, { id: "team-direct-doc-1", name: "Direct", parents: [TEAM], modifiedTime: "2026-12-01T08:00:00.000Z" });
+    world.pageLimit = 1;
+    const { listings } = drive({ changes: noChanges, exports: { ...exports, "team-direct-doc-1": "Direct text" } }, world);
+    const mirror = fakeMirror();
+    const store: Store = { cursor: {} };
+    const sources: DriveSource[] = [{ kind: "folder", id: TEAM }];
+
+    for (let n = 0; store.cursor.phase !== "changes"; n++) {
+      expect(n).toBeLessThan(4);
+      await run(store, mirror, sources, { now: NOW + n * 1000 });
+    }
+
+    expect(titles(mirror)).toEqual(["Direct", "Kickoff", "contract.pdf"]);
+    expect(listings.filter((l) => l.q.includes(`'${TEAM}'`)).map((l) => l.pageToken)).toEqual([null, "p1"]);
+    expect(listings.filter((l) => l.q.includes(`'${SUB}'`)).map((l) => l.pageToken)).toEqual([null, "p1", "p2"]);
+  });
+
+  it("reads the same listing again from its first page when Drive rejects the saved page token, not the whole import", async () => {
+    const world = newWorld();
+    world.rejectPageTokens = true;
+    const { listings } = drive({ changes: noChanges, exports }, world);
+    const sources: DriveSource[] = [{ kind: "shared" }];
+    const store: Store = { cursor: await savedCursor(sources, { phase: "import", queue: [{ kind: "shared" }], startPageToken: "100", pageToken: "expired", startedAt: NOW }) };
+
+    const mirror = fakeMirror();
+    await run(store, mirror, sources);
+
+    expect(listings.map((l) => l.pageToken)).toEqual(["expired", null]);
+    expect(titles(mirror)).toEqual(["Budget", "Roadmap"]);
+    expect(store.cursor).toEqual(followingFrom("100"));
   });
 
   it("does not take a missing first listing page for an empty one, so no note is swept", async () => {
-    drive({ files: { "": failure(404, "notFound") }, changes: noChanges, exports });
+    const world = newWorld();
+    world.listFailure = failure(404, "notFound");
+    drive({ changes: noChanges, exports }, world);
     const mirror = fakeMirror();
     withStale(mirror, 3);
 
@@ -245,18 +384,6 @@ describe("the first run", () => {
 
     expect(failed).toBeInstanceOf(DriveError);
     expect(mirror.notes.size).toBe(3);
-  });
-
-  it("does not sweep after a listing Drive says left files out", async () => {
-    drive({ files: { "": { ...fixture<Json>("files-page-1"), incompleteSearch: true }, "files-p2": fixture<Json>("files-page-2") }, changes: noChanges, exports });
-    const mirror = fakeMirror();
-    withStale(mirror, 3);
-    const store: Store = { cursor: {} };
-
-    expect(await run(store, mirror, SOURCES)).toMatchObject({ created: 4, removed: 0 });
-
-    expect(mirror.notes.size).toBe(7);
-    expect(store.cursor).toEqual(followingFrom("100"));
   });
 });
 
@@ -320,32 +447,134 @@ describe("following changes", () => {
     expect(failed).toBeInstanceOf(DriveError);
     expect(store.cursor).toEqual(before);
   });
+});
 
-  it("lists everything again when a selected folder moves, because its files get no change of their own", async () => {
-    const { mirror, store } = await imported({ "100": fixture<Json>("changes-folder-moved") });
+describe("a folder in the change feed", () => {
+  const moveElsewhereIn = (world: World) => void world.files.set("elsewhere-folder-1", { ...world.files.get("elsewhere-folder-1")!, parents: [TEAM] });
 
-    expect((await run(store, mirror, SOURCES, { now: NOW + 1000 })).cursor).toEqual({});
+  it("lists a folder moved into the selection, and the folders inside it, instead of importing everything again", async () => {
+    const { mirror, store, listings, reads, calls } = await imported({ "100": fixture<Json>("changes-folder-moved-in") }, SOURCES, { after: moveElsewhereIn });
+    const starts = calls.startPageToken;
 
-    // The folder now sits outside the selection, so the listing shows none of its files.
-    const moved = { ...fixture<Record<string, Json>>("folder-parents"), "team-sub-folder-1": { id: "team-sub-folder-1", parents: ["elsewhere-folder-1"] } };
-    drive({ files: listing(), changes: noChanges, exports, parents: moved });
-    expect(await run(store, mirror, SOURCES, { now: NOW + 2000 })).toMatchObject({ removed: 2 });
+    const outcome = await run(store, mirror, SOURCES, { now: NOW + 1000 });
+
+    expect(outcome).toMatchObject({ created: 2, removed: 0 });
+    expect(titles(mirror)).toEqual([...IMPORTED, "Moved in", "Nested in"].sort());
+    expect(folderListings(listings)).toEqual(["elsewhere-folder-1", "elsewhere-sub-0001"]);
+    expect(reads.sort()).toEqual(["doc-moved-in-0000", "doc-nested-in-0000"]);
+    expect(calls.startPageToken).toBe(starts);
+    expect(store.cursor).toEqual(followingFrom("106"));
+  });
+
+  it("keeps an unfinished rescan in the cursor between runs, and reads it before the feed goes on", async () => {
+    const { mirror, store } = await imported({ "100": fixture<Json>("changes-folder-moved-in") }, SOURCES, {
+      after: (world) => {
+        moveElsewhereIn(world);
+        for (let i = 0; i < 12; i++) addFile(world, { id: `moved-doc-${String(i).padStart(5, "0")}`, name: `Moved ${i}`, parents: ["elsewhere-folder-1"] });
+      },
+    });
+
+    // Twelve docs and the read budget is ten: the run stops inside the rescan.
+    expect(await run(store, mirror, SOURCES, { now: NOW + 1000 })).toMatchObject({ created: 10 });
+    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "106" });
+    expect((store.cursor as { rescan: unknown[] }).rescan.length).toBeGreaterThan(0);
+
+    expect(await run(store, mirror, SOURCES, { now: NOW + 2000 })).toMatchObject({ created: 4 });
+    expect(mirror.notes.size).toBe(IMPORTED.length + 12 + 2);
+    expect(store.cursor).toEqual(followingFrom("106"));
+  });
+
+  it("lists a covered folder again when it is only opened, starred, or renamed, and ignores a folder outside the selection", async () => {
+    const { mirror, store, listings, reads, calls } = await imported({ "100": fixture<Json>("changes-folder-touched") });
+    const starts = calls.startPageToken;
+
+    const outcome = await run(store, mirror, SOURCES, { now: NOW + 1000 });
+
+    expect(outcome).toMatchObject({ created: 0, updated: 0, removed: 0 });
+    expect(new Set(folderListings(listings))).toEqual(new Set([TEAM, SUB]));
+    expect(listings.every((l) => l.q.includes(" in parents"))).toBe(true);
+    expect(reads).toEqual([]);
+    expect(calls.startPageToken).toBe(starts);
+    expect(titles(mirror)).toEqual(IMPORTED);
+    expect(store.cursor).toEqual(followingFrom("107"));
+  });
+
+  it("ignores a folder moved out of the selection until the weekly import, which then removes its files", async () => {
+    const { mirror, store, world, listings, calls } = await imported({ "100": fixture<Json>("changes-folder-moved") });
+    world.files.set(SUB, { ...world.files.get(SUB)!, parents: ["elsewhere-folder-1"] });
+
+    await run(store, mirror, SOURCES, { now: NOW + 1000 });
+
+    expect(listings).toEqual([]);
+    expect(titles(mirror)).toEqual(IMPORTED);
+    expect(store.cursor).toEqual(followingFrom("104"));
+
+    const starts = calls.startPageToken;
+    const outcome = await run(store, mirror, SOURCES, { now: NOW + 8 * DAY });
+
+    expect(calls.startPageToken).toBe(starts + 1);
+    expect(outcome).toMatchObject({ removed: 2 });
     expect(titles(mirror)).toEqual(["Budget", "Roadmap"]);
   });
+});
 
-  it("lists everything again when a shared drive appears or goes, if the row follows shared drives", async () => {
-    const { mirror, store } = await imported({ "100": fixture<Json>("changes-shared-drive") });
-    expect((await run(store, mirror, SOURCES, { now: NOW + 1000 })).cursor).toEqual({});
+describe("a shared drive in the change feed", () => {
+  const withDrive: DriveSource[] = [...SOURCES, { kind: "drive", id: SHARED_DRIVE }];
+  const seedDrive = (world: World) => addFile(world, { id: "drive-doc-000001", driveId: SHARED_DRIVE });
+
+  it("ignores a drive the row did not select", async () => {
+    const { mirror, store, listings } = await imported({ "100": fixture<Json>("changes-shared-drive") });
+
+    expect((await run(store, mirror, SOURCES, { now: NOW + 1000 })).cursor).toEqual(followingFrom("105"));
+    expect(listings).toEqual([]);
   });
 
-  it("ignores a shared drive change and a folder change when no selector depends on them", async () => {
-    const onlyFolder: DriveSource[] = [{ kind: "folder", id: TEAM }];
-    const drives = await imported({ "100": fixture<Json>("changes-shared-drive") }, onlyFolder);
-    expect((await run(drives.store, drives.mirror, onlyFolder, { now: NOW + 1000 })).cursor).toEqual(followingFrom("105"));
+  it("lists a selected drive again, and only that drive, when its own entry changes", async () => {
+    const { mirror, store, listings, world } = await imported({ "100": fixture<Json>("changes-shared-drive") }, withDrive, { before: seedDrive });
+    addFile(world, { id: "drive-doc-000002", driveId: SHARED_DRIVE, modifiedTime: "2026-12-01T10:00:00.000Z" });
 
+    const outcome = await run(store, mirror, withDrive, { now: NOW + 1000 });
+
+    expect(outcome).toMatchObject({ created: 1 });
+    expect(listings.map((l) => [l.corpora, l.driveId])).toEqual([["drive", SHARED_DRIVE]]);
+    expect(store.cursor).toEqual(followingFrom("105"));
+  });
+
+  it("does not list a drive again when it is gone", async () => {
+    const gone = { changes: [{ changeType: "drive", driveId: SHARED_DRIVE, removed: true }], newStartPageToken: "108" };
+    const { mirror, store, listings } = await imported({ "100": gone }, withDrive, { before: seedDrive });
+
+    await run(store, mirror, withDrive, { now: NOW + 1000 });
+
+    expect(listings).toEqual([]);
+    expect(store.cursor).toEqual(followingFrom("108"));
+  });
+
+  it("does not list Shared with me again for any drive change", async () => {
     const onlyShared: DriveSource[] = [{ kind: "shared" }];
-    const folders = await imported({ "100": fixture<Json>("changes-folder-moved") }, onlyShared);
-    expect((await run(folders.store, folders.mirror, onlyShared, { now: NOW + 1000 })).cursor).toEqual(followingFrom("104"));
+    const { mirror, store, listings } = await imported({ "100": fixture<Json>("changes-shared-drive") }, onlyShared);
+
+    await run(store, mirror, onlyShared, { now: NOW + 1000 });
+
+    expect(listings).toEqual([]);
+  });
+});
+
+describe("the weekly import", () => {
+  it("waits a week, then lists everything again without reading a file that did not change", async () => {
+    const { mirror, store, calls, listings, reads } = await imported({});
+    const starts = calls.startPageToken;
+
+    await run(store, mirror, SOURCES, { now: NOW + 6 * DAY });
+    expect(listings).toEqual([]);
+
+    const outcome = await run(store, mirror, SOURCES, { now: NOW + 8 * DAY });
+
+    expect(calls.startPageToken).toBe(starts + 1);
+    expect(listings.length).toBeGreaterThan(0);
+    expect(reads).toEqual([]);
+    expect(outcome).toMatchObject({ created: 0, updated: 0, removed: 0 });
+    expect(store.cursor).toMatchObject({ phase: "changes", lastFullImportAt: NOW + 8 * DAY });
   });
 });
 
@@ -363,7 +592,6 @@ describe("changing the selectors or the account", () => {
 
   it("does not re-import for the same selectors in another order", async () => {
     const { mirror, store, listings } = await imported({});
-    listings.length = 0;
 
     await run(store, mirror, [...SOURCES].reverse(), { now: NOW + 60_000 });
 
@@ -373,7 +601,6 @@ describe("changing the selectors or the account", () => {
 
   it("re-imports for another account, whatever cursor a run still in flight saved", async () => {
     const { mirror, store, listings } = await imported({});
-    listings.length = 0;
 
     await run(store, mirror, SOURCES, { now: NOW + 60_000, email: "other@example.com" });
 
@@ -382,12 +609,15 @@ describe("changing the selectors or the account", () => {
   });
 
   it("keeps the note of a still-listed file whose read failed during the re-import", async () => {
-    const { mirror, store, served } = await imported({});
-    const page = fixture<{ files: Array<{ id: string; modifiedTime: string }> }>("files-page-1");
-    page.files.find((f) => f.id === "doc-roadmap-0000")!.modifiedTime = "2026-12-03T09:00:00.000Z";
-    drive({ files: { ...listing(), "": page }, changes: noChanges, exports: { ...served, "doc-roadmap-0000": FAILS } });
+    const { mirror, store, served, world } = await imported({});
+    world.files.set("doc-roadmap-0000", { ...world.files.get("doc-roadmap-0000")!, modifiedTime: "2026-12-03T09:00:00.000Z" });
+    drive({ changes: noChanges, exports: { ...served, "doc-roadmap-0000": FAILS } }, world);
 
-    const outcome = await run(store, mirror, [...SOURCES, { kind: "drive", id: "some-shared-drive-1" }], { now: NOW + 60_000 });
+    const withDrive: DriveSource[] = [...SOURCES, { kind: "drive", id: SHARED_DRIVE }];
+    const outcome = await run(store, mirror, withDrive, { now: NOW + 60_000 });
+    // Five steps: four listings, and the hand-over to the sweep.
+    expect(store.cursor).toMatchObject({ phase: "sweep" });
+    await run(store, mirror, withDrive, { now: NOW + 120_000 });
 
     expect(outcome).toMatchObject({ removed: 0 });
     expect(titles(mirror)).toEqual(IMPORTED);
@@ -396,20 +626,65 @@ describe("changing the selectors or the account", () => {
 });
 
 describe("removing many notes", () => {
-  it("spreads a large sweep over several runs instead of spending one run's query budget on it", async () => {
-    const { mirror, store } = await imported({});
+  it("checks each candidate with Drive, and spreads a large sweep over several runs instead of spending one run's query budget on it", async () => {
+    const { mirror, store, lookups } = await imported({});
     withStale(mirror, 40);
     store.cursor = {};
 
     const first = await run(store, mirror, SOURCES, { now: NOW + 60_000 });
     expect(first.removed).toBe(15);
+    expect(lookups).toHaveLength(15);
     expect(store.cursor).toMatchObject({ phase: "sweep" });
     expect(await run(store, mirror, SOURCES, { now: NOW + 120_000 })).toMatchObject({ removed: 15 });
     expect(store.cursor).toMatchObject({ phase: "sweep" });
     expect(await run(store, mirror, SOURCES, { now: NOW + 180_000 })).toMatchObject({ removed: 10 });
 
+    expect(lookups).toHaveLength(40);
     expect(store.cursor).toEqual(followingFrom("100"));
     expect(titles(mirror)).toEqual(IMPORTED);
+  });
+
+  it("keeps a note whose file Drive still has and still selects, and does not ask about it again", async () => {
+    const { mirror, store, world, lookups } = await imported({});
+    world.hidden.add("doc-roadmap-0000");
+
+    const outcome = await run(store, mirror, SOURCES, { now: NOW + 8 * DAY });
+
+    expect(outcome).toMatchObject({ removed: 0 });
+    expect(titles(mirror)).toEqual(IMPORTED);
+    expect(lookups).toEqual(["doc-roadmap-0000"]);
+    expect(mirror.notes.get("doc-roadmap-0000")!.checkedAt).toBe(NOW + 8 * DAY);
+    expect(store.cursor).toEqual(followingFrom("100"));
+  });
+
+  it("removes a note whose file Drive has trashed, and one that no longer matches the selectors", async () => {
+    const { mirror, store, world } = await imported({});
+    world.hidden.add("doc-roadmap-0000").add("sheet-budget-0000");
+    world.files.set("doc-roadmap-0000", { ...world.files.get("doc-roadmap-0000")!, trashed: true });
+    world.files.set("sheet-budget-0000", { ...world.files.get("sheet-budget-0000")!, sharedWithMeTime: undefined, parents: ["elsewhere-folder-1"] });
+
+    expect(await run(store, mirror, SOURCES, { now: NOW + 8 * DAY })).toMatchObject({ removed: 2 });
+    expect(titles(mirror)).toEqual(["Kickoff", "contract.pdf"]);
+  });
+
+  it("counts the checks of notes it keeps against the run's cap too", async () => {
+    const { mirror, store, world, lookups } = await imported({});
+    for (let i = 0; i < 40; i++) {
+      addFile(world, sharedDoc(`still-there-${i}`));
+      world.hidden.add(`still-there-${i}`);
+      mirror.notes.set(`still-there-${i}`, { externalId: `still-there-${i}`, version: "v", title: `Still ${i}`, content: "", checkedAt: NOW });
+    }
+    store.cursor = {};
+
+    await run(store, mirror, SOURCES, { now: NOW + 60_000 });
+    expect(lookups).toHaveLength(15);
+    expect(store.cursor).toMatchObject({ phase: "sweep" });
+    await run(store, mirror, SOURCES, { now: NOW + 120_000 });
+    await run(store, mirror, SOURCES, { now: NOW + 180_000 });
+
+    expect(lookups).toHaveLength(40);
+    expect(mirror.notes.size).toBe(44);
+    expect(store.cursor).toEqual(followingFrom("100"));
   });
 
   it("spreads a large removal on the change feed over several runs", async () => {
@@ -418,19 +693,87 @@ describe("removing many notes", () => {
     withStale(mirror, 20);
 
     expect(await run(store, mirror, SOURCES, { now: NOW + 1000 })).toMatchObject({ removed: 15 });
-    expect(store.cursor).toEqual(followingFrom("100"));
+    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "100", done: 15 });
     expect(await run(store, mirror, SOURCES, { now: NOW + 2000 })).toMatchObject({ removed: 5 });
     expect(store.cursor).toEqual(followingFrom("101"));
   });
 });
 
+describe("walking a file's folders", () => {
+  const ROOT_ONLY: DriveSource[] = [{ kind: "folder", id: TEAM }];
+
+  it("says unknown, not no, when the run's folder lookups run out before the walk finishes", async () => {
+    const lookups: string[] = [];
+    const getFile = async (id: string) => (lookups.push(id), { id, parents: id === SUB ? ["team-mid-folder-1"] : id === "team-mid-folder-1" ? [TEAM] : [] }) as never;
+    const file = { id: "pdf-contract-0000", parents: [SUB] } as never;
+
+    expect(await new Selector(ROOT_ONLY, { getFile }, 1).matches(file)).toBe("unknown");
+    expect(await new Selector(ROOT_ONLY, { getFile }, 2).matches(file)).toBe("yes");
+    expect(lookups).toEqual([SUB, SUB, "team-mid-folder-1"]);
+  });
+
+  it("looks a folder up once per run, however many files sit in it", async () => {
+    let lookups = 0;
+    const getFile = async (id: string) => (lookups++, { id, parents: [TEAM] }) as never;
+    const selector = new Selector(ROOT_ONLY, { getFile }, 1);
+
+    for (const id of ["a", "b", "c"]) expect(await selector.matches({ id, parents: [SUB] } as never)).toBe("yes");
+    expect(lookups).toBe(1);
+  });
+
+  it("stops a page of changes where the run's lookups end, keeps the note it could not place, and resumes there without walking the earlier files again", async () => {
+    // Each of the first 50 files sits two unknown folders below the root: 100 lookups. The 51st is a mirrored file the walk cannot reach yet.
+    const world = newWorld();
+    const changes: Json[] = [];
+    for (let i = 0; i < 60; i++) {
+      addFile(world, { id: `up-${i}-parent`, mimeType: "application/vnd.google-apps.folder", parents: [`up-${i}-grand`] });
+      addFile(world, { id: `up-${i}-grand`, mimeType: "application/vnd.google-apps.folder", parents: [] });
+      const file = i === 50 ? world.files.get("pdf-contract-0000")! : { id: `noise-${i}`, name: `Noise ${i}`, mimeType: DOC, modifiedTime: "2026-12-02T09:00:00.000Z", parents: [`up-${i}-parent`], ownedByMe: true, trashed: false };
+      changes.push({ changeType: "file", fileId: file.id, removed: false, file });
+    }
+    const { mirror, store, lookups } = await imported({ "100": { changes, newStartPageToken: "101" } }, ROOT_ONLY, {
+      after: (w) => {
+        for (const [id, file] of world.files) if (!w.files.has(id)) w.files.set(id, file);
+      },
+    });
+
+    const first = await run(store, mirror, ROOT_ONLY, { now: NOW + 1000 });
+
+    expect(first.removed).toBe(0);
+    expect(mirror.notes.has("pdf-contract-0000")).toBe(true);
+    expect(lookups).toHaveLength(100);
+    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "100", done: 50 });
+
+    await run(store, mirror, ROOT_ONLY, { now: NOW + 2000 });
+
+    expect(lookups).toHaveLength(100 + 1 + 2 * 9);
+    expect(mirror.notes.has("pdf-contract-0000")).toBe(true);
+    expect(store.cursor).toEqual(followingFrom("101"));
+  });
+});
+
+describe("a rescan that Drive rejects", () => {
+  it("reads that listing again from its first page", async () => {
+    const world = newWorld();
+    world.rejectPageTokens = true;
+    const { listings } = drive({ changes: noChanges, exports }, world);
+    const mirror = fakeMirror();
+    const store: Store = { cursor: await savedCursor(SOURCES, { phase: "changes", pageToken: "100", rescan: [{ kind: "folder", id: TEAM }], rescanPageToken: "expired", lastFullImportAt: NOW }) };
+
+    await run(store, mirror, SOURCES, { now: NOW + 1000 });
+
+    expect(folderListings(listings).slice(0, 2)).toEqual([TEAM, TEAM]);
+    expect(listings.map((l) => l.pageToken).slice(0, 2)).toEqual(["expired", null]);
+    expect(titles(mirror)).toEqual(["Kickoff", "contract.pdf"]);
+  });
+});
 describe("a file that cannot be read", () => {
   const ROADMAP = "doc-roadmap-0000";
   const REAL = "2026-12-01T09:00:00.000Z|Roadmap";
 
   /** One more import of the same listing, as a later pass over the file would be. */
-  async function again(store: Store, mirror: FakeMirror, served: Record<string, string>, minutes: number) {
-    const state = drive({ files: listing(), changes: noChanges, exports: served });
+  async function again(world: World, store: Store, mirror: FakeMirror, served: Record<string, string>, minutes: number) {
+    const state = drive({ changes: noChanges, exports: served }, world);
     store.cursor = {};
     await run(store, mirror, SOURCES, { now: NOW + minutes * 60_000 });
     return state.reads;
@@ -441,10 +784,11 @@ describe("a file that cannot be read", () => {
     ["a dropped connection", OFFLINE, "읽기 실패"],
     ["a refusal of this file alone", FAILS, "읽기 실패"],
   ])("keeps a placeholder saying why after %s, retries on the next passes, and gives up after three attempts", async (_name, body, reason) => {
+    const world = newWorld();
     const mirror = fakeMirror();
     const store: Store = { cursor: {} };
     const broken = { ...exports, [ROADMAP]: body };
-    drive({ files: listing(), changes: noChanges, exports: broken });
+    drive({ changes: noChanges, exports: broken }, world);
 
     const first = await run(store, mirror, SOURCES);
 
@@ -454,40 +798,41 @@ describe("a file that cannot be read", () => {
     expect(mirror.notes.get(ROADMAP)!.version).toBe(`failed:1:${REAL}`);
     expect(store.cursor).toEqual(followingFrom("100"));
 
-    expect(await again(store, mirror, broken, 1)).toEqual([ROADMAP]);
+    expect(await again(world, store, mirror, broken, 1)).toEqual([ROADMAP]);
     expect(mirror.notes.get(ROADMAP)!.version).toBe(`failed:2:${REAL}`);
-    expect(await again(store, mirror, broken, 2)).toEqual([ROADMAP]);
+    expect(await again(world, store, mirror, broken, 2)).toEqual([ROADMAP]);
     expect(mirror.notes.get(ROADMAP)!.version).toBe(REAL);
 
-    expect(await again(store, mirror, broken, 3)).toEqual([]);
+    expect(await again(world, store, mirror, broken, 3)).toEqual([]);
     expect(mirror.notes.get(ROADMAP)!.content).toContain(`건너뜀 (${reason})`);
   });
 
   it("replaces the placeholder with the file's text once a later read works", async () => {
+    const world = newWorld();
     const mirror = fakeMirror();
     const store: Store = { cursor: {} };
-    drive({ files: listing(), changes: noChanges, exports: { ...exports, [ROADMAP]: TIMES_OUT } });
+    drive({ changes: noChanges, exports: { ...exports, [ROADMAP]: TIMES_OUT } }, world);
     await run(store, mirror, SOURCES);
 
-    expect(await again(store, mirror, exports, 1)).toEqual([ROADMAP]);
+    expect(await again(world, store, mirror, exports, 1)).toEqual([ROADMAP]);
 
     expect(mirror.notes.get(ROADMAP)).toMatchObject({ version: REAL });
     expect(mirror.notes.get(ROADMAP)!.content).toContain("Ship it.");
   });
 
   it("tries a file again from the start once it changes after Drive gave up on it", async () => {
+    const world = newWorld();
     const mirror = fakeMirror();
     const store: Store = { cursor: {} };
     const broken = { ...exports, [ROADMAP]: FAILS };
-    drive({ files: listing(), changes: noChanges, exports: broken });
+    drive({ changes: noChanges, exports: broken }, world);
     await run(store, mirror, SOURCES);
-    await again(store, mirror, broken, 1);
-    await again(store, mirror, broken, 2);
+    await again(world, store, mirror, broken, 1);
+    await again(world, store, mirror, broken, 2);
     expect(mirror.notes.get(ROADMAP)!.version).toBe(REAL);
 
-    const page = fixture<{ files: Array<{ id: string; modifiedTime: string }> }>("files-page-1");
-    page.files.find((f) => f.id === ROADMAP)!.modifiedTime = "2026-12-04T09:00:00.000Z";
-    const state = drive({ files: { ...listing(), "": page }, changes: noChanges, exports: broken });
+    world.files.set(ROADMAP, { ...world.files.get(ROADMAP)!, modifiedTime: "2026-12-04T09:00:00.000Z" });
+    const state = drive({ changes: noChanges, exports: broken }, world);
     store.cursor = {};
     await run(store, mirror, SOURCES, { now: NOW + 180_000 });
 
@@ -496,7 +841,7 @@ describe("a file that cannot be read", () => {
   });
 
   it("goes on with the other files when one file's body breaks off with a plain TypeError", async () => {
-    drive({ files: listing(), changes: noChanges, exports: { ...exports, "sheet-budget-0000": BODY_BREAKS } });
+    drive({ changes: noChanges, exports: { ...exports, "sheet-budget-0000": BODY_BREAKS } });
     const mirror = fakeMirror();
     const store: Store = { cursor: {} };
 
@@ -508,7 +853,7 @@ describe("a file that cannot be read", () => {
   });
 
   it("stops the run, and writes no placeholder, when Drive rate-limits a read", async () => {
-    drive({ files: listing(), changes: noChanges, exports: { ...exports, [ROADMAP]: THROTTLED } });
+    drive({ changes: noChanges, exports: { ...exports, [ROADMAP]: THROTTLED } });
     const mirror = fakeMirror();
 
     const failed = await syncDrive(context({ cursor: {} }, mirror, SOURCES)).catch((e: unknown) => e);
@@ -521,7 +866,7 @@ describe("a file that cannot be read", () => {
     ["a dropped connection", "list", "api"],
     ["a dropped connection to the token endpoint", "token", "token"],
   ] as const)("stops the run on %s outside a file read", async (_name, offline, during) => {
-    drive({ files: listing(), changes: noChanges, exports, offline });
+    drive({ changes: noChanges, exports, offline });
     const expired = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: offline === "token" ? 0 : NOW + 3_600_000 * 24 * 365, scope: "x" } });
 
     const failed = await syncDrive(context({ cursor: {} }, fakeMirror(), SOURCES, { login: expired })).catch((e: unknown) => e);
@@ -533,7 +878,7 @@ describe("a file that cannot be read", () => {
 
 describe("a lost sign-in", () => {
   it("asks the owner to sign in again when Google refuses the refresh token", async () => {
-    drive({ files: listing(), changes: noChanges, exports });
+    drive({ changes: noChanges, exports });
     const expired = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: 0, scope: "x" } });
 
     const failed = await syncDrive(context({ cursor: {} }, fakeMirror(), SOURCES, { login: expired })).catch((e: unknown) => e);

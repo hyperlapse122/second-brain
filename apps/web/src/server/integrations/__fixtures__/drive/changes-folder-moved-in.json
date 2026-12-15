@@ -1,0 +1,7 @@
+{
+  "kind": "drive#changeList",
+  "newStartPageToken": "106",
+  "changes": [
+    { "kind": "drive#change", "changeType": "file", "fileId": "elsewhere-folder-1", "removed": false, "file": { "id": "elsewhere-folder-1", "name": "Elsewhere", "mimeType": "application/vnd.google-apps.folder", "modifiedTime": "2026-12-02T11:00:00.000Z", "parents": ["team-folder-00001"], "ownedByMe": true, "trashed": false } }
+  ]
+}

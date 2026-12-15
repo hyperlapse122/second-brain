@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { DriveSource } from "../../shared/drive.ts";
 import { GOOGLE_NAME, type GoogleTokens } from "./google-auth.ts";
 import { bearerCall } from "./oauth.ts";
 
@@ -6,7 +7,7 @@ export const DRIVE_API = "https://www.googleapis.com/drive/v3";
 export const FOLDER_MIME = "application/vnd.google-apps.folder";
 
 /** Every file field the sync reads, so a listing and a change carry what selector matching and the note header need. */
-const FILE_FIELDS = "id,name,mimeType,modifiedTime,parents,driveId,sharedWithMeTime,ownedByMe,trashed,webViewLink,size,owners(displayName,emailAddress)";
+export const FILE_FIELDS = "id,name,mimeType,modifiedTime,parents,driveId,sharedWithMeTime,ownedByMe,trashed,webViewLink,size,owners(displayName,emailAddress)";
 
 export const driveFileSchema = z.object({
   id: z.string(),
@@ -28,14 +29,14 @@ export type DriveFile = z.infer<typeof driveFileSchema>;
 const filePageSchema = z.object({
   files: z.array(driveFileSchema).default([]),
   nextPageToken: z.string().optional(),
-  /** Set when a search across several corpora was too large and left files out. */
-  incompleteSearch: z.boolean().default(false),
 });
 
 const changeSchema = z.object({
   /** `file` for a file; a shared-drive change has no `fileId`. */
   changeType: z.string().optional(),
   fileId: z.string().optional(),
+  /** The shared drive a `drive` change is about. */
+  driveId: z.string().optional(),
   removed: z.boolean().default(false),
   file: driveFileSchema.optional(),
 });
@@ -62,6 +63,20 @@ async function driveError(response: Response): Promise<DriveError> {
   const reason = body.error?.errors?.[0]?.reason ?? body.error?.status;
   const retry = response.status === 429 ? ` (retry after ${response.headers.get("retry-after") ?? "?"}s)` : "";
   return new DriveError(`Google Drive answered ${response.status}${reason ? ` ${reason}` : ""}${retry}`, response.status, reason, body.error?.errors?.[0]?.location);
+}
+
+const NOT_A_FOLDER = `mimeType != '${FOLDER_MIME}'`;
+
+/** The query parameters that pick what a listing reads. A folder's listing keeps the folders, because the sync goes into them. */
+function listingParams(listing: DriveSource): Record<string, string> {
+  switch (listing.kind) {
+    case "shared":
+      return { q: `sharedWithMe = true and trashed = false and ${NOT_A_FOLDER}`, corpora: "user" };
+    case "drive":
+      return { q: `trashed = false and ${NOT_A_FOLDER}`, corpora: "drive", driveId: listing.id };
+    case "folder":
+      return { q: `'${listing.id}' in parents and trashed = false`, corpora: "user" };
+  }
 }
 
 /** One signed-in Drive session: bearer tokens, one refresh on a stale token, and plain errors. */
@@ -94,22 +109,22 @@ export class DriveClient {
   }
 
   /**
-   * One page of files the account can see, in My Drive, Shared with me, and the shared drives it belongs to. Oldest
-   * edit first: a file edited while the listing runs moves to the end, so no page boundary can hide it, and the change
-   * feed applies the edit anyway. Drive documents `modifiedTime` as the sort that is cheap on large collections.
+   * One page of one listing, oldest edit first: a file edited while the listing runs moves to the end, so no page
+   * boundary can hide it, and the change feed applies the edit anyway. Drive documents `modifiedTime` as the sort that
+   * is cheap on large collections and `createdTime` as the one to avoid there. None of the listings searches several
+   * corpora, so Drive has no `incompleteSearch` to report.
    */
-  async listFiles(query: string, pageToken: string | undefined, pageSize = 100) {
+  async listFiles(listing: DriveSource, pageToken: string | undefined, pageSize = 100) {
     return this.json(
       "/files",
       {
-        q: query,
-        corpora: "allDrives",
+        ...listingParams(listing),
         includeItemsFromAllDrives: true,
         supportsAllDrives: true,
         orderBy: "modifiedTime",
         pageSize: String(pageSize),
         pageToken,
-        fields: `nextPageToken,incompleteSearch,files(${FILE_FIELDS})`,
+        fields: `nextPageToken,files(${FILE_FIELDS})`,
       },
       filePageSchema,
     );
