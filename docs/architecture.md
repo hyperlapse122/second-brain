@@ -60,7 +60,8 @@ Building a Second Brain method:
       request that wins the claim into `applying` or `reverting` touches notes; any other action on that row is refused
       (a repeat of the same action returns the row). Each note write lands only while the row is still `applying` under
       its own claim, and records its version into `applied` in the same D1 batch, so no write goes unrecorded and a
-      handler whose row was settled, or settled and claimed again, writes nothing more. A merge trashes a duplicate only
+      handler whose row was settled, or settled and claimed again, writes no further note. The `supersedes` link apply
+      adds last is not guarded, so a worker stalled past the timeout can still add it. A merge trashes a duplicate only
       at its basis version. An error after a write leaves the row `applied`, so 되돌리기 undoes what was
       written; an error before any write puts it back to `pending`. Revert is refused, and the row shows no 되돌리기
       button, once the trash purged a note it needs, such as a merged duplicate after 30 days. Revert claims after checking that no note in
