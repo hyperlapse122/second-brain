@@ -119,7 +119,8 @@ export class Mirror {
     return result;
   }
 
-  private async setVersion(externalId: string, version: string, now: number) {
+  /** Records a version without touching the note, as when a read failed and the note keeps the text it had. */
+  async setVersion(externalId: string, version: string, now = Date.now()) {
     await db()
       .update(integrationItems)
       .set({ version, checkedAt: now })

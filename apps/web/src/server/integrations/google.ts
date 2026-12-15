@@ -148,7 +148,7 @@ const failureNote = (error: unknown): string => {
 const rejectsPageToken = (error: unknown) => error instanceof DriveError && (error.status === 404 || error.status === 410 || (error.status === 400 && error.location === "pageToken"));
 
 /** The part of a mirror a Drive sync uses, so a test can stand in for it with the same signatures. */
-export type DriveMirror = Pick<Mirror, "versions" | "upsert" | "remove" | "touch" | "unseenSince">;
+export type DriveMirror = Pick<Mirror, "versions" | "upsert" | "setVersion" | "remove" | "touch" | "unseenSince">;
 export type DriveContext = Omit<SyncContext, "mirror"> & { mirror: DriveMirror };
 
 interface Run {
@@ -188,8 +188,13 @@ async function mirrorFile(run: Run, file: DriveFile, known: Known, position: Rec
     } catch (error) {
       if (endsRun(error)) throw error;
       console.error("drive file unreadable", file.id, error instanceof Error ? error.message : error);
-      content = { skipped: failureNote(error) };
       version = failedVersion(real, attempts + 1);
+      // A note that already holds the file's text keeps it; only its version records the failed attempt.
+      if (known.has(file.id)) {
+        await ctx.mirror.setVersion(file.id, version, ctx.now);
+        return "unchanged" as const;
+      }
+      content = { skipped: failureNote(error) };
     }
     if (!content) return "gone" as const;
     return ctx.mirror.upsert(noteFor(file, kind, content, version), ctx.now);
@@ -223,6 +228,8 @@ type Scanned = "deferred" | "restart" | { nextPageToken: string | undefined; fol
 async function scanListing(run: Run, listing: DriveSource, pageToken: string | undefined, position: Record<string, unknown>, seen: boolean): Promise<Scanned> {
   const page = await run.drive.listFiles(listing, pageToken, PAGE_SIZE).catch((error: unknown) => {
     if (pageToken && rejectsPageToken(error)) return null;
+    // The folder or shared drive is gone or no longer shared: nothing to list, and the sweep asks Drive about each of its notes.
+    if (!pageToken && listing.kind !== "shared" && error instanceof DriveError && error.status === 404) return { files: [], nextPageToken: undefined };
     throw error;
   });
   if (!page) return "restart";

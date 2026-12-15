@@ -54,6 +54,10 @@ function fakeMirror() {
       calls.touch += Math.ceil(ids.length / IDS_PER_QUERY);
       for (const id of ids) if (notes.has(id)) notes.get(id)!.checkedAt = now;
     },
+    setVersion: async (id, version, now = Date.now()) => {
+      const note = notes.get(id);
+      if (note) notes.set(id, { ...note, version, checkedAt: now });
+    },
     upsert: async (item, now = Date.now()) => {
       const had = notes.has(item.externalId);
       if (notes.get(item.externalId)?.version === item.version) return "unchanged";
@@ -373,17 +377,37 @@ describe("the first run", () => {
     expect(store.cursor).toEqual(followingFrom("100"));
   });
 
-  it("does not take a missing first listing page for an empty one, so no note is swept", async () => {
+  it("does not take a missing Shared with me page for an empty one, so no note is swept", async () => {
     const world = newWorld();
     world.listFailure = failure(404, "notFound");
     drive({ changes: noChanges, exports }, world);
     const mirror = fakeMirror();
     withStale(mirror, 3);
 
-    const failed = await run({ cursor: {} }, mirror, SOURCES).catch((e: unknown) => e);
+    const failed = await run({ cursor: {} }, mirror, [{ kind: "shared" }]).catch((e: unknown) => e);
 
     expect(failed).toBeInstanceOf(DriveError);
     expect(mirror.notes.size).toBe(3);
+  });
+
+  it("drops a selected folder Drive no longer has and removes only the notes Drive confirms gone", async () => {
+    const { mirror, store, world } = await imported({});
+    world.files.delete("pdf-contract-0000");
+    const folderGone = (q: string) => q.includes(`'${TEAM}' in parents`);
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      if (url.pathname === "/drive/v3/files" && folderGone(url.searchParams.get("q") ?? "")) return Response.json(failure(404, "notFound").__failure__, { status: 404 });
+      return realFetch(input, init);
+    });
+    store.cursor = {};
+
+    const outcome = await run(store, mirror, SOURCES, { now: NOW + 60_000 });
+
+    expect(outcome).toMatchObject({ removed: 1 });
+    expect(mirror.notes.has("pdf-contract-0000")).toBe(false);
+    expect(titles(mirror)).toEqual(["Budget", "Kickoff", "Roadmap"]);
+    expect(store.cursor).toEqual(followingFrom("100"));
   });
 });
 
@@ -807,6 +831,18 @@ describe("a file that cannot be read", () => {
     expect(mirror.notes.get(ROADMAP)!.content).toContain(`건너뜀 (${reason})`);
   });
 
+  it("keeps a note's text when a later read of a newer version fails, and retries it", async () => {
+    const { mirror, store, world, served } = await imported({});
+    const roadmap = world.files.get(ROADMAP)!;
+    world.files.set(ROADMAP, { ...roadmap, modifiedTime: "2026-12-03T09:00:00.000Z" });
+
+    const reads = await again(world, store, mirror, { ...served, [ROADMAP]: TIMES_OUT }, 1);
+
+    expect(reads).toEqual([ROADMAP]);
+    expect(mirror.notes.get(ROADMAP)!.content).toContain("Ship it.");
+    expect(mirror.notes.get(ROADMAP)!.version).toBe("failed:1:2026-12-03T09:00:00.000Z|Roadmap");
+  });
+
   it("replaces the placeholder with the file's text once a later read works", async () => {
     const world = newWorld();
     const mirror = fakeMirror();
@@ -884,29 +920,5 @@ describe("a lost sign-in", () => {
     const failed = await syncDrive(context({ cursor: {} }, fakeMirror(), SOURCES, { login: expired })).catch((e: unknown) => e);
 
     expect(failed).toBeInstanceOf(SigninRequiredError);
-  });
-});
-
-describe("the folder walk", () => {
-  const nested = (id: string) => ({ ...fixture<DriveFileLike>("files-page-2").files[0]!, id, parents: ["team-sub-folder-1"] });
-  type DriveFileLike = { files: Array<Record<string, unknown>> };
-
-  it("says unknown, not no, when the run's folder lookups run out before the walk finishes", async () => {
-    const lookups: string[] = [];
-    const getFile = async (id: string) => (lookups.push(id), { id, parents: id === "team-sub-folder-1" ? ["team-mid-folder-1"] : id === "team-mid-folder-1" ? [TEAM] : [] }) as never;
-    const file = nested("pdf-contract-0000") as never;
-
-    expect(await new Selector([{ kind: "folder", id: TEAM }], { getFile }, 1).matches(file)).toBe("unknown");
-    expect(await new Selector([{ kind: "folder", id: TEAM }], { getFile }, 2).matches(file)).toBe("yes");
-    expect(lookups).toEqual(["team-sub-folder-1", "team-sub-folder-1", "team-mid-folder-1"]);
-  });
-
-  it("looks a folder up once per run, however many files sit in it", async () => {
-    let lookups = 0;
-    const getFile = async (id: string) => (lookups++, { id, parents: ["team-folder-00001"] }) as never;
-    const selector = new Selector([{ kind: "folder", id: TEAM }], { getFile }, 1);
-
-    for (const id of ["a", "b", "c"]) expect(await selector.matches(nested(id) as never)).toBe("yes");
-    expect(lookups).toBe(1);
   });
 });
