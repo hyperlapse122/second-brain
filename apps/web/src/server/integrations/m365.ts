@@ -151,8 +151,9 @@ function splitCursor(cursor: Record<string, unknown>): Record<string, Record<str
 }
 
 export const provider: Provider = {
-  // The token refresh, the three parts (each at its own worst), and the cursor save a failing run makes.
-  maxQueries: QUERIES.secretRotation + MAIL_QUERIES + CHAT_QUERIES + CALENDAR_QUERIES + QUERIES.cursorSave,
+  // The sync's own token refresh and one more per part (each part holds its own tokens and refreshes on a 401), the
+  // three parts at their worst, and the cursor save a failing run makes.
+  maxQueries: (1 + PARTS.length) * QUERIES.secretRotation + MAIL_QUERIES + CHAT_QUERIES + CALENDAR_QUERIES + QUERIES.cursorSave,
   parseConfig: (raw) => m365ConfigSchema.parse(raw),
 
   // There is nothing to check against Microsoft before the owner signs in; the sign-in itself proves the tenant and client.

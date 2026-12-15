@@ -34,6 +34,8 @@ function graph(chats: GraphChat[], messages: Record<string, GraphChatMessage[]>,
     vi.fn(async (input: RequestInfo | URL) => {
       const url = decodeURIComponent(String(input));
       urls.push(url);
+      const one = /\/me\/chats\/([^/?]+)/.exec(url)?.[1];
+      if (one) return Response.json(chats.find((c) => c.id === one) ?? {}, { status: chats.some((c) => c.id === one) ? 200 : 404 });
       if (url.includes("/me/chats")) return Response.json({ value: [...chats].sort((a, b) => b.lastMessagePreview!.createdDateTime!.localeCompare(a.lastMessagePreview!.createdDateTime!)) });
       const id = /\/chats\/([^/]+)\/messages/.exec(url)![1]!;
       if (refused.includes(id)) return Response.json({ error: { code: "Forbidden" } }, { status: 403 });
@@ -289,5 +291,35 @@ describe("teams sync of one chat with more changed days than a run may read", ()
     expect((await run(store, mirror)).created).toBe(5);
     expect(mirror.items.size).toBe(15);
     expect(store.cursor).toEqual({ since: dayAt(14), chats: {} });
+  });
+
+  it("does not lose the days left when edits made after the newest message put the chat's mark past its preview time", async () => {
+    const dayAt = (i: number) => new Date(Date.UTC(2026, 11, 8 + i, 3)).toISOString();
+    const preview = dayAt(14);
+    // Every day was edited or reacted to after the newest message was written, one minute apart.
+    const editedAt = (i: number) => new Date(Date.parse(preview) + 3_600_000 + i * 60_000).toISOString();
+    const data = Array.from({ length: 15 }, (_, i) => m(`m${i}`, dayAt(i), `day ${i}`, editedAt(i)));
+    graph([{ ...chatA, lastMessagePreview: { createdDateTime: preview } }], { A: data });
+    const store = { cursor: {} as Record<string, unknown> };
+    const mirror = memoryMirror();
+
+    expect((await run(store, mirror)).created).toBe(10);
+    // The mark is past the preview time, which would end the chat's candidacy; the cursor says it is unfinished.
+    expect(Date.parse((store.cursor.chats as Record<string, string>).A!)).toBeGreaterThan(Date.parse(preview));
+    expect(store.cursor.cut).toEqual(["A"]);
+    expect(store.cursor.since).toBe("2026-12-07T00:00:00.000Z");
+
+    expect((await run(store, mirror)).created).toBe(5);
+    expect(mirror.items.size).toBe(15);
+    expect(store.cursor.cut).toBeUndefined();
+  });
+
+  it("drops a cut chat that Graph no longer has instead of failing the run", async () => {
+    graph([], {});
+    const store = { cursor: { since: "2026-12-07T00:00:00.000Z", chats: { A: "2026-12-20T00:00:00.000Z" }, cut: ["A"] } as Record<string, unknown> };
+
+    await run(store, memoryMirror());
+
+    expect(store.cursor.cut).toBeUndefined();
   });
 });

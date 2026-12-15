@@ -42,6 +42,7 @@ const { provider: notion } = await import("./notion.ts");
 const { provider: ical } = await import("./ical.ts");
 const { provider: imap } = await import("./imap.ts");
 const { provider: m365 } = await import("./m365.ts");
+const { provider: google } = await import("./google.ts");
 const { Mirror } = await import("./mirror.ts");
 
 const NOW = Date.parse("2026-12-10T00:00:00Z");
@@ -232,14 +233,21 @@ describe("m365", () => {
     const config = { tenantId: "7b5f3fb3-fa67-4870-aa34-d9dfa4e18bad", clientId: "6d9c8f47-81f2-4b7f-a4e9-548c3c837f79", upn: "me@x.com", chat: { triage: { mode: "all" } } };
     const cursor = { mail: { since: "2026-12-01T00:00:00Z", atSince: [], ids: "immutable" }, chat: { since: "2026-11-01T00:00:00.000Z", chats: {} } };
 
-    const { outcome, saved, spent } = await worst(m365, { integration, secret, config, cursor, mirror });
+    const { outcome, spent } = await worst(m365, { integration, secret, config, cursor, mirror });
 
     // Ten mails, ten chat days (the cap holds inside one chat), ten calendar updates, and every removal and check.
     expect(outcome.created).toBe(MAX_ITEMS_PER_RUN);
     expect(outcome.updated).toBe(2 * MAX_ITEMS_PER_RUN);
     expect(outcome.removed).toBe(30);
     expect(spent).toBeLessThanOrEqual(m365.maxQueries);
-    // The five chat days the run did not reach are still ahead of the chat's mark.
-    expect(Object.keys(saved)).toContain("chat");
+    // The five chat days the run did not reach stay ahead of the chat's mark, and the chat is marked unfinished.
+    expect(outcome.cursor.chat).toEqual({ since: "2026-11-01T00:00:00.000Z", chats: { "chat-1": new Date(dayOf(9).getTime() - 1).toISOString() }, cut: ["chat-1"] });
+  });
+});
+
+describe("the declared worst cases", () => {
+  it("add up as derived in query-cost.ts and the provider comments, MIP session and per-part token refreshes included", () => {
+    expect(MAIL_QUERIES).toBe(302);
+    expect({ google: google.maxQueries, ical: ical.maxQueries, notion: notion.maxQueries, imap: imap.maxQueries, m365: m365.maxQueries }).toEqual({ google: 281, ical: 201, notion: 201, imap: 302, m365: 715 });
   });
 });

@@ -11,24 +11,26 @@ import { Selector } from "./google-selector.ts";
 import type { Mirror, MirrorItem } from "./mirror.ts";
 import { NetworkError, parseOAuthSecret, SigninRequiredError } from "./oauth.ts";
 import { itemProgress, SKIPPED } from "./progress.ts";
+import { QUERIES, UPSERT } from "./query-cost.ts";
 import { IDS_PER_QUERY, MAX_ITEMS_PER_RUN, type Provider, type SyncContext, type SyncOutcome } from "./types.ts";
 
 /**
  * Pages of files or changes one run reads before it saves its place and stops; the next run goes on. This and the
  * caps below (`MAX_REMOVALS_PER_RUN`, `MAX_ITEMS_PER_RUN` reads, `MAX_FOLDER_LOOKUPS_PER_RUN`) are what one run may
- * spend. D1 allows 1,000 queries per invocation, and the cron runs up to five integrations in one, so they bound a
- * Drive row's worst run. The counts come from reading the code, not from a measurement:
- * - the cursor is saved once per page, once at the start of a fresh import, and twice around each file read
- *   (`itemProgress`): at most 5 + 1 + 2 * 10 = 26;
- * - each page looks up the mirrored versions once, and an import page also marks its files seen once: at most 5 * 2 = 10;
- * - a read that writes a note costs about 13 queries (the lookup, the workspace and container, the note, its event or
- *   history, the item row, and the enrichment that follows): at most 10 * 13 = 130;
- * - a removal costs about 6 queries, and a sweep also spends 2 on listing its candidates and marking the kept ones
- *   seen: at most 15 * 6 + 2 = 92;
- * - the retry of failed reads, which runs once at the end of a run in the `changes` phase, looks up the failed ones in
- *   one query; the reads and removals it makes come out of the same caps as the ones above, so it adds 1;
- * - the run's own bookkeeping (loading the row, stamping the attempt, rotating a token, saving the outcome): about 8.
- * That is about 271 queries in the worst run, which an import that ends in its sweep can reach. Drive calls, folder
+ * spend. D1 allows 1,000 queries per invocation, and the cron runs several integrations in one, so they bound a
+ * Drive row's worst run, which is `provider.maxQueries`. The counts come from reading the code, and the tests run
+ * the cap cases against a real schema (`google-sync.test.ts`). `runSync`'s own 3 queries are not in this sum:
+ * - the cursor is saved once per page, once at the start of a fresh import, once more when the `changes` phase hands
+ *   over to its retries, and twice around each file read (`itemProgress`): 5 + 1 + 1 + 2 * 10 = 27;
+ * - each page looks up the mirrored versions once, and an import page also marks its files seen once: 5 * 2 = 10;
+ * - a read that writes a note costs `UPSERT` (14: the lookup, the workspace and container, the note, its event or
+ *   history, the item row, the due-date marks, and the enrichment that follows): 10 * 14 = 140;
+ * - a removal costs `QUERIES.removed` (6), and a sweep also spends 2 on listing its candidates and marking the kept
+ *   ones seen: 15 * 6 + 2 = 92;
+ * - the retry of failed reads, which runs once at the end of a run in the `changes` phase, looks up the failed ones
+ *   in one query and may need a second; the reads and removals it makes come out of the same caps as above: 2;
+ * - one token refresh, rotated through `patchIntegrationSecret`: `QUERIES.secretRotation` (10).
+ * That is 281 queries in the worst run, which an import that ends in its sweep can reach. Drive calls, folder
  * lookups, and the checks a sweep makes are HTTP and cost no D1 query: at most 1 token refresh, 1 start token, 5
  * listing pages, 5 lookups that place a selected folder in its shared drive, 10 reads, 100 folder lookups, the 15
  * candidate checks, and 10 lookups of failed files before their retry, which is under 150 subrequests.
@@ -475,8 +477,8 @@ export async function syncDrive(ctx: DriveContext): Promise<SyncOutcome> {
 }
 
 export const provider: Provider = {
-  // The count in the comment above `MAX_PAGES_PER_RUN`, bookkeeping and enrichment included.
-  maxQueries: 271,
+  // The sum in the comment above `MAX_PAGES_PER_RUN`.
+  maxQueries: MAX_PAGES_PER_RUN + 2 + 2 * MAX_ITEMS_PER_RUN + 2 * MAX_PAGES_PER_RUN + MAX_ITEMS_PER_RUN * UPSERT + (MAX_REMOVALS_PER_RUN * QUERIES.removed + 2) + 2 + QUERIES.secretRotation,
   parseConfig: (raw) => googleConfigSchema.parse(raw),
 
   async validate(_secret, raw) {

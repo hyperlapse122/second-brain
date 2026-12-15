@@ -48,11 +48,14 @@ export type GetPage = <T>(url: string) => Promise<Page<T>>;
 
 /**
  * Where the chat walk stands. `since` is the newest last-message time every chat has been handled up to; `chats` holds
- * the chats handled further than that, each with the newest `lastModifiedDateTime` already mirrored.
+ * the chats handled further than that, each with the newest `lastModifiedDateTime` already mirrored. `cut` names the
+ * chats a run left halfway through their changed days: they stay candidates whatever their preview time says, and
+ * the `since` cleanup never drops their marks.
  */
 export interface TeamsCursor {
   since: string;
   chats: Record<string, string>;
+  cut?: string[];
 }
 
 const isTime = (v: unknown): v is string => typeof v === "string" && Number.isFinite(Date.parse(v));
@@ -60,7 +63,8 @@ const isTime = (v: unknown): v is string => typeof v === "string" && Number.isFi
 export function readTeamsCursor(raw: Record<string, unknown>, now: number): TeamsCursor {
   const since = isTime(raw.since) ? raw.since : new Date(now - FIRST_RUN_LOOKBACK_DAYS * DAY_MS).toISOString();
   const stored = raw.chats && typeof raw.chats === "object" ? (raw.chats as Record<string, unknown>) : {};
-  return { since, chats: Object.fromEntries(Object.entries(stored).filter((e): e is [string, string] => isTime(e[1]))) };
+  const cut = Array.isArray(raw.cut) ? raw.cut.filter((id): id is string => typeof id === "string") : [];
+  return { since, chats: Object.fromEntries(Object.entries(stored).filter((e): e is [string, string] => isTime(e[1]))), ...(cut.length > 0 ? { cut } : {}) };
 }
 
 const query = (params: Array<[string, string]>) => params.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
@@ -72,6 +76,9 @@ export const chatsUrl = () =>
     ["$orderby", "lastMessagePreview/createdDateTime desc"],
     ["$top", "50"],
   ])}`;
+
+/** One chat with its members and last message, for a chat the walk no longer reaches. */
+export const chatUrl = (chatId: string) => `${GRAPH}/me/chats/${encodeURIComponent(chatId)}?${query([["$expand", "lastMessagePreview,members"]])}`;
 
 const messagesUrl = (chatId: string, orderBy: "lastModifiedDateTime" | "createdDateTime", filter: string) =>
   `${GRAPH}/chats/${encodeURIComponent(chatId)}/messages?${query([

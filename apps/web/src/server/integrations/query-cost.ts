@@ -37,14 +37,18 @@ export const UPSERT = Math.max(QUERIES.created, QUERIES.updated, QUERIES.tombsto
 /** A run that writes at most `MAX_ITEMS_PER_RUN` items and removes at most `removals` (iCal, Notion, Outlook calendar). */
 export const itemsAndRemovals = (removals: number) => MAX_ITEMS_PER_RUN * UPSERT + removals * QUERIES.removed;
 
+/** `openMip` for a protected mail, once per sync: the signed-in row lookup, and the token it may rotate. */
+const MIP_QUERIES = QUERIES.read + QUERIES.secretRotation;
+
 /** Mirrored mails a sync run checks for deletion (`PROBE_PER_RUN` in mail/sync.ts). */
 const PROBES = 20;
 
 /**
  * The mail half of a mailbox sync: per new mail the id check, two cursor saves and the note; then the deletion check
- * (one `stalest` and `PROBES` presence records). 10 * (1 + 2 + 12) + 1 + 20 * 7 = 291.
+ * (one `stalest` and `PROBES` presence records), and the MIP session a protected mail opens once.
+ * 10 * (1 + 2 + 12) + 1 + 20 * 7 + 11 = 302.
  */
-export const MAIL_QUERIES = MAX_ITEMS_PER_RUN * (QUERIES.read + 2 * QUERIES.cursorSave + QUERIES.created) + QUERIES.read + PROBES * QUERIES.presence;
+export const MAIL_QUERIES = MAX_ITEMS_PER_RUN * (QUERIES.read + 2 * QUERIES.cursorSave + QUERIES.created) + QUERIES.read + PROBES * QUERIES.presence + MIP_QUERIES;
 
 /** The chat half of a Microsoft 365 sync: at most `MAX_ITEMS_PER_RUN` days, each two cursor saves, a version read and an upsert. 10 * (2 + 1 + 14) = 170. */
 export const CHAT_QUERIES = MAX_ITEMS_PER_RUN * (2 * QUERIES.cursorSave + QUERIES.read + UPSERT);
