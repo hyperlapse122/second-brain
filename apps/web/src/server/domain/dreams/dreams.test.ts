@@ -903,6 +903,18 @@ describe("claims", () => {
     expect((await proposals())[0]).toMatchObject({ status: "applied", applied: { n1: 2 } });
   });
 
+  it("does not restore a note the owner trashed between the check and the undo", async () => {
+    const row = await proposeMerge();
+    await resolveDream(owner, row.id, "apply");
+    hooks.beforeLoad = async () => {
+      await db().update(notes).set({ deletedAt: Date.now() }).where(eq(notes.id, "n1"));
+    };
+
+    await expect(resolveDream(owner, row.id, "revert")).rejects.toMatchObject({ code: "conflict" });
+    expect((await noteOf("n1")).deletedAt).not.toBeNull();
+    expect((await proposals())[0]).toMatchObject({ status: "applied", applied: { n1: 2 } });
+  });
+
   it("settles an abandoned claim when the queue is listed, so no row stays in progress", async () => {
     const row = await proposeRetag();
     await db().update(dreamProposals).set({ status: "applying", applied: {}, resolvedAt: ABANDONED }).where(eq(dreamProposals.id, row.id));
