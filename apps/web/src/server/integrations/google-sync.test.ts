@@ -29,6 +29,8 @@ const TIMES_OUT = "__times_out__";
 const BODY_BREAKS = "__body_breaks__";
 /** An export Drive answers with a rate limit. */
 const THROTTLED = "__throttled__";
+/** Drive answers the read with its daily quota error, a 403. */
+const DAILY_LIMIT = "__daily_limit__";
 const DAY = 86_400_000;
 /** The time of the nth change of a test feed, one second apart. */
 const at = (n: number) => new Date(Date.parse("2026-12-02T11:00:00Z") + n * 1000).toISOString();
@@ -211,6 +213,7 @@ function drive(pages: Pages, world = newWorld()) {
       if (body === TIMES_OUT) throw new DOMException("The operation timed out", "TimeoutError");
       if (body === BODY_BREAKS) return new Response(new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) }));
       if (body === THROTTLED) return Response.json(failure(429, "rateLimitExceeded").__failure__, { status: 429 });
+      if (body === DAILY_LIMIT) return Response.json(failure(403, "dailyLimitExceeded").__failure__, { status: 403 });
       return body === FAILS ? Response.json(failure(400, "badRequest").__failure__, { status: 400 }) : new Response(body ?? "");
     }
     const one = /^\/drive\/v3\/files\/([^/]+)$/.exec(url.pathname);
@@ -1118,7 +1121,7 @@ describe("a file that cannot be read", () => {
 
     it("still asks the owner to sign in again when the sign-in is lost during a retry", async () => {
       const { world, mirror, store } = await failedRoadmap();
-      drive({ changes: noChanges, exports }, world);
+      drive({ changes: { "100": { changes: [], newStartPageToken: "105" } }, exports }, world);
       const realFetch = globalThis.fetch;
       vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) =>
         new URL(String(input)).pathname === `/drive/v3/files/${ROADMAP}` ? new Response("{}", { status: 401 }) : realFetch(input, init),
@@ -1127,6 +1130,8 @@ describe("a file that cannot be read", () => {
       const failed = await run(store, mirror, SOURCES, { now: NOW + 60_000 }).catch((e: unknown) => e);
 
       expect(failed).toBeInstanceOf(SigninRequiredError);
+      expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "105" });
+      expect(store.cursor).not.toHaveProperty("inflight");
     });
 
     it("sends a failed read Drive cannot settle to the back of the line, so the others still get their turn", async () => {
@@ -1218,6 +1223,14 @@ describe("a file that cannot be read", () => {
     expect(mirror.notes.get("sheet-budget-0000")!.content).toContain("건너뜀 (읽기 실패)");
     expect(mirror.notes.get(ROADMAP)!.content).toContain("Ship it.");
     expect(store.cursor).toEqual(followingFrom("100"));
+  });
+
+  it("stops the run, and writes no placeholder, when Drive's daily quota is spent", async () => {
+    drive({ changes: noChanges, exports: { ...exports, "doc-roadmap-0000": DAILY_LIMIT } });
+    const mirror = fakeMirror();
+
+    expect(await run({ cursor: {} }, mirror, SOURCES).catch((e: unknown) => e)).toBeInstanceOf(DriveError);
+    expect(mirror.notes.has("doc-roadmap-0000")).toBe(false);
   });
 
   it("stops the run, and writes no placeholder, when Drive rate-limits a read", async () => {
