@@ -37,7 +37,7 @@ function ConnectionsSettings() {
   });
 
   return (
-    <div className="mx-auto grid w-full max-w-3xl gap-10 p-4 md:p-6">
+    <div className="grid gap-10">
       <section className="flex flex-col gap-3">
         <div className="flex flex-col gap-1">
           <h2 className="font-semibold">연결된 앱</h2>

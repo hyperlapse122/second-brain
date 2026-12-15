@@ -27,7 +27,7 @@ function ExportSettings() {
   });
 
   return (
-    <div className="mx-auto grid w-full max-w-3xl gap-10 p-4 md:p-6">
+    <div className="grid gap-10">
       <section className="flex flex-col gap-3">
         <h2 className="font-semibold">내보내기</h2>
         <p className="text-sm text-muted-foreground">

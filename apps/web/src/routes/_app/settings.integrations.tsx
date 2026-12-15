@@ -20,7 +20,7 @@ export const Route = createFileRoute("/_app/settings/integrations")({ validateSe
 function IntegrationsPage() {
   const { oauth, integration } = Route.useSearch();
   return (
-    <div className="mx-auto grid w-full max-w-3xl gap-6 p-4 md:p-6">
+    <div className="grid gap-6">
       {oauth === "connected" ? (
         <Alert>
           <AlertDescription>{integration ?? "Microsoft 365"}에 로그인했어요. 이제 지금 동기화하거나 15분 주기를 기다리면 됩니다.</AlertDescription>

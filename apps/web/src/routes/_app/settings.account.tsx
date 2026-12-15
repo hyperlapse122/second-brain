@@ -46,7 +46,7 @@ function SectionHeading({ title, children }: { title: string; children?: React.R
 
 function AccountSettings() {
   return (
-    <div className="mx-auto grid w-full max-w-3xl gap-10 p-4 md:p-6">
+    <div className="grid gap-10">
       <Profile />
       <Password />
       <Passkeys />

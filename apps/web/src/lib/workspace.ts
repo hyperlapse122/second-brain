@@ -1,4 +1,4 @@
-import { useSearch } from "@tanstack/react-router";
+import { notFound, useSearch } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { workspacesQuery } from "./queries";
@@ -12,3 +12,11 @@ export function useWorkspaceScope() {
 }
 
 export type Workspace = ReturnType<typeof useWorkspaceScope>["workspaces"][number];
+
+/** The workspace a `/settings/workspace/$slug` route names. The route loader rejects unknown slugs, so a miss here means it vanished meanwhile. */
+export function useWorkspaceBySlug(slug: string): Workspace {
+  const { data } = useSuspenseQuery(workspacesQuery());
+  const workspace = data.find((w) => w.slug === slug);
+  if (!workspace) throw notFound();
+  return workspace;
+}

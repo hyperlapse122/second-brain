@@ -19,7 +19,7 @@ export const Route = createFileRoute("/_app/settings/tools")({ validateSearch: s
 function ToolsPage() {
   const { oauth, server } = Route.useSearch();
   return (
-    <div className="mx-auto grid w-full max-w-3xl gap-6 p-4 md:p-6">
+    <div className="grid gap-6">
       {oauth === "connected" ? (
         <Alert>
           <AlertDescription>{server ?? "MCP 서버"}에 로그인했어요. 읽기 전용 도구를 먼저 허용했으니 필요하면 아래에서 조정하세요.</AlertDescription>
