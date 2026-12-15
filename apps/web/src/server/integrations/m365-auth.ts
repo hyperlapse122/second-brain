@@ -46,7 +46,7 @@ export type M365Secret = z.infer<typeof m365SecretSchema>;
 export const parseM365Secret = (plain: string): M365Secret => (plain ? m365SecretSchema.parse(JSON.parse(plain)) : {});
 export const serializeM365Secret = (secret: M365Secret): string => JSON.stringify(secret);
 
-/** The Graph permissions every login has: the mailbox and the Teams chats. A refresh requires exactly these. */
+/** The Graph permissions the code redemption asks for: sign-in, the mailbox, and the Teams chats. */
 const GRAPH_SCOPES = "User.Read Mail.Read Chat.Read";
 
 /**
@@ -74,8 +74,11 @@ export const M365_SCOPES = {
    * Graph alone; the consent the authorize step granted for other resources stays on the refresh token.
    */
   redeem: `openid profile offline_access ${GRAPH_SCOPES}`,
-  /** What a refresh asks for to get a Graph access token. */
-  graph: `${GRAPH_SCOPES} offline_access`,
+  /**
+   * What a refresh asks for to get a Graph access token. No part's scope is named: the access token carries every Graph
+   * scope the account consented to, so a part whose consent is missing fails alone instead of failing the refresh.
+   */
+  graph: "User.Read offline_access",
 } as const;
 
 const GRAPH_RESOURCE = "https://graph.microsoft.com/";
@@ -88,6 +91,10 @@ export function coversScopes(granted: string, wanted: string): boolean {
   const have = scopeSet(granted);
   return [...scopeSet(wanted)].every((s) => OIDC_SCOPES.has(s) || have.has(s));
 }
+
+/** Why a part was skipped or refused for lack of consent to its Graph scope. `label` names the part for the owner. */
+export const partNotGrantedMessage = (label: string) => `이 Microsoft 365 로그인에는 ${label} 읽기 권한이 아직 허용되지 않았어요. 설정 → 연결에서 다시 로그인하면 허용됩니다.`;
+
 /** Entra v2 refresh tokens are multi-resource: a refresh with one resource's scope returns that resource's token. */
 export const MIP_SCOPES = {
   "https://aadrm.com": "https://aadrm.com/user_impersonation",
@@ -148,28 +155,31 @@ export class M365Tokens {
     this.secret = deps.secret;
   }
 
+  /** The login as stored now, after any refresh this run made. */
+  get stored(): M365Secret {
+    return this.secret;
+  }
+
   /** The scopes the stored access token was granted; empty when no token is stored. */
   get grantedScope(): string {
     return this.secret.tokens?.scope ?? "";
   }
 
   /**
-   * A Graph access token, refreshed when it is within a minute of expiry, when `force` says Graph refused it, or when it
-   * lacks a scope the row needs now (a login from before mail and chats shared one row). Consent is per user and app,
-   * not per token, so a refresh can widen the scopes without a new login as long as the account consented to them.
+   * A Graph access token, refreshed when it is within a minute of expiry or when `force` says Graph refused it.
+   * `grantedScope` is current once this returns, so a caller can check what the account consented to.
    */
   async graph(force = false): Promise<string> {
     const tokens = this.secret.tokens;
     if (!tokens) throw new SigninRequiredError();
-    const covered = coversScopes(tokens.scope, M365_SCOPES.graph);
-    if (!force && covered && tokens.expiresAt - EXPIRY_SKEW_MS > this.deps.now()) return tokens.accessToken;
+    if (!force && tokens.expiresAt - EXPIRY_SKEW_MS > this.deps.now()) return tokens.accessToken;
     const issued = await requestToken(this.deps.config, { grant_type: "refresh_token", refresh_token: tokens.refreshToken, scope: M365_SCOPES.graph }, this.deps.fetchImpl);
     const next = {
       refreshToken: issued.refresh_token ?? tokens.refreshToken,
       accessToken: issued.access_token,
       expiresAt: this.deps.now() + issued.expires_in * 1000,
-      // A reply without `scope` granted what was asked (RFC 6749 §5.1).
-      scope: issued.scope ?? M365_SCOPES.graph,
+      // A reply without `scope` granted what was asked (RFC 6749 §5.1), which names no resource scope to learn from.
+      scope: issued.scope ?? tokens.scope,
     };
     const stored = parseM365Secret(
       await this.deps.patch((current) => {
@@ -181,9 +191,6 @@ export class M365Tokens {
     );
     this.secret = stored;
     if (!stored.tokens) throw new SigninRequiredError();
-    // Entra issued this run a token without a scope the row needs: only a new login can ask the account to consent to it.
-    // A token another run stored is not judged here; if it lacks a scope, the next call refreshes again.
-    if (stored.tokens.accessToken === next.accessToken && !coversScopes(next.scope, M365_SCOPES.graph)) throw new SigninRequiredError("Microsoft 365 권한이 부족합니다. 메일과 Teams 채팅을 함께 읽도록 다시 로그인하세요.");
     return stored.tokens.accessToken;
   }
 
