@@ -50,16 +50,25 @@ Building a Second Brain method:
     - **retag** needs no model. Tags that differ only in `-`, `_`, or spaces are grouped, and the most used spelling
       wins (ties: shortest, then alphabetical). A group that would rewrite more than 100 notes is skipped, and so are
       mirror, mail, and review notes, whose sync resets their tags. Apply reads the notes at that moment. The phase
-      stops when the night's D1 query budget runs low and finishes the next night.
+      stops when the night's D1 query budget runs low, checked before each workspace's queries, and finishes the next night.
     - **Queue.** `unique(workspace_id, key)` makes the pass idempotent: a rerun or a crash never duplicates a row, and
-      a dismissed proposal is never proposed again, while a `stale` one is replaced by the new proposal. `basis` holds
-      the note versions the proposal read; apply marks the row `stale` and changes nothing when any differs, and writes
-      a note only at its basis version. Apply claims the row as `applied` with `applied` empty, and each note write is
-      recorded into `applied` as it happens. An error after a write leaves the row `applied`, so 되돌리기 undoes what was
-      written; an error before any write puts it back to `pending`. Revert uses `undoNote` per note in `applied`,
-      refuses when one of them changed since, and drops each from `applied` as it is undone, so a failed revert is
-      retried; when none is left the row is `reverted`. A status moves only by a conditional update, so applying twice
-      does nothing the second time. One push, "정리 제안 N건", goes out only on nights that queued something.
+      a dismissed proposal is never proposed again, while a `stale` one is replaced by the new proposal under a new id,
+      so a client holding the old id cannot apply content it never saw. `basis` holds the note versions the proposal
+      read; apply marks the row `stale` and changes nothing when any differs, and writes a note only at its basis
+      version. The status is a state machine, and each move is a conditional update, so applying twice does nothing the
+      second time: apply goes `pending → applying → applied` and revert goes `applied → reverting → reverted`. Only the
+      request that wins the claim into `applying` or `reverting` touches notes; any other action on that row is refused
+      (a repeat of the same action returns the row). Each note write is recorded into `applied` as it happens, and the
+      recorder updates only a row still `applying`, so a handler stops when the row was settled under it. An error
+      after a write leaves the row `applied`, so 되돌리기 undoes what was written; an error before any write puts it
+      back to `pending`. Revert claims after checking that no note in `applied` changed since, uses `undoNote` per note,
+      and drops each from `applied` (only while `reverting`); an error puts the row back to `applied` with the notes not
+      yet undone, so a retry finishes them. A claim is dated by `resolved_at`; one older than 10 minutes belongs to a
+      dead worker and is settled, by the owner's next action on that row and by the nightly run for every row:
+      `applying` becomes `applied` when it recorded a write and `pending` when not, and `reverting` becomes `applied`.
+      `/dreams` and MCP `list_proposals` show these rows as in progress with no action buttons. Apply inserts its
+      `supersedes` link with `note = 'dream'` and leaves a link that already exists alone, so revert deletes only links
+      the dream created. One push, "정리 제안 N건", goes out only on nights that queued something.
 - **Weekly Review.** A cron job writes a review note for each active workspace. The review covers:
   - inbox items to process
   - overdue and upcoming tasks
@@ -343,7 +352,7 @@ notes(id, workspace_id → workspaces, container_id → containers NULL = inbox,
 notes_fts(title, content, summary)  — FTS5 trigram, external content = notes, kept by triggers
 note_versions(id, note_id, version, title, content, tags, status, container_id, reason, actor, created_at)
 dream_proposals(id, workspace_id → workspaces, key, change JSON: merge|supersede|retag, reason, basis JSON, applied JSON | NULL,
-                status: pending|applied|dismissed|reverted|stale, created_at, resolved_at) UNIQUE(workspace_id, key)
+                status: pending|applying|applied|reverting|dismissed|reverted|stale, created_at, resolved_at = decision or claim time) UNIQUE(workspace_id, key)
 links(source_id, target_id, type: relates_to|supersedes|duplicate_of|part_of|follows, provenance: explicit|inferred,
       weight, created_at) PK(source_id, target_id, type)
 access_tokens(id, name, token_hash UNIQUE, workspace_ids JSON | NULL = all, default_workspace_id,

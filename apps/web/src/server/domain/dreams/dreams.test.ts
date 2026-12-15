@@ -10,6 +10,7 @@ const database = vi.hoisted(() => ({ current: undefined as unknown }));
 const hooks = vi.hoisted(() => ({
   beforeLoad: undefined as (() => Promise<void>) | undefined,
   failWrite: undefined as ((noteId: string) => boolean) | undefined,
+  afterWrite: undefined as ((noteId: string) => Promise<void>) | undefined,
 }));
 vi.mock("../notes.ts", async (original) => {
   const actual = await original<typeof import("../notes.ts")>();
@@ -23,7 +24,9 @@ vi.mock("../notes.ts", async (original) => {
     },
     writeNote: async (...args: Parameters<typeof actual.writeNote>) => {
       if (hooks.failWrite?.(args[1].id)) throw new Error("write failed");
-      return actual.writeNote(...args);
+      const written = await actual.writeNote(...args);
+      await hooks.afterWrite?.(args[1].id);
+      return written;
     },
   };
 });
@@ -47,6 +50,7 @@ const db = () => store.db;
 beforeEach(async () => {
   hooks.beforeLoad = undefined;
   hooks.failWrite = undefined;
+  hooks.afterWrite = undefined;
   vi.mocked(chat).mockReset();
   store = testDb();
   database.current = store.db;
@@ -297,7 +301,8 @@ describe("retag", () => {
     await db().update(notes).set({ tags: ["x-y"] }).where(eq(notes.id, "t0"));
 
     expect((await runDreams()).created).toBe(1);
-    expect(await proposals()).toMatchObject([{ id: stale!.id, status: "pending", applied: null, resolvedAt: null }]);
+    expect(await proposals()).toMatchObject([{ status: "pending", applied: null, resolvedAt: null }]);
+    expect((await proposals())[0]?.id).not.toBe(stale!.id);
   });
 
   it("stops proposing when the night's query budget runs low and finishes the next night", async () => {
@@ -630,6 +635,187 @@ describe("applying and reverting", () => {
       expect((await noteOf("t1")).version).toBe(1);
       await expect(resolveDream(owner, row.id, "apply")).rejects.toThrow("dismissed");
     });
+  });
+});
+
+describe("claims", () => {
+  const ABANDONED = Date.now() - 11 * 60 * 1000;
+  const status = async () => (await proposals())[0]?.status;
+
+  async function proposeMerge() {
+    await addNote("n1", { tags: ["a"] });
+    await addNote("n2", { tags: ["b"] });
+    await addLink("n1", "n2");
+    vi.mocked(chat).mockResolvedValue(duplicate);
+    await runDreams();
+    return (await proposals())[0]!;
+  }
+
+  async function proposeRetag() {
+    await addNote("t1", { tags: ["xy"] });
+    await addNote("t2", { tags: ["xy"] });
+    await addNote("t3", { tags: ["x-y"] });
+    await addNote("t4", { tags: ["x_y"] });
+    await runDreams();
+    return (await proposals())[0]!;
+  }
+
+  const supersedesLinks = () => db().select().from(links).where(eq(links.type, "supersedes"));
+
+  it("undoes each note once when two reverts overlap", async () => {
+    const row = await proposeMerge();
+    await resolveDream(owner, row.id, "apply");
+
+    const [first, second] = await Promise.allSettled([resolveDream(owner, row.id, "revert"), resolveDream(owner, row.id, "revert")]);
+    expect(first.status).toBe("fulfilled");
+    if (second.status === "rejected") expect(second.reason).toMatchObject({ code: "conflict" });
+    expect(await status()).toBe("reverted");
+    expect(await noteOf("n1")).toMatchObject({ title: "title n1", content: "content n1", tags: ["a"], version: 3 });
+    expect((await noteOf("n2")).deletedAt).toBeNull();
+  });
+
+  it("answers a revert that starts while another revert is working, without undoing a note twice", async () => {
+    const row = await proposeMerge();
+    await resolveDream(owner, row.id, "apply");
+    let overlapping: Awaited<ReturnType<typeof resolveDream>> | undefined;
+    hooks.beforeLoad = async () => {
+      overlapping = await resolveDream(owner, row.id, "revert");
+    };
+
+    expect((await resolveDream(owner, row.id, "revert")).status).toBe("reverted");
+    expect(overlapping?.status).toBe("reverting");
+    expect(await noteOf("n1")).toMatchObject({ content: "content n1", version: 3 });
+  });
+
+  it("keeps the owner's edit when a second revert arrives after the first finished", async () => {
+    const row = await proposeMerge();
+    await resolveDream(owner, row.id, "apply");
+    await resolveDream(owner, row.id, "revert");
+    await db().update(notes).set({ content: "owner edit", version: 4 }).where(eq(notes.id, "n1"));
+
+    expect((await resolveDream(owner, row.id, "revert")).status).toBe("reverted");
+    expect((await noteOf("n1")).content).toBe("owner edit");
+  });
+
+  it("refuses a revert, and a dismiss, while the proposal is applying", async () => {
+    const row = await proposeMerge();
+    const seen: Array<Promise<unknown>> = [];
+    hooks.beforeLoad = async () => {
+      expect(await status()).toBe("applying");
+      seen.push(expect(resolveDream(owner, row.id, "revert")).rejects.toThrow("applying"));
+      seen.push(expect(resolveDream(owner, row.id, "dismiss")).rejects.toThrow("applying"));
+      expect((await resolveDream(owner, row.id, "apply")).status).toBe("applying");
+    };
+
+    expect((await resolveDream(owner, row.id, "apply")).status).toBe("applied");
+    await Promise.all(seen);
+    expect(seen).toHaveLength(2);
+    expect((await noteOf("n1")).version).toBe(2);
+  });
+
+  it("refuses an apply while the proposal is reverting", async () => {
+    const row = await proposeMerge();
+    await resolveDream(owner, row.id, "apply");
+    let refused: Promise<unknown> | undefined;
+    hooks.beforeLoad = async () => {
+      expect(await status()).toBe("reverting");
+      refused = expect(resolveDream(owner, row.id, "apply")).rejects.toThrow("reverting");
+    };
+
+    await resolveDream(owner, row.id, "revert");
+    await refused;
+    expect(refused).toBeDefined();
+  });
+
+  it("stops writing when the proposal left applying, and leaves it as the other side set it", async () => {
+    const row = await proposeMerge();
+    hooks.beforeLoad = async () => {
+      await db().update(dreamProposals).set({ status: "pending", applied: null, resolvedAt: null }).where(eq(dreamProposals.id, row.id));
+    };
+
+    await expect(resolveDream(owner, row.id, "apply")).rejects.toThrow("no longer being applied");
+    expect((await proposals())[0]).toMatchObject({ status: "pending", applied: null });
+    expect((await noteOf("n2")).deletedAt).toBeNull();
+    expect(await supersedesLinks()).toEqual([]);
+  });
+
+  it("stops a retag after the note it was on when the proposal left applying", async () => {
+    const row = await proposeRetag();
+    hooks.afterWrite = async () => {
+      hooks.afterWrite = undefined;
+      await db().update(dreamProposals).set({ status: "applied" }).where(eq(dreamProposals.id, row.id));
+    };
+
+    await expect(resolveDream(owner, row.id, "apply")).rejects.toThrow("no longer being applied");
+    const rewritten = (await db().select().from(notes)).filter((n) => n.tags.includes("xy") && n.version === 2);
+    expect(rewritten).toHaveLength(1);
+    expect((await proposals())[0]?.status).toBe("applied");
+  });
+
+  it("settles an apply abandoned more than ten minutes ago: applied when it recorded a write, pending when not", async () => {
+    const row = await proposeRetag();
+    await resolveDream(owner, row.id, "apply");
+    const empty = { ...row, id: "dr_empty", key: "k-empty", status: "applying" as const, applied: {}, resolvedAt: ABANDONED };
+    const recorded = { ...row, id: "dr_recorded", key: "k-recorded", status: "applying" as const, applied: { t3: 2 }, resolvedAt: ABANDONED };
+    const fresh = { ...row, id: "dr_fresh", key: "k-fresh", status: "applying" as const, applied: {}, resolvedAt: Date.now() };
+    await db().insert(dreamProposals).values([empty, recorded, fresh]);
+
+    await runDreams();
+    const byId = Object.fromEntries((await proposals()).map((p) => [p.id, p]));
+    expect(byId.dr_empty).toMatchObject({ status: "pending", applied: null, resolvedAt: null });
+    expect(byId.dr_recorded).toMatchObject({ status: "applied", applied: { t3: 2 } });
+    expect(byId.dr_fresh?.status).toBe("applying");
+  });
+
+  it("settles a revert abandoned more than ten minutes ago back to applied, with the notes it had not undone", async () => {
+    const row = await proposeRetag();
+    await resolveDream(owner, row.id, "apply");
+    const [applied] = await proposals();
+    await db().update(dreamProposals).set({ status: "reverting", resolvedAt: ABANDONED }).where(eq(dreamProposals.id, row.id));
+
+    await runDreams();
+    expect((await proposals())[0]).toMatchObject({ status: "applied", applied: applied?.applied });
+  });
+
+  it("settles lazily when the owner touches an abandoned row, then carries out the action", async () => {
+    const row = await proposeRetag();
+    await resolveDream(owner, row.id, "apply");
+    await db().update(dreamProposals).set({ status: "reverting", resolvedAt: ABANDONED }).where(eq(dreamProposals.id, row.id));
+
+    expect((await resolveDream(owner, row.id, "revert")).status).toBe("reverted");
+    expect((await noteOf("t3")).tags).toEqual(["x-y"]);
+
+    const fresh = { ...row, id: "dr_abandoned", key: "k-abandoned", status: "applying" as const, applied: {}, resolvedAt: ABANDONED };
+    await db().insert(dreamProposals).values(fresh);
+    expect((await resolveDream(owner, "dr_abandoned", "dismiss")).status).toBe("dismissed");
+  });
+
+  it("does not settle a claim younger than ten minutes", async () => {
+    const row = await proposeRetag();
+    await db().update(dreamProposals).set({ status: "applying", applied: {}, resolvedAt: Date.now() - 5 * 60 * 1000 }).where(eq(dreamProposals.id, row.id));
+
+    await expect(resolveDream(owner, row.id, "dismiss")).rejects.toThrow("applying");
+    expect(await status()).toBe("applying");
+  });
+
+  it("leaves a supersedes link the owner made, even in the same direction, through apply and revert", async () => {
+    const row = await proposeMerge();
+    await db().insert(links).values({ sourceId: "n1", targetId: "n2", type: "supersedes", provenance: "explicit", weight: 0.7, note: "mine" });
+
+    await resolveDream(owner, row.id, "apply");
+    expect(await supersedesLinks()).toMatchObject([{ sourceId: "n1", targetId: "n2", weight: 0.7, note: "mine" }]);
+
+    await resolveDream(owner, row.id, "revert");
+    expect(await supersedesLinks()).toMatchObject([{ sourceId: "n1", targetId: "n2", weight: 0.7, note: "mine" }]);
+  });
+
+  it("marks the link it creates as its own, and revert removes only that one", async () => {
+    const row = await proposeMerge();
+    await resolveDream(owner, row.id, "apply");
+    expect(await supersedesLinks()).toMatchObject([{ sourceId: "n1", targetId: "n2", note: "dream" }]);
+
+    await resolveDream(owner, row.id, "revert");
+    expect(await supersedesLinks()).toEqual([]);
   });
 });
 

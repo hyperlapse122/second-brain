@@ -13,12 +13,16 @@ import { cn } from "@/lib/utils";
 import { dreamsQuery, noteKeys } from "@/lib/queries";
 import { useBrainMutation } from "@/lib/use-brain-mutation";
 import { useWorkspaceScope } from "@/lib/workspace";
+import { isDreamInProgress, type DreamStatus } from "@/shared/enums";
 import { resolveDreamProposalFn, type listDreamProposalsFn } from "@/server/fns/dreams";
+
+/** The second list: what was applied, and what is being applied or reverted right now. */
+const SHOWN_AFTER_PENDING: DreamStatus[] = ["applied", "applying", "reverting"];
 
 export const Route = createFileRoute("/_app/dreams")({
   loaderDeps: ({ search }) => ({ ws: search.ws }),
   loader: ({ context, deps }) =>
-    Promise.all([context.queryClient.ensureQueryData(dreamsQuery(deps.ws, "pending")), context.queryClient.ensureQueryData(dreamsQuery(deps.ws, "applied"))]),
+    Promise.all([context.queryClient.ensureQueryData(dreamsQuery(deps.ws, "pending")), context.queryClient.ensureQueryData(dreamsQuery(deps.ws, SHOWN_AFTER_PENDING))]),
   head: () => ({ meta: [{ title: "정리 제안 · 세컨드 브레인" }] }),
   component: DreamsPage,
 });
@@ -36,7 +40,7 @@ const DONE = {
 function DreamsPage() {
   const { slug, current, wsById } = useWorkspaceScope();
   const { data: pending } = useSuspenseQuery(dreamsQuery(slug, "pending"));
-  const { data: applied } = useSuspenseQuery(dreamsQuery(slug, "applied"));
+  const { data: applied } = useSuspenseQuery(dreamsQuery(slug, SHOWN_AFTER_PENDING));
   const resolve = useBrainMutation(resolveDreamProposalFn, {
     success: (_, { action }) => ({ title: DONE[action], type: "success", timeout: 2500 }),
     errorTitle: "처리하지 못했어요",
@@ -173,6 +177,7 @@ function ProposalCard({
   onResolve: (action: "apply" | "dismiss" | "revert") => void;
 }) {
   const isPending = proposal.status === "pending";
+  const inProgress = isDreamInProgress(proposal.status);
   return (
     <article className="flex flex-col gap-3 rounded-xl border bg-card p-4">
       <header className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
@@ -188,7 +193,12 @@ function ProposalCard({
       <p className="text-sm">{proposal.reason}</p>
       <Preview proposal={proposal} />
       <footer className="flex justify-end gap-2">
-        {isPending ? (
+        {inProgress ? (
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
+            <Spinner />
+            {proposal.status === "applying" ? "적용하는 중" : "되돌리는 중"}
+          </span>
+        ) : isPending ? (
           <>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => onResolve("dismiss")}>
               무시

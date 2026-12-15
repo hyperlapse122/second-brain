@@ -15,6 +15,7 @@ const spellingKey = (tag: string) => tag.replace(/[-_\s]/g, "");
  * rest is proposed the next night. Returns how many proposals it stored.
  */
 export async function runRetags(workspaceId: string): Promise<number> {
+  if (queriesLeft() < QUERY_RESERVE) return 0;
   const rows = await db()
     .select({ tags: notes.tags })
     .from(notes)

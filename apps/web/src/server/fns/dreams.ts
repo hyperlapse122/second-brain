@@ -5,7 +5,7 @@ import { DREAM_ACTIONS, listDreams, resolveDream } from "../domain/dreams/propos
 import { ownerOnly } from "./middleware.ts";
 
 export const listDreamProposalsFn = createServerFn({ method: "GET" })
-  .validator(z.object({ workspace: z.string().optional(), status: z.enum(DREAM_STATUSES).optional() }))
+  .validator(z.object({ workspace: z.string().optional(), status: z.union([z.enum(DREAM_STATUSES), z.array(z.enum(DREAM_STATUSES))]).optional() }))
   .middleware([ownerOnly])
   .handler(({ context, data }) => listDreams(context.access, data));
 

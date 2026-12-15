@@ -17,9 +17,9 @@ export const MAX_RETAG_NOTES = 100;
 
 type ChangeOf<K extends DreamKind> = Extract<DreamChange, { kind: K }>;
 
-/** Saves the version a write produced into the proposal at once, so the proposal always says what was changed even if the worker dies. */
+/** Saves the version a write produced into the proposal at once, so the proposal always says what was changed even if the worker dies. Throws once the proposal is no longer being applied, which stops the handler. */
 export type Recorder = (noteId: string, version: number) => Promise<void>;
-/** Drops a note from the proposal once its write was undone. */
+/** Drops a note from the proposal once its write was undone. Throws once the proposal is no longer being reverted. */
 export type Forget = (noteId: string) => Promise<void>;
 
 interface DreamKindHandler<C extends DreamChange> {
@@ -63,7 +63,7 @@ const merge: DreamKindHandler<ChangeOf<"merge">> = {
     });
     await record(keep.id, keep.version);
     for (const id of c.absorbIds) await trashNote(access, id);
-    for (const id of c.absorbIds) await linkNotes(access, c.keepId, id, "supersedes", DREAM);
+    for (const id of c.absorbIds) await linkNotes(access, c.keepId, id, "supersedes", DREAM, true);
     return true;
   },
   async revert(access, c, applied, forget) {
@@ -80,7 +80,7 @@ const supersede: DreamKindHandler<ChangeOf<"supersede">> = {
   async apply(access, _workspaceId, c, basis, record) {
     const older = await writeNote(access, await loadNote(access, c.olderId), { status: "deprecated" }, DREAM, { expectedVersion: basis[c.olderId] });
     await record(older.id, older.version);
-    await linkNotes(access, c.newerId, c.olderId, "supersedes", DREAM);
+    await linkNotes(access, c.newerId, c.olderId, "supersedes", DREAM, true);
     return true;
   },
   async revert(access, c, applied, forget) {
@@ -99,12 +99,15 @@ const retag: DreamKindHandler<ChangeOf<"retag">> = {
     let wrote = 0;
     for (const note of holders) {
       const tags = normalizeTags(note.tags.map((t) => (c.from.includes(t) ? c.to : t)));
+      let written: Note;
       try {
-        await record(note.id, (await writeNote(access, note, { tags }, DREAM)).version);
-        wrote++;
+        written = await writeNote(access, note, { tags }, DREAM);
       } catch (error) {
-        if (!(error instanceof DomainError && error.code === "conflict")) throw error;
+        if (error instanceof DomainError && error.code === "conflict") continue;
+        throw error;
       }
+      await record(written.id, written.version);
+      wrote++;
     }
     return wrote > 0;
   },

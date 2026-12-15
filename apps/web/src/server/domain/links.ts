@@ -5,15 +5,15 @@ import { assertCanWrite, type Access } from "./access.ts";
 import { invalid } from "./errors.ts";
 import { eventStatement, loadNote } from "./notes.ts";
 
-export async function linkNotes(access: Access, sourceId: string, targetId: string, type: LinkType, note = ""): Promise<void> {
+/** Writes the link, replacing one already there; with `keepExisting`, a link already there is left as it is. */
+export async function linkNotes(access: Access, sourceId: string, targetId: string, type: LinkType, note = "", keepExisting = false): Promise<void> {
   assertCanWrite(access);
   if (sourceId === targetId) throw invalid("A note cannot link to itself");
   const [a, b] = await Promise.all([loadNote(access, sourceId), loadNote(access, targetId)]);
+  const insert = db().insert(links).values({ sourceId: a.id, targetId: b.id, type, provenance: "explicit", weight: 1, note });
+  const target = [links.sourceId, links.targetId, links.type];
   await db().batch([
-    db()
-      .insert(links)
-      .values({ sourceId: a.id, targetId: b.id, type, provenance: "explicit", weight: 1, note })
-      .onConflictDoUpdate({ target: [links.sourceId, links.targetId, links.type], set: { provenance: "explicit", weight: 1, note } }),
+    keepExisting ? insert.onConflictDoNothing({ target }) : insert.onConflictDoUpdate({ target, set: { provenance: "explicit", weight: 1, note } }),
     eventStatement(access, a, "linked", { targetId: b.id, type }),
   ]);
 }

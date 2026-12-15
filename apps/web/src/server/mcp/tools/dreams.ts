@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DREAM_STATUSES } from "../../../shared/enums.ts";
+import { DREAM_STATUSES, isDreamInProgress } from "../../../shared/enums.ts";
 import { listAccessibleWorkspaces } from "../../domain/access.ts";
 import { DREAM_ACTIONS, listDreams, resolveDream, type DreamView } from "../../domain/dreams/proposals.ts";
 import { oneLine } from "../../views.ts";
@@ -14,7 +14,8 @@ function describe(view: DreamView, slug: string): string {
       : c.kind === "supersede"
         ? `${titled(c.newerId)} replaces ${titled(c.olderId)}, which becomes deprecated`
         : `rewrite ${c.from.map((t) => `#${t}`).join(", ")} to #${c.to} on ${view.affected ?? "?"} notes`;
-  return `[${view.id}] ${c.kind} · ${slug} · ${view.status} — ${view.reason}\n  ${what}`;
+  const status = isDreamInProgress(view.status) ? `${view.status} (in progress, wait)` : view.status;
+  return `[${view.id}] ${c.kind} · ${slug} · ${status} — ${view.reason}\n  ${what}`;
 }
 
 export function registerDreamTools({ access, tool }: ToolContext): void {
@@ -23,7 +24,7 @@ export function registerDreamTools({ access, tool }: ToolContext): void {
     {
       title: "List cleanup proposals",
       description:
-        "List the fixes the nightly dream pass proposed: merging duplicate notes, deprecating a note a newer one replaces, and unifying spelling variants of a tag. Nothing is applied until the owner or a client with write access calls resolve_proposal. Defaults to every status; pass status pending for the queue.",
+        "List the fixes the nightly dream pass proposed: merging duplicate notes, deprecating a note a newer one replaces, and unifying spelling variants of a tag. Nothing is applied until the owner or a client with write access calls resolve_proposal. Defaults to every status; pass status pending for the queue. A proposal that is applying or reverting is being worked on and cannot be resolved until it finishes.",
       input: z.object({ workspace, status: z.enum(DREAM_STATUSES).optional() }),
     },
     async (a) => {
@@ -41,7 +42,7 @@ export function registerDreamTools({ access, tool }: ToolContext): void {
     {
       title: "Apply, dismiss, or revert a proposal",
       description:
-        "apply makes a pending proposal's change (merge writes the merged note and trashes the duplicate; supersede deprecates the outdated note; retag rewrites tags), dismiss drops it for good, revert undoes an applied one. A proposal whose notes changed since it was made turns stale and changes nothing; a revert is refused once a note it touched was edited. Applying twice does nothing the second time. Ask the owner before you apply.",
+        "apply makes a pending proposal's change (merge writes the merged note and trashes the duplicate; supersede deprecates the outdated note; retag rewrites tags), dismiss drops it for good, revert undoes an applied one. A proposal whose notes changed since it was made turns stale and changes nothing; a revert is refused once a note it touched was edited. Applying twice does nothing the second time, and a proposal that is applying or reverting refuses any other action until it finishes. Ask the owner before you apply.",
       input: z.object({ id: z.string(), action: z.enum(DREAM_ACTIONS) }),
       write: true,
     },

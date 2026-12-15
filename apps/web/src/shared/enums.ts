@@ -33,8 +33,12 @@ export const ENRICH_STATES = ["pending", "done", "failed"] as const;
 export const LINK_TYPES = ["relates_to", "supersedes", "duplicate_of", "part_of", "follows", "contradicts"] as const;
 export type LinkType = (typeof LINK_TYPES)[number];
 
-export const DREAM_STATUSES = ["pending", "applied", "dismissed", "reverted", "stale"] as const;
+/** `applying` and `reverting` mean one request holds the proposal and is writing notes; no other action may start until it ends. */
+export const DREAM_STATUSES = ["pending", "applying", "applied", "reverting", "dismissed", "reverted", "stale"] as const;
 export type DreamStatus = (typeof DREAM_STATUSES)[number];
+
+export const DREAM_IN_PROGRESS = ["applying", "reverting"] as const satisfies readonly DreamStatus[];
+export const isDreamInProgress = (status: DreamStatus): boolean => (DREAM_IN_PROGRESS as readonly DreamStatus[]).includes(status);
 
 export const LINK_PROVENANCES = ["explicit", "inferred"] as const;
 
