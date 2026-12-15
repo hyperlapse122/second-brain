@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { z } from "zod";
-import { driveSourceSchema, type DriveSource } from "../../shared/drive.ts";
+import { driveListingSchema, type DriveListing, type DriveSource } from "../../shared/drive.ts";
 import { MAX_CONTENT_CHARS } from "../domain/notes.ts";
 import { toBase64Url } from "../lib/crypto.ts";
 import { googleClient, GoogleTokens } from "./google-auth.ts";
@@ -30,8 +30,8 @@ import { IDS_PER_QUERY, MAX_ITEMS_PER_RUN, type Provider, type SyncContext, type
  * - the run's own bookkeeping (loading the row, stamping the attempt, rotating a token, saving the outcome): about 8.
  * That is about 271 queries in the worst run, which an import that ends in its sweep can reach. Drive calls, folder
  * lookups, and the checks a sweep makes are HTTP and cost no D1 query: at most 1 token refresh, 1 start token, 5
- * listing pages, 10 reads, 100 folder lookups, the 15 candidate checks, and 10 lookups of failed files before their
- * retry, which is under 145 subrequests.
+ * listing pages, 5 lookups that place a selected folder in its shared drive, 10 reads, 100 folder lookups, the 15
+ * candidate checks, and 10 lookups of failed files before their retry, which is under 150 subrequests.
  */
 const MAX_PAGES_PER_RUN = 5;
 /** Notes one run removes or checks for removal. A large deselection is spread over runs. */
@@ -52,7 +52,7 @@ const REIMPORT_AFTER_MS = 7 * 86_400_000;
  * the last import began; after a week the sync imports again.
  */
 const fingerprint = z.string();
-const listings = z.array(driveSourceSchema);
+const listings = z.array(driveListingSchema);
 /** The changes of one page that are done: the time of the latest, and the files applied at exactly that time. */
 const appliedSchema = z.object({ time: z.string(), ids: z.array(z.string()) });
 type Applied = z.infer<typeof appliedSchema>;
@@ -70,7 +70,7 @@ export const readCursor = (raw: Record<string, unknown>, expected: string): Driv
   return cursor?.fingerprint === expected ? cursor : null;
 };
 
-const listingKey = (listing: DriveSource) => (listing.kind === "shared" ? "shared" : `${listing.kind}:${listing.id}`);
+const listingKey = (listing: DriveListing) => (listing.kind === "shared" ? "shared" : `${listing.kind}:${listing.id}`);
 
 /** What a cursor is valid for: the account and the selectors, in any order. */
 export async function fingerprintOf(config: Pick<GoogleConfig, "email" | "sources">): Promise<string> {
@@ -83,9 +83,9 @@ export async function fingerprintOf(config: Pick<GoogleConfig, "email" | "source
  * any listing the queue already holds. The listing being read, which carries a page token, stays first. A folder that an
  * earlier listing of the same import read is not remembered, which Drive's one parent per folder makes harmless.
  */
-const enqueue = (found: readonly DriveSource[], queue: readonly DriveSource[]): DriveSource[] => {
+const enqueue = (found: readonly DriveListing[], queue: readonly DriveListing[]): DriveListing[] => {
   const seen = new Set(queue.map(listingKey));
-  const fresh: DriveSource[] = [];
+  const fresh: DriveListing[] = [];
   for (const listing of found) {
     if (seen.has(listingKey(listing))) continue;
     seen.add(listingKey(listing));
@@ -228,14 +228,14 @@ async function dropNote(run: Run, id: string, known: Known): Promise<"done" | "d
 type Step = { next: DriveCursor } | { stop: Record<string, unknown> };
 
 /** What reading one page of a listing found. `restart` means Drive no longer accepts the page token the listing was at. */
-type Scanned = "deferred" | "restart" | { nextPageToken: string | undefined; folders: DriveSource[] };
+type Scanned = "deferred" | "restart" | { nextPageToken: string | undefined; folders: DriveListing[] };
 
 /**
  * Reads one page of a listing and brings every file on it up to date; an import and a rescan both do this. The
  * folders on the page are handed back for the caller to read next. With `seen`, the page's files are marked seen for
  * the sweep that follows an import.
  */
-async function scanListing(run: Run, listing: DriveSource, pageToken: string | undefined, position: Record<string, unknown>, seen: boolean): Promise<Scanned> {
+async function scanListing(run: Run, listing: DriveListing, pageToken: string | undefined, position: Record<string, unknown>, seen: boolean): Promise<Scanned> {
   const page = await run.drive.listFiles(listing, pageToken, PAGE_SIZE).catch((error: unknown) => {
     if (pageToken && rejectsPageToken(error)) return null;
     // The folder or shared drive is gone or no longer shared: nothing to list, and the sweep asks Drive about each of its notes.
@@ -248,19 +248,31 @@ async function scanListing(run: Run, listing: DriveSource, pageToken: string | u
   for (const file of files) if ((await mirrorFile(run, file, known, position)) === "deferred") return "deferred";
   // Every file the listing showed counts as seen, including one whose read failed.
   if (seen) await run.ctx.mirror.touch(files.map((f) => f.id), run.ctx.now);
-  const folders = page.files.filter((file) => !file.trashed && file.mimeType === FOLDER_MIME).map((file): DriveSource => ({ kind: "folder", id: file.id }));
+  const folders = page.files.filter((file) => !file.trashed && file.mimeType === FOLDER_MIME).map((file): DriveListing => ({ kind: "folder", id: file.id, driveId: file.driveId ?? null }));
   return { nextPageToken: page.nextPageToken, folders };
 }
 
+/**
+ * The listing with the shared drive its folder sits in. A selected folder does not say, so it is asked once, as its
+ * listing starts, and the answer goes back into the cursor; every folder a listing meets already carries it.
+ */
+async function placed(run: Run, listing: DriveListing): Promise<DriveListing> {
+  if (listing.kind !== "folder" || listing.driveId !== undefined) return listing;
+  const folder = await run.drive.getFile(listing.id, "id,driveId");
+  return { ...listing, driveId: folder?.driveId ?? null };
+}
+
 async function importStep(run: Run, cursor: CursorIn<"import">): Promise<Step> {
-  const [listing, ...rest] = cursor.queue;
+  const [queued, ...rest] = cursor.queue;
   const { fingerprint, startPageToken, startedAt } = cursor;
-  if (!listing) return { next: { phase: "sweep", fingerprint, startPageToken, startedAt } };
+  if (!queued) return { next: { phase: "sweep", fingerprint, startPageToken, startedAt } };
+  const listing = await placed(run, queued);
   const scanned = await scanListing(run, listing, cursor.pageToken, cursor, true);
-  if (scanned === "deferred") return { stop: cursor };
   const { pageToken: _page, ...atFirstPage } = cursor;
+  // Where the folder sits is kept in the queue, so the cursor never asks about it twice.
+  if (scanned === "deferred") return { stop: { ...cursor, queue: [listing, ...rest] } };
   // A listing that spans several cron runs can outlive its page token; it starts again from its first page.
-  if (scanned === "restart") return { next: atFirstPage };
+  if (scanned === "restart") return { next: { ...atFirstPage, queue: [listing, ...rest] } };
   const queue = scanned.nextPageToken ? [listing, ...enqueue(scanned.folders, rest)] : enqueue(scanned.folders, rest);
   return { next: { ...atFirstPage, queue, ...(scanned.nextPageToken ? { pageToken: scanned.nextPageToken } : {}) } };
 }
@@ -322,12 +334,12 @@ async function sweepStep(run: Run, cursor: CursorIn<"sweep">): Promise<Step> {
 }
 
 /** What one change adds to the listings still to read: nothing for a file, the folder for a covered folder, the drive for a selected one. */
-async function rescanFor(run: Run, change: DriveChange): Promise<DriveSource | "unknown" | null> {
+async function rescanFor(run: Run, change: DriveChange): Promise<DriveListing | "unknown" | null> {
   if (change.changeType === "drive") return !change.removed && run.selector.selectsDrive(change.driveId) ? { kind: "drive", id: change.driveId! } : null;
   const { file } = change;
   if (change.removed || file?.mimeType !== FOLDER_MIME) return null;
   const covered = await run.selector.coversFolder(file);
-  return covered === "yes" ? { kind: "folder", id: file.id } : covered === "unknown" ? "unknown" : null;
+  return covered === "yes" ? { kind: "folder", id: file.id, driveId: file.driveId ?? null } : covered === "unknown" ? "unknown" : null;
 }
 
 async function applyFileChange(run: Run, change: DriveChange, known: Known, position: Record<string, unknown>): Promise<"done" | "deferred"> {
@@ -355,12 +367,13 @@ const withApplied = (applied: Applied | undefined, change: DriveChange): Applied
 /** One page of the change feed, or one page of a listing a change asked for; a rescan is read before the feed goes on. */
 async function changesStep(run: Run, cursor: CursorIn<"changes">): Promise<Step> {
   const { fingerprint, lastFullImportAt } = cursor;
-  const [listing, ...rest] = cursor.rescan;
-  if (listing) {
+  const [queued, ...rest] = cursor.rescan;
+  if (queued) {
+    const listing = await placed(run, queued);
     const scanned = await scanListing(run, listing, cursor.rescanPageToken, cursor, false);
-    if (scanned === "deferred") return { stop: cursor };
     const { rescanPageToken: _page, ...atFirstPage } = cursor;
-    if (scanned === "restart") return { next: atFirstPage };
+    if (scanned === "deferred") return { stop: { ...cursor, rescan: [listing, ...rest] } };
+    if (scanned === "restart") return { next: { ...atFirstPage, rescan: [listing, ...rest] } };
     const rescan = scanned.nextPageToken ? [listing, ...enqueue(scanned.folders, rest)] : enqueue(scanned.folders, rest);
     return { next: { ...atFirstPage, rescan, ...(scanned.nextPageToken ? { rescanPageToken: scanned.nextPageToken } : {}) } };
   }

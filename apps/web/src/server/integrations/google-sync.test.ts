@@ -231,6 +231,8 @@ function listPage(world: World, q: URLSearchParams) {
     .filter((f) => !query.includes("sharedWithMe = true") || f.sharedWithMeTime)
     .filter((f) => !parent || (f.parents as string[]).includes(parent))
     .filter((f) => q.get("corpora") !== "drive" || f.driveId === q.get("driveId"))
+    // The user's own collection may miss what sits in a shared drive, which only that drive's listing shows.
+    .filter((f) => q.get("corpora") === "drive" || !f.driveId)
     .sort((a, b) => String(a.modifiedTime).localeCompare(String(b.modifiedTime)) || String(a.id).localeCompare(String(b.id)));
   const start = Number((q.get("pageToken") ?? "p0").slice(1));
   const size = Math.min(Number(q.get("pageSize")), world.pageLimit);
@@ -267,6 +269,8 @@ const titles = (mirror: FakeMirror) => [...mirror.notes.values()].map((n) => n.t
 const SOURCES: DriveSource[] = [{ kind: "shared" }, { kind: "folder", id: TEAM }];
 const IMPORTED = ["Budget", "Kickoff", "Roadmap", "contract.pdf"];
 const followingFrom = (pageToken: string, rescan: DriveSource[] = []) => ({ phase: "changes", pageToken, rescan, lastFullImportAt: expect.any(Number), fingerprint: expect.any(String) });
+/** The files a sweep asked Drive about; the lookup that places a selected folder is not one. */
+const checked = (lookups: string[]) => lookups.filter((id) => id !== TEAM);
 const folderListings = (listings: Listing[]) => listings.map((l) => /'([^']+)' in parents/.exec(l.q)?.[1]);
 
 /** A cursor Drive's sync would have saved for these selectors. */
@@ -631,6 +635,52 @@ describe("a shared drive in the change feed", () => {
   });
 });
 
+describe("a selected folder inside a shared drive", () => {
+  const FOLDER = "sd-folder-0000001";
+  const INNER = "sd-inner-folder-01";
+  const ONLY: DriveSource[] = [{ kind: "folder", id: FOLDER }];
+  const seed = (world: World) => {
+    const inDrive = { driveId: SHARED_DRIVE, modifiedTime: "2026-12-01T09:00:00.000Z" };
+    addFile(world, { id: FOLDER, mimeType: "application/vnd.google-apps.folder", parents: [SHARED_DRIVE], ...inDrive });
+    addFile(world, { id: INNER, mimeType: "application/vnd.google-apps.folder", parents: [FOLDER], ...inDrive });
+    addFile(world, { id: "sd-doc-top-000001", name: "Top", parents: [FOLDER], ...inDrive });
+    addFile(world, { id: "sd-doc-inner-0001", name: "Inner", parents: [INNER], ...inDrive });
+  };
+
+  it("lists it, and the folders under it, through the drive it sits in, and asks which drive that is only once", async () => {
+    const world = newWorld();
+    seed(world);
+    world.pageLimit = 1;
+    const { listings, lookups } = drive({ changes: noChanges, exports: { "sd-doc-top-000001": "Top text", "sd-doc-inner-0001": "Inner text" } }, world);
+    const mirror = fakeMirror();
+    const store: Store = { cursor: {} };
+
+    for (let n = 0; store.cursor.phase !== "changes"; n++) {
+      expect(n).toBeLessThan(6);
+      await run(store, mirror, ONLY, { now: NOW + n * 1000 });
+    }
+
+    expect(titles(mirror)).toEqual(["Inner", "Top"]);
+    expect(listings.length).toBeGreaterThan(2);
+    expect(listings.map((l) => [l.corpora, l.driveId])).toEqual(listings.map(() => ["drive", SHARED_DRIVE]));
+    expect(lookups).toEqual([FOLDER]);
+  });
+
+  it("lists a folder of that drive that Drive reports as changed through the drive too", async () => {
+    const { mirror, store, listings, world } = await imported(
+      { "100": { changes: [{ changeType: "file", fileId: INNER, removed: false, time: at(0), file: { id: INNER, name: "Renamed", mimeType: "application/vnd.google-apps.folder", parents: [FOLDER], driveId: SHARED_DRIVE, trashed: false } }], newStartPageToken: "101" } },
+      ONLY,
+      { before: seed },
+    );
+    addFile(world, { id: "sd-doc-new-00001", name: "New", parents: [INNER], driveId: SHARED_DRIVE, modifiedTime: "2026-12-02T09:00:00.000Z" });
+
+    await run(store, mirror, ONLY, { now: NOW + 1000 });
+
+    expect(listings.map((l) => [l.corpora, l.driveId])).toEqual([["drive", SHARED_DRIVE]]);
+    expect(mirror.notes.has("sd-doc-new-00001")).toBe(true);
+  });
+});
+
 describe("the weekly import", () => {
   it("waits a week, then lists everything again without reading a file that did not change", async () => {
     const { mirror, store, calls, listings, reads } = await imported({});
@@ -704,13 +754,13 @@ describe("removing many notes", () => {
 
     const first = await run(store, mirror, SOURCES, { now: NOW + 60_000 });
     expect(first.removed).toBe(15);
-    expect(lookups).toHaveLength(15);
+    expect(checked(lookups)).toHaveLength(15);
     expect(store.cursor).toMatchObject({ phase: "sweep" });
     expect(await run(store, mirror, SOURCES, { now: NOW + 120_000 })).toMatchObject({ removed: 15 });
     expect(store.cursor).toMatchObject({ phase: "sweep" });
     expect(await run(store, mirror, SOURCES, { now: NOW + 180_000 })).toMatchObject({ removed: 10 });
 
-    expect(lookups).toHaveLength(40);
+    expect(checked(lookups)).toHaveLength(40);
     expect(store.cursor).toEqual(followingFrom("100"));
     expect(titles(mirror)).toEqual(IMPORTED);
   });
@@ -723,7 +773,7 @@ describe("removing many notes", () => {
 
     expect(outcome).toMatchObject({ removed: 0 });
     expect(titles(mirror)).toEqual(IMPORTED);
-    expect(lookups).toEqual(["doc-roadmap-0000"]);
+    expect(checked(lookups)).toEqual(["doc-roadmap-0000"]);
     expect(mirror.notes.get("doc-roadmap-0000")!.checkedAt).toBe(NOW + 8 * DAY);
     expect(store.cursor).toEqual(followingFrom("100"));
   });
@@ -748,12 +798,12 @@ describe("removing many notes", () => {
     store.cursor = {};
 
     await run(store, mirror, SOURCES, { now: NOW + 60_000 });
-    expect(lookups).toHaveLength(15);
+    expect(checked(lookups)).toHaveLength(15);
     expect(store.cursor).toMatchObject({ phase: "sweep" });
     await run(store, mirror, SOURCES, { now: NOW + 120_000 });
     await run(store, mirror, SOURCES, { now: NOW + 180_000 });
 
-    expect(lookups).toHaveLength(40);
+    expect(checked(lookups)).toHaveLength(40);
     expect(mirror.notes.size).toBe(44);
     expect(store.cursor).toEqual(followingFrom("100"));
   });

@@ -3,16 +3,28 @@ import { z } from "zod";
 /** A Drive file, folder, or shared-drive id: 10 to 128 letters, digits, `_` and `-`. */
 export const DRIVE_ID = z.string().trim().regex(/^[A-Za-z0-9_-]{10,128}$/, "not a Drive id");
 
+const sharedSource = z.object({ kind: z.literal("shared") });
+const folderSource = z.object({ kind: z.literal("folder"), id: DRIVE_ID });
+const driveSource = z.object({ kind: z.literal("drive"), id: DRIVE_ID });
+
 /** One way to say which Drive files a row mirrors. A file is mirrored when any selector of the row matches it. */
 export const driveSourceSchema = z.discriminatedUnion("kind", [
   /** Files shared with the owner by others. */
-  z.object({ kind: z.literal("shared") }),
+  sharedSource,
   /** Everything anywhere under a folder. */
-  z.object({ kind: z.literal("folder"), id: DRIVE_ID }),
+  folderSource,
   /** Everything in a shared drive. */
-  z.object({ kind: z.literal("drive"), id: DRIVE_ID }),
+  driveSource,
 ]);
 export type DriveSource = z.infer<typeof driveSourceSchema>;
+
+/**
+ * One listing the sync reads: a selector, or a folder it met. A folder also says which shared drive it sits in,
+ * because Drive lists a folder of a shared drive completely only through that drive: a drive id, `null` for a folder
+ * outside any shared drive, and absent while unknown (a selected folder, until its listing starts).
+ */
+export const driveListingSchema = z.discriminatedUnion("kind", [sharedSource, folderSource.extend({ driveId: DRIVE_ID.nullable().optional() }), driveSource]);
+export type DriveListing = z.infer<typeof driveListingSchema>;
 
 export const driveSourcesSchema = z.array(driveSourceSchema).min(1).max(30);
 

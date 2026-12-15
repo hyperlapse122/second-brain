@@ -70,7 +70,11 @@ Building a Second Brain method:
     changes nothing). `{}` takes `changes.getStartPageToken` and enters `import`, a queue of listings, one per
     selector: `shared` lists `sharedWithMe = true` (`corpora=user`), `drive` lists one shared drive (`corpora=drive`,
     `driveId`), and `folder` lists `'<id>' in parents and trashed = false`, and every folder that listing meets goes to
-    the front of the queue, so a folder's tree is read depth first. No listing uses `corpora=allDrives`, so Drive never
+    the front of the queue, so a folder's tree is read depth first. A folder listing carries the shared drive its
+    folder sits in (`driveId`, or `null` for one outside any shared drive) and uses `corpora=drive` with that
+    `driveId` when there is one, `corpora=user` otherwise, because `corpora=user` may miss files in a shared drive.
+    Folders met inside a listing inherit the file's `driveId`, and a selected folder is asked once with
+    `files.get(fields=id,driveId)` as its listing starts, with the answer kept in the queue entry. No listing uses `corpora=allDrives`, so Drive never
     reports `incompleteSearch`. Listings are ordered by `modifiedTime`, which Drive documents as the cheap sort on
     large collections (`createdTime` is the one it says to avoid). A listing page the sync stops in is saved with its
     page token; a token Drive rejects makes that one listing start again from its first page. When the queue is empty,
