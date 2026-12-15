@@ -31,17 +31,17 @@ describe("m365 config", () => {
 });
 
 describe("one Microsoft sign-in", () => {
-  it("asks consent for the mailbox, the Teams chats, the Outlook calendar, Azure RMS, and the MIP sync service in one authorize request", () => {
+  it("asks consent for the mailbox, the Teams chats, the Outlook calendar, linked files, Azure RMS, and the MIP sync service in one authorize request", () => {
     expect(M365_SCOPES.login.split(" ")).toEqual(
-      expect.arrayContaining(["offline_access", "Mail.Read", "Chat.Read", "Calendars.Read", "https://aadrm.com/user_impersonation", "https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read"]),
+      expect.arrayContaining(["offline_access", "Mail.Read", "Chat.Read", "Calendars.Read", "Files.Read.All", "https://aadrm.com/user_impersonation", "https://syncservice.o365syncservice.com/UnifiedPolicy.User.Read"]),
     );
   });
 
-  it("redeems and refreshes for Graph alone, with both mail and chat permissions", () => {
+  it("redeems and refreshes for Graph alone, with mail and chat permissions and without the login-only calendar and file scopes", () => {
     for (const scope of [M365_SCOPES.redeem, M365_SCOPES.graph]) {
       expect(scope.split(" ")).toEqual(expect.arrayContaining(["Mail.Read", "Chat.Read"]));
       expect(scope).not.toMatch(/:\/\//);
-      expect(scope).not.toMatch(/Calendars/);
+      expect(scope).not.toMatch(/Calendars|Files/);
     }
   });
 
@@ -107,7 +107,7 @@ describe("M365Tokens", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it("keeps a valid token from a login without calendar consent, so mail and chats go on syncing", async () => {
+  it("keeps a valid token from a login without calendar or file consent, so mail and chats go on syncing", async () => {
     const fetchImpl = tokenReply({});
     const s = store({ tokens: { ...stale, expiresAt: 10_000_000, scope: "openid profile email User.Read Mail.Read Chat.Read" } });
     const tokens = new M365Tokens({ config: { tenantId: TENANT, clientId: CLIENT }, secret: s.read(), patch: s.patch, now: () => 1_000_000, fetchImpl });
