@@ -3,22 +3,27 @@
  * survive a query, how a mention reads as a link, and what a key does to the open menu. No React and no queries, so
  * every rule here is unit tested.
  */
-export type MentionKind = "workspace" | "container" | "note";
 
-/** One candidate. `kind` says both which group it sits in and what a pick of it means. */
-export interface MentionItem {
-  kind: MentionKind;
+interface MentionItemBase {
   id: string;
   label: string;
   /** "프로젝트" / "영역" / "노트", or the workspace a container lives in. */
   detail?: string;
-  /** Workspace color, for the row's dot. */
-  color?: string;
-  /** The workspace a container or note lives in. */
-  workspaceId?: string;
-  /** A workspace's slug, which is what a link to it names. */
-  slug?: string;
 }
+
+/** One candidate. `kind` says both which group it sits in and what a pick of it means. */
+export type MentionItem =
+  | (MentionItemBase & {
+      kind: "workspace";
+      /** What a link to the workspace names. */
+      slug: string;
+      /** For the row's dot. */
+      color: string;
+    })
+  | (MentionItemBase & { kind: "container"; workspaceId: string })
+  | (MentionItemBase & { kind: "note"; workspaceId: string });
+
+export type MentionKind = MentionItem["kind"];
 
 export interface MentionRange {
   /** Index of the "@". */

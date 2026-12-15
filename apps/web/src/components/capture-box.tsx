@@ -36,7 +36,7 @@ export function CaptureBox() {
     // A workspace or a container says where the note goes, so it sets the selects and leaves no text behind.
     onPick: (item: MentionItem) => {
       if (item.kind === "note") return mentionLink(item);
-      setWorkspaceId(item.kind === "workspace" ? item.id : item.workspaceId!);
+      setWorkspaceId(item.kind === "workspace" ? item.id : item.workspaceId);
       setContainerId(item.kind === "container" ? item.id : null);
       return null;
     },

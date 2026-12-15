@@ -19,7 +19,7 @@ describe("splitMentionLinks", () => {
   });
 
   it("reads back what mentionLink wrote", () => {
-    const item: MentionItem = { kind: "note", id: NOTE_ID, label: "웹 [초안] \\ 끝" };
+    const item: MentionItem = { kind: "note", id: NOTE_ID, label: "웹 [초안] \\ 끝", workspaceId: "ws_a" };
     expect(splitMentionLinks(mentionLink(item))).toEqual([{ label: "웹 [초안] \\ 끝", target: { kind: "note", noteId: NOTE_ID } }]);
   });
 
