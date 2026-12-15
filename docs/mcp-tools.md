@@ -59,7 +59,7 @@ The nightly dream pass queues fixes instead of making them. See "Dreaming" in `a
 | Tool | Access | Purpose |
 | --- | --- | --- |
 | `list_proposals` | read | Merge, supersede, and tag-spelling proposals, filtered by workspace or status (`pending` is the queue). |
-| `resolve_proposal` | write | `apply`, `dismiss`, or `revert` one proposal. A proposal whose notes changed turns stale and changes nothing; a revert is refused once a touched note was edited. A proposal that is `applying` or `reverting` is in progress and refuses any other action until it finishes. |
+| `resolve_proposal` | write | `apply`, `dismiss`, or `revert` one proposal. A proposal whose notes changed turns stale and changes nothing; a revert is refused once a touched note was edited, or once the trash purged one. A proposal that is `applying` or `reverting` is in progress and refuses any other action until it finishes. |
 
 `brief` also reports how many proposals wait.
 

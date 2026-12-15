@@ -7,7 +7,7 @@ import type { Access } from "../access.ts";
 import { DomainError } from "../errors.ts";
 import { linkNotes, unlinkNotes } from "../links.ts";
 import { undoNote, wasUndone } from "../history.ts";
-import { loadNote, normalizeTags, restoreNote, trashNote, writeNote } from "../notes.ts";
+import { loadNote, normalizeTags, restoreNote, trashNote, writeNote, type WriteGuard } from "../notes.ts";
 
 /** The reason a dream's writes carry in note versions and events. */
 export const DREAM = "dream";
@@ -17,8 +17,16 @@ export const MAX_RETAG_NOTES = 100;
 
 type ChangeOf<K extends DreamKind> = Extract<DreamChange, { kind: K }>;
 
-/** Saves the version a write produced into the proposal at once, so the proposal always says what was changed even if the worker dies. Throws once the proposal is no longer being applied, which stops the handler. */
-export type Recorder = (noteId: string, version: number) => Promise<void>;
+/**
+ * The apply's hold on its proposal. Every note write passes `guard`: it lands only while the proposal is still applying
+ * under this claim, and records the version it produced in the same batch, so the proposal always says what was
+ * changed even if the worker dies, and a worker whose claim was settled writes nothing. A guarded write that conflicts
+ * calls `stopIfLost`, which throws once the claim is gone.
+ */
+export interface Claim {
+  guard: WriteGuard;
+  stopIfLost(): Promise<void>;
+}
 /** Drops a note from the proposal once its write was undone. Throws once the proposal is no longer being reverted. */
 export type Forget = (noteId: string) => Promise<void>;
 
@@ -26,10 +34,10 @@ interface DreamKindHandler<C extends DreamChange> {
   /** The notes the change reads, for the preview and the stale check. Retag reads none: it works on the tags notes hold now. */
   noteIds(change: C): string[];
   /**
-   * Makes the change as `access`, calling `record` after each note it writes. Notes are written only at the version in
+   * Makes the change as `access`, passing `claim.guard` to each note write. Notes are written only at the version in
    * `basis`. Returns false when the notes no longer fit the change.
    */
-  apply(access: Access, workspaceId: string, change: C, basis: NoteVersions, record: Recorder): Promise<boolean>;
+  apply(access: Access, workspaceId: string, change: C, basis: NoteVersions, claim: Claim): Promise<boolean>;
   /** Undoes `apply` note by note, calling `forget` after each. The caller has checked that no note in `applied` changed since; a retry gets only the notes still left. */
   revert(access: Access, change: C, applied: NoteVersions, forget: Forget): Promise<void>;
 }
@@ -62,12 +70,12 @@ const notesHoldingTags = (workspaceId: string, tags: readonly string[]): Promise
 
 const merge: DreamKindHandler<ChangeOf<"merge">> = {
   noteIds: (c) => [c.keepId, ...c.absorbIds],
-  async apply(access, _workspaceId, c, basis, record) {
-    const keep = await writeNote(access, await loadNote(access, c.keepId), { title: c.title, content: c.content, tags: c.tags }, DREAM, {
+  async apply(access, _workspaceId, c, basis, claim) {
+    await writeNote(access, await loadNote(access, c.keepId), { title: c.title, content: c.content, tags: c.tags }, DREAM, {
       expectedVersion: basis[c.keepId],
+      guard: claim.guard,
     });
-    await record(keep.id, keep.version);
-    for (const id of c.absorbIds) await trashNote(access, id);
+    for (const id of c.absorbIds) await trashNote(access, id, { expectedVersion: basis[id], guard: claim.guard });
     for (const id of c.absorbIds) await linkNotes(access, c.keepId, id, "supersedes", DREAM, true);
     return true;
   },
@@ -83,9 +91,8 @@ const merge: DreamKindHandler<ChangeOf<"merge">> = {
 
 const supersede: DreamKindHandler<ChangeOf<"supersede">> = {
   noteIds: (c) => [c.newerId, c.olderId],
-  async apply(access, _workspaceId, c, basis, record) {
-    const older = await writeNote(access, await loadNote(access, c.olderId), { status: "deprecated" }, DREAM, { expectedVersion: basis[c.olderId] });
-    await record(older.id, older.version);
+  async apply(access, _workspaceId, c, basis, claim) {
+    await writeNote(access, await loadNote(access, c.olderId), { status: "deprecated" }, DREAM, { expectedVersion: basis[c.olderId], guard: claim.guard });
     await linkNotes(access, c.newerId, c.olderId, "supersedes", DREAM, true);
     return true;
   },
@@ -100,20 +107,19 @@ const supersede: DreamKindHandler<ChangeOf<"supersede">> = {
 
 const retag: DreamKindHandler<ChangeOf<"retag">> = {
   noteIds: () => [],
-  async apply(access, workspaceId, c, _basis, record) {
+  async apply(access, workspaceId, c, _basis, claim) {
     const holders = await notesHoldingTags(workspaceId, c.from);
     if (holders.length === 0 || holders.length > MAX_RETAG_NOTES) return false;
     let wrote = 0;
     for (const note of holders) {
       const tags = normalizeTags(note.tags.map((t) => (c.from.includes(t) ? c.to : t)));
-      let written: Note;
       try {
-        written = await writeNote(access, note, { tags }, DREAM);
+        await writeNote(access, note, { tags }, DREAM, { guard: claim.guard });
       } catch (error) {
-        if (error instanceof DomainError && error.code === "conflict") continue;
-        throw error;
+        if (!(error instanceof DomainError && error.code === "conflict")) throw error;
+        await claim.stopIfLost();
+        continue;
       }
-      await record(written.id, written.version);
       wrote++;
     }
     return wrote > 0;

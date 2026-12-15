@@ -208,6 +208,8 @@ function ProposalCard({
               적용
             </Button>
           </>
+        ) : !proposal.revertible ? (
+          <span className="text-xs text-muted-foreground">휴지통에서 영구 삭제된 노트가 있어 되돌릴 수 없어요</span>
         ) : (
           <Button size="sm" variant="outline" disabled={busy} onClick={() => onResolve("revert")}>
             {busy ? <Spinner data-icon="inline-start" /> : null}
