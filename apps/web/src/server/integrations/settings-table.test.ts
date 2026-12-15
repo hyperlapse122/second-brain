@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { updateIntegrationFn } from "../fns/integrations.ts";
 import { invalid } from "../domain/errors.ts";
-import { settingsPatchShape, settingsWrites, splitConfig } from "./settings-table.ts";
+import { INTEGRATION_PROVIDERS } from "../../shared/enums.ts";
+import { SETTINGS, settingsPatchShape, settingsWrites, splitConfig } from "./settings-table.ts";
 
 const FOLDER = "1aBcDeFgHiJkLm";
 
@@ -14,6 +15,10 @@ describe("splitConfig", () => {
     expect(has("google")).toEqual(["drive"]);
     expect(has("notion")).toEqual([]);
     expect(has("ical")).toEqual([]);
+  });
+
+  it("gives every block at least one provider", () => {
+    for (const [key, block] of Object.entries(SETTINGS)) expect(INTEGRATION_PROVIDERS.some((p) => block.applies(p)), key).toBe(true);
   });
 
   it("keeps the blocks' own keys out of the plain config", () => {
