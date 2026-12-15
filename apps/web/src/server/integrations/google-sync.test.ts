@@ -15,6 +15,8 @@ const { provider } = await import("./google.ts");
 const fixture = <T>(name: string) => JSON.parse(readFileSync(new URL(`./__fixtures__/drive/${name}.json`, import.meta.url), "utf8")) as T;
 type Json = Record<string, unknown>;
 
+/** An export Drive refuses for this one file, not for the whole run. */
+const FAILS = "__fails__";
 const NOW = Date.parse("2026-12-02T00:00:00Z");
 const TEAM = "team-folder-00001";
 const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: NOW + 3_600_000 * 24 * 365, scope: "x" } });
@@ -63,7 +65,8 @@ function drive(pages: { files?: Record<string, Json>; changes?: Record<string, J
     const exported = /^\/drive\/v3\/files\/([^/]+)\/export$/.exec(url.pathname);
     if (exported) {
       reads.push(exported[1]!);
-      return new Response(pages.exports?.[exported[1]!] ?? "");
+      const body = pages.exports?.[exported[1]!];
+      return body === FAILS ? Response.json({ error: { code: 400, errors: [{ reason: "badRequest" }] } }, { status: 400 }) : new Response(body ?? "");
     }
     const one = /^\/drive\/v3\/files\/([^/]+)$/.exec(url.pathname);
     if (one && q.get("alt") === "media") {
@@ -201,6 +204,20 @@ describe("changing the selectors", () => {
     expect(outcome).toMatchObject({ created: 0, updated: 0, removed: 2 });
     expect(reads).toEqual([]);
     expect(titles(mirror)).toEqual(["Budget", "Roadmap"]);
+    expect(store.cursor).toEqual({ phase: "changes", pageToken: "100" });
+  });
+
+  it("keeps the note of a still-listed file whose read failed during the re-import", async () => {
+    const { mirror, store, served } = await imported({});
+    store.cursor = {};
+    const page = fixture<{ files: Array<{ id: string; modifiedTime: string }> }>("files-page-1");
+    page.files.find((f) => f.id === "doc-roadmap-0000")!.modifiedTime = "2026-12-03T09:00:00.000Z";
+    drive({ files: { ...listing(), "": page }, changes: noChanges, exports: { ...served, "doc-roadmap-0000": FAILS } });
+
+    const outcome = await run(store, mirror, SOURCES, NOW + 60_000);
+
+    expect(outcome).toMatchObject({ removed: 0 });
+    expect(titles(mirror)).toEqual(IMPORTED);
     expect(store.cursor).toEqual({ phase: "changes", pageToken: "100" });
   });
 });

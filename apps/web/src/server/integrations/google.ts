@@ -132,16 +132,18 @@ async function mirrorFile(run: Run, file: DriveFile, position: Record<string, un
       if (!content) return "gone" as const;
       return ctx.mirror.upsert(noteFor(file, kind, content), ctx.now);
     });
-    if (result === "gone") tally.removed += (await ctx.mirror.remove(file.id)) ? 1 : 0;
-    else if (result !== SKIPPED) {
-      if (result === "created") tally.created++;
-      if (result === "updated") tally.updated++;
-      await ctx.mirror.touch(file.id, ctx.now);
+    if (result === "gone") {
+      tally.removed += (await ctx.mirror.remove(file.id)) ? 1 : 0;
+      return "done";
     }
+    if (result === "created") tally.created++;
+    if (result === "updated") tally.updated++;
   } catch (error) {
     if (isTransient(error)) throw error;
     console.error("drive file skipped", file.id, error instanceof Error ? error.message : error);
   }
+  // The listing still shows this file, so the post-import sweep keeps its note even when this read failed.
+  await ctx.mirror.touch(file.id, ctx.now);
   return "done";
 }
 
