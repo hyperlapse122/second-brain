@@ -168,13 +168,13 @@ describe("outlook calendar part", () => {
 });
 
 describe("outlook calendar when Graph refuses it with 403 despite the stored scope", () => {
-  it("fails the run with the consent message while mail and chat cursors still advance", async () => {
+  it("fails the run with Graph's refusal of the calendar while mail and chat cursors still advance", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => (String(input).includes("/calendarView") ? Response.json({ error: { code: "ErrorAccessDenied" } }, { status: 403 }) : Response.json({ value: [] }))));
     const store = { cursor: { calendar: { syncedAt: 1 } } as Record<string, unknown> };
     const { mirror, upserts } = memoryMirror();
 
     const run = provider.sync(context(mirror, store.cursor, async (cursor) => void (store.cursor = cursor)));
-    await expect(run).rejects.toThrow("일정 읽기 권한이 아직 허용되지 않았어요");
+    await expect(run).rejects.toThrow("일정: Microsoft Graph answered 403 ErrorAccessDenied");
     await expect(run).rejects.not.toBeInstanceOf(SigninRequiredError);
     expect(store.cursor.calendar).toEqual({ syncedAt: 1 });
     expect(store.cursor.chat).toEqual({});

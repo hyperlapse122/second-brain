@@ -193,8 +193,9 @@ export const provider: Provider = {
         tally.updated += outcome.updated;
         tally.removed += outcome.removed;
       } catch (error) {
-        // Graph also answers 403 to a token the account never consented the scope for, whatever the token claims.
-        errors.push(error instanceof GraphError && error.status === 403 ? new Error(partNotGrantedMessage(part.label)) : error);
+        // The scope check above already passed, so a Graph refusal here is the service's own (a mailbox without REST, no
+        // Teams license). Signing in again would not fix it: keep Graph's answer and say which part it stopped.
+        errors.push(error instanceof GraphError ? new Error(`${part.label}: ${error.message}`) : error);
       }
     }
     if (errors.length > 0) {

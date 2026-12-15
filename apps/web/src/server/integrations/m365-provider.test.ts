@@ -113,9 +113,11 @@ describe("a sign-in that never consented to some part's Graph scope", () => {
     expect(sources).toEqual(["m365", "teams", "outlook-calendar"]);
   });
 
-  it("reads Graph 403 on a part as its missing consent", async () => {
+  it("keeps Graph's refusal of a consented part, naming the part, instead of asking to sign in again", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: { code: "ErrorAccessDenied" } }, { status: 403 })));
-    await expect(run({ cursor: {} }).outcome).rejects.toThrow(/메일 읽기 권한이 아직 허용되지 않았어요/);
+    const failure = await run({ cursor: {} }).outcome.catch((e: unknown) => e);
+    expect(String(failure)).toMatch(/메일: Microsoft Graph answered 403 ErrorAccessDenied/);
+    expect(String(failure)).not.toMatch(/다시 로그인/);
   });
 
   it("does not refresh a valid token because a scope is missing", async () => {
