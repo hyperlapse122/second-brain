@@ -1,13 +1,13 @@
 import { and, count, desc, eq, exists, inArray, lt, ne, sql, type SQL } from "drizzle-orm";
-import type { DreamChange, NoteVersions } from "../../../shared/dream.ts";
+import type { DreamChange, Versions } from "../../../shared/dream.ts";
 import { DREAM_IN_PROGRESS, isDreamInProgress, type DreamStatus } from "../../../shared/enums.ts";
 import { db } from "../../db/client.ts";
-import { dreamProposals, notes, type DreamProposal } from "../../db/schema.ts";
+import { containers, dreamProposals, notes, type DreamProposal } from "../../db/schema.ts";
 import { newId } from "../../lib/ids.ts";
 import { assertCanRead, assertCanWrite, canRead, readScope, type Access } from "../access.ts";
 import { conflict, DomainError, notFound } from "../errors.ts";
 import { wasUndone } from "../history.ts";
-import { countHolders, handlerOf, type Claim, type Forget } from "./kinds.ts";
+import { countHolders, handlerOf, type Claim, type Release } from "./kinds.ts";
 
 const LIST_LIMIT = 50;
 
@@ -16,7 +16,7 @@ export interface NewDream {
   key: string;
   change: DreamChange;
   reason: string;
-  basis: NoteVersions;
+  basis: Versions;
 }
 
 /** One pair costs a handful of queries, a retag a few more; a nightly phase stops with this many D1 queries left so the rest of the run can finish. */
@@ -42,13 +42,18 @@ export async function insertDream(dream: NewDream): Promise<boolean> {
 
 const notStale = ne(dreamProposals.status, "stale");
 
-export async function dreamExists(workspaceId: string, key: string): Promise<boolean> {
-  const row = await db()
-    .select({ id: dreamProposals.id })
+/** The status of the live proposal under a key, or undefined when there is none. */
+export async function dreamStatus(workspaceId: string, key: string): Promise<Pick<DreamProposal, "id" | "status" | "basis"> | undefined> {
+  return db()
+    .select({ id: dreamProposals.id, status: dreamProposals.status, basis: dreamProposals.basis })
     .from(dreamProposals)
     .where(and(eq(dreamProposals.workspaceId, workspaceId), eq(dreamProposals.key, key), notStale))
     .get();
-  return row !== undefined;
+}
+
+/** Marks a pending proposal stale, as applying it would, so a night can propose afresh for notes that moved on. Returns whether it did. */
+export async function staleIfPending(id: string): Promise<boolean> {
+  return (await move(id, "pending", "stale")) !== undefined;
 }
 
 /** The keys a night need not propose again, in one query. */
@@ -71,12 +76,12 @@ export interface DreamView extends DreamProposal {
   titles: Record<string, string>;
   /** For a retag, how many notes hold a tag it rewrites right now. */
   affected: number | null;
-  /** False once the trash purged a note a revert would need, so 되돌리기 can no longer work. */
+  /** False once a note or container a revert needs was purged or is gone, so 되돌리기 can no longer work. */
   revertible: boolean;
 }
 
-/** The notes a revert reads or writes: every note the change names, and every note apply recorded. */
-const revertNeeds = (row: DreamProposal) => [...new Set([...handlerOf(row.change).noteIds(row.change), ...Object.keys(row.applied ?? {})])];
+/** The notes and containers a revert reads or writes: every one the change names, and every one apply recorded. */
+const revertNeeds = (row: DreamProposal) => [...new Set([...handlerOf(row.change).reads(row.change), ...Object.keys(row.applied ?? {})])];
 
 const statusFilter = (status: DreamStatus | readonly DreamStatus[] | undefined) =>
   status === undefined ? undefined : typeof status === "string" ? eq(dreamProposals.status, status) : inArray(dreamProposals.status, [...status]);
@@ -95,18 +100,28 @@ export async function listDreams(
     .orderBy(desc(dreamProposals.createdAt))
     .limit(LIST_LIMIT);
   const ids = [...new Set(rows.flatMap(revertNeeds))];
-  const titled = ids.length
-    ? await db()
-        .select({ id: notes.id, title: notes.title, content: notes.content, workspaceId: notes.workspaceId })
-        .from(notes)
-        .where(sql`${notes.id} in (select value from json_each(${JSON.stringify(ids)}))`)
-    : [];
-  const present = new Set(titled.map((n) => n.id));
-  const titles = new Map(titled.filter((n) => canRead(access, n.workspaceId)).map((n) => [n.id, n.title || n.content.slice(0, 60)]));
+  const idList = sql`(select value from json_each(${JSON.stringify(ids)}))`;
+  const [titled, named] = ids.length
+    ? await Promise.all([
+        db()
+          .select({ id: notes.id, title: notes.title, content: notes.content, workspaceId: notes.workspaceId })
+          .from(notes)
+          .where(sql`${notes.id} in ${idList}`),
+        db()
+          .select({ id: containers.id, name: containers.name, workspaceId: containers.workspaceId })
+          .from(containers)
+          .where(sql`${containers.id} in ${idList}`),
+      ])
+    : [[], []];
+  const present = new Set([...titled, ...named].map((r) => r.id));
+  const titles = new Map([
+    ...titled.filter((n) => canRead(access, n.workspaceId)).map((n): [string, string] => [n.id, n.title || n.content.slice(0, 60)]),
+    ...named.filter((c) => canRead(access, c.workspaceId)).map((c): [string, string] => [c.id, c.name]),
+  ]);
   return Promise.all(
     rows.map(async (row) => ({
       ...row,
-      titles: Object.fromEntries(handlerOf(row.change).noteIds(row.change).map((id) => [id, titles.get(id) ?? id])),
+      titles: Object.fromEntries(handlerOf(row.change).reads(row.change).map((id) => [id, titles.get(id) ?? id])),
       affected: row.change.kind === "retag" ? await countHolders(row.workspaceId, row.change.from) : null,
       revertible: revertNeeds(row).every((id) => present.has(id)),
     })),
@@ -129,14 +144,14 @@ const MOVES: Record<DreamAction, { from: DreamStatus; during?: DreamStatus; to: 
 /** A claim older than this belongs to a worker that died, and is settled. */
 const CLAIM_TIMEOUT_MS = 10 * 60 * 1000;
 
-const STALE = "The notes changed since this proposal was made, so it is stale. Nothing was changed.";
+const STALE = "The notes or containers changed since this proposal was made, so it is stale. Nothing was changed.";
 
 /**
  * Moves the row from `from` to `to` only while it is still in `from`, so a second click or a second client does nothing
  * twice. A claim stamps `resolvedAt`, which dates it. A move out of a claim passes that stamp as `claim`, so a worker
  * whose claim was settled and taken again by another changes nothing.
  */
-async function move(id: string, from: DreamStatus, to: DreamStatus, changes: { applied?: NoteVersions | null } = {}, claim?: number): Promise<DreamProposal | undefined> {
+async function move(id: string, from: DreamStatus, to: DreamStatus, changes: { applied?: Versions | null } = {}, claim?: number): Promise<DreamProposal | undefined> {
   return db()
     .update(dreamProposals)
     .set({ ...changes, status: to, resolvedAt: to === "pending" ? null : Date.now() })
@@ -179,17 +194,22 @@ export async function settleStuckDreams(workspaceIds?: readonly string[]): Promi
   for (const row of stuck) await settle(row);
 }
 
+/** The version of each note or container among `ids`. A container is never trashed. */
 async function versionsOf(ids: readonly string[]): Promise<Map<string, { version: number; trashed: boolean }>> {
   if (ids.length === 0) return new Map();
-  const rows = await db()
-    .select({ id: notes.id, version: notes.version, deletedAt: notes.deletedAt })
-    .from(notes)
-    .where(sql`${notes.id} in (select value from json_each(${JSON.stringify(ids)}))`);
-  return new Map(rows.map((r) => [r.id, { version: r.version, trashed: r.deletedAt !== null }]));
+  const idList = sql`(select value from json_each(${JSON.stringify(ids)}))`;
+  const [noteRows, containerRows] = await Promise.all([
+    db().select({ id: notes.id, version: notes.version, deletedAt: notes.deletedAt }).from(notes).where(sql`${notes.id} in ${idList}`),
+    db().select({ id: containers.id, version: containers.version }).from(containers).where(sql`${containers.id} in ${idList}`),
+  ]);
+  return new Map([
+    ...noteRows.map((r): [string, { version: number; trashed: boolean }] => [r.id, { version: r.version, trashed: r.deletedAt !== null }]),
+    ...containerRows.map((r): [string, { version: number; trashed: boolean }] => [r.id, { version: r.version, trashed: false }]),
+  ]);
 }
 
 /** `undone` accepts a note a revert already replaced, which is what an interrupted revert leaves behind. */
-async function changedSince(versions: NoteVersions, undone = false): Promise<boolean> {
+async function changedSince(versions: Versions, undone = false): Promise<boolean> {
   const now = await versionsOf(Object.keys(versions));
   const moved = Object.entries(versions).filter(([id, version]) => {
     const note = now.get(id);
@@ -200,7 +220,7 @@ async function changedSince(versions: NoteVersions, undone = false): Promise<boo
   return results.some((undid) => !undid);
 }
 
-const appliedPath = (noteId: string) => `$."${noteId}"`;
+const appliedPath = (id: string) => `$."${id}"`;
 
 /** Writes `applied` for the row only while it is still in `status` under the claim stamped `claim`; a row that left it was settled or moved by someone else, so the caller must stop. */
 async function editApplied(id: string, status: DreamStatus, claim: number, applied: SQL, gone: string): Promise<void> {
@@ -216,10 +236,10 @@ const LOST_APPLY = "This proposal is no longer being applied, so it stopped writ
 const claimOf = (id: string, claim: number): Claim => ({
   guard: {
     holds: exists(db().select({ id: dreamProposals.id }).from(dreamProposals).where(claimed(id, "applying", claim))),
-    record: (noteId, version) =>
+    record: (target, version) =>
       db()
         .update(dreamProposals)
-        .set({ applied: sql`json_set(coalesce(${dreamProposals.applied}, '{}'), ${appliedPath(noteId)}, ${version})` })
+        .set({ applied: sql`json_set(coalesce(${dreamProposals.applied}, '{}'), ${appliedPath(target)}, ${version})` })
         .where(and(claimed(id, "applying", claim), sql`changes() = 1`)),
   },
   async stopIfLost() {
@@ -228,8 +248,18 @@ const claimOf = (id: string, claim: number): Claim => ({
   },
 });
 
-const forgetter = (id: string, claim: number): Forget => (noteId) =>
-  editApplied(id, "reverting", claim, sql`json_remove(${dreamProposals.applied}, ${appliedPath(noteId)})`, "This proposal is no longer being reverted, so it stopped undoing.");
+const LOST_REVERT = "This proposal is no longer being reverted, so it stopped undoing.";
+
+/** The id drops out of `applied` under the revert's claim; see Release. */
+const releaseOf = (id: string, claim: number): Release => ({
+  holds: exists(db().select({ id: dreamProposals.id }).from(dreamProposals).where(claimed(id, "reverting", claim))),
+  forgetStatement: (target) =>
+    db()
+      .update(dreamProposals)
+      .set({ applied: sql`json_remove(${dreamProposals.applied}, ${appliedPath(target)})` })
+      .where(and(claimed(id, "reverting", claim), sql`changes() = 1`)),
+  forget: (target) => editApplied(id, "reverting", claim, sql`json_remove(${dreamProposals.applied}, ${appliedPath(target)})`, LOST_REVERT),
+});
 
 export async function resolveDream(access: Access, id: string, action: DreamAction): Promise<DreamProposal> {
   assertCanWrite(access);
@@ -288,16 +318,16 @@ async function applyDream(access: Access, row: DreamProposal): Promise<DreamProp
 async function revertDream(access: Access, row: DreamProposal): Promise<DreamProposal> {
   const needed = revertNeeds(row);
   if ((await versionsOf(needed)).size < needed.length) {
-    throw conflict("A note this proposal touched was permanently deleted from the trash, so it can no longer be reverted. Nothing was changed.");
+    throw conflict("A note this proposal touched was permanently deleted from the trash, or a container it touched is gone, so it can no longer be reverted. Nothing was changed.");
   }
   if (await changedSince(row.applied ?? {}, true)) {
-    throw conflict("A note changed after this proposal was applied, so reverting would undo that edit. Nothing was changed.");
+    throw conflict("A note or container changed after this proposal was applied, so reverting would undo that edit. Nothing was changed.");
   }
   const taken = await move(row.id, "applied", "reverting");
   if (!taken) return current(row.id);
   const claim = taken.resolvedAt!;
   try {
-    await handlerOf(taken.change).revert(access, taken.change, taken.applied ?? {}, forgetter(row.id, claim));
+    await handlerOf(taken.change).revert(access, taken.change, taken.applied ?? {}, releaseOf(row.id, claim));
   } catch (error) {
     await move(row.id, "reverting", "applied", {}, claim);
     throw error;

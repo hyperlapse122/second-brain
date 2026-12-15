@@ -2,9 +2,11 @@
 export type DreamChange =
   | { kind: "merge"; keepId: string; absorbIds: string[]; title: string; content: string; tags: string[] }
   | { kind: "supersede"; newerId: string; olderId: string }
-  | { kind: "retag"; from: string[]; to: string };
+  | { kind: "retag"; from: string[]; to: string }
+  | { kind: "archive"; containerId: string }
+  | { kind: "move"; noteId: string; containerId: string };
 
 export type DreamKind = DreamChange["kind"];
 
-/** Note id to the version of that note a proposal read, or that applying it produced. */
-export type NoteVersions = Record<string, number>;
+/** Note or container id to the version of it a proposal read, or that applying it produced. */
+export type Versions = Record<string, number>;

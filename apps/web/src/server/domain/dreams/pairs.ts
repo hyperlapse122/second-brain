@@ -1,69 +1,91 @@
 import { chat } from "@tanstack/ai";
-import { and, eq, gt, gte, inArray, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
+import { isDreamInProgress, UNTRUSTED_NOTE_SOURCES } from "../../../shared/enums.ts";
 import { smartModel } from "../../ai/llm.ts";
 import { db } from "../../db/client.ts";
 import { queriesLeft } from "../../db/query-budget.ts";
-import { links, notes, settings, type Link, type Note } from "../../db/schema.ts";
-import { trustOf } from "../enrich.ts";
+import { dreamPairs, links, notes, type Note } from "../../db/schema.ts";
 import { MAX_CONTENT_CHARS, normalizeTags } from "../notes.ts";
-import { dreamExists, insertDream, QUERY_RESERVE, type NewDream } from "./proposals.ts";
+import { dreamStatus, insertDream, QUERY_RESERVE, staleIfPending, type NewDream } from "./proposals.ts";
 
 const CANDIDATE_TYPES = ["relates_to", "duplicate_of"] as const;
 const MIN_WEIGHT = 0.85;
 /** LLM calls per night. */
 export const MAX_JUDGMENTS = 10;
-/** Links looked at per night, judged or skipped, which bounds the queries a night spends. */
+/** Pairs looked at per night, judged or skipped, which bounds the queries a night spends. */
 const MAX_EXAMINED = 100;
 const NOTE_CHARS = 6_000;
-const CURSOR_KEY = "dream_cursor";
 
-/** Links are ordered by creation time, then by this key, because one enrichment writes all its links in the same millisecond. */
-const LINK_KEY = sql`(links.source_id || '|' || links.target_id || '|' || links.type)`;
-const linkKey = (l: Pick<Link, "sourceId" | "targetId" | "type">) => `${l.sourceId}|${l.targetId}|${l.type}`;
+const lo = alias(notes, "lo");
+const hi = alias(notes, "hi");
+const lowId = sql<string>`min(${links.sourceId}, ${links.targetId})`;
+const highId = sql<string>`max(${links.sourceId}, ${links.targetId})`;
 
-const Cursor = z.object({ linkCreatedAt: z.number(), linkKey: z.string() });
-type Cursor = z.infer<typeof Cursor>;
+/** What a judgment reads of a note. */
+type PairNote = Pick<Note, "id" | "version" | "workspaceId" | "createdAt" | "title" | "tags" | "content">;
 
-async function readCursor(): Promise<Cursor> {
-  const row = await db().select().from(settings).where(eq(settings.key, CURSOR_KEY)).get();
-  const parsed = Cursor.safeParse(row?.value);
-  return parsed.success ? parsed.data : { linkCreatedAt: 0, linkKey: "" };
+/** A candidate pair, its notes ordered by id as `dream_pairs` stores them. */
+interface Candidate {
+  low: PairNote;
+  high: PairNote;
 }
 
-async function writeCursor(cursor: Cursor): Promise<void> {
-  await db()
-    .insert(settings)
-    .values({ key: CURSOR_KEY, value: cursor, updatedAt: Date.now() })
-    .onConflictDoUpdate({ target: settings.key, set: { value: cursor, updatedAt: Date.now() } });
-}
+const pairNote = (n: typeof lo | typeof hi) => ({
+  id: n.id,
+  version: n.version,
+  workspaceId: n.workspaceId,
+  createdAt: n.createdAt,
+  title: n.title,
+  tags: n.tags,
+  content: sql<string>`substr(${n.content}, 1, ${NOTE_CHARS})`,
+});
 
 /**
- * Inferred links strong enough to suggest two notes say the same thing, oldest first, after the cursor. A link whose
- * reverse was created earlier is left out: enrichment of the other note found the same pair, and it was judged then.
+ * Pairs of live notes in one active workspace, neither a review nor other people's text, that inferred links strong enough to suggest they say the same thing connect,
+ * counted once however many links, of whatever type or direction, join them. Only a pair never looked at, or one where a
+ * note changed since `dream_pairs` recorded it, is a candidate. They queue by the time they became one, a new pair by
+ * its earliest link and a changed pair by its latest edit.
  */
-function candidateLinks(cursor: Cursor): Promise<Link[]> {
-  const types = sql.join(CANDIDATE_TYPES.map((t) => sql`${t}`), sql`, `);
-  return db()
-    .select()
+function candidatePairs(activeWorkspaces: ReadonlySet<string>): Promise<Candidate[]> {
+  const active = [...activeWorkspaces];
+  const pair = db()
+    .select({ low: lowId.as("pair_low"), high: highId.as("pair_high"), since: sql<number>`min(${links.createdAt})`.as("since") })
     .from(links)
+    .where(and(inArray(links.type, [...CANDIDATE_TYPES]), eq(links.provenance, "inferred"), gte(links.weight, MIN_WEIGHT)))
+    .groupBy(lowId, highId)
+    .as("p");
+  return db()
+    .select({ low: pairNote(lo), high: pairNote(hi) })
+    .from(pair)
+    .innerJoin(lo, eq(lo.id, pair.low))
+    .innerJoin(hi, eq(hi.id, pair.high))
+    .leftJoin(dreamPairs, and(eq(dreamPairs.lowId, pair.low), eq(dreamPairs.highId, pair.high)))
     .where(
       and(
-        inArray(links.type, [...CANDIDATE_TYPES]),
-        eq(links.provenance, "inferred"),
-        gte(links.weight, MIN_WEIGHT),
-        or(gt(links.createdAt, cursor.linkCreatedAt), and(eq(links.createdAt, cursor.linkCreatedAt), sql`${LINK_KEY} > ${cursor.linkKey}`)),
-        sql`not exists (
-          select 1 from links as rev
-          where rev.source_id = links.target_id and rev.target_id = links.source_id
-            and rev.type in (${types}) and rev.provenance = 'inferred' and rev.weight >= ${MIN_WEIGHT}
-            and (rev.created_at < links.created_at
-              or (rev.created_at = links.created_at and rev.source_id || '|' || rev.target_id || '|' || rev.type < ${LINK_KEY}))
-        )`,
+        isNull(lo.deletedAt),
+        isNull(hi.deletedAt),
+        inArray(lo.workspaceId, active),
+        eq(lo.workspaceId, hi.workspaceId),
+        ne(lo.kind, "review"),
+        ne(hi.kind, "review"),
+        notInArray(lo.source, [...UNTRUSTED_NOTE_SOURCES]),
+        notInArray(hi.source, [...UNTRUSTED_NOTE_SOURCES]),
+        or(isNull(dreamPairs.lowId), ne(dreamPairs.lowVersion, lo.version), ne(dreamPairs.highVersion, hi.version)),
       ),
     )
-    .orderBy(links.createdAt, LINK_KEY)
+    .orderBy(sql`case when ${dreamPairs.lowId} is null then ${pair.since} else max(${lo.updatedAt}, ${hi.updatedAt}) end`, sql`${pair.low}`, sql`${pair.high}`)
     .limit(MAX_EXAMINED);
+}
+
+/** Records the versions the pair was looked at in, whatever came of it. */
+async function recordPair({ low, high }: Candidate): Promise<void> {
+  const seen = { lowVersion: low.version, highVersion: high.version, checkedAt: Date.now() };
+  await db()
+    .insert(dreamPairs)
+    .values({ lowId: low.id, highId: high.id, ...seen })
+    .onConflictDoUpdate({ target: [dreamPairs.lowId, dreamPairs.highId], set: seen });
 }
 
 const Judgment = z.object({
@@ -88,12 +110,12 @@ type Judgment = z.infer<typeof Judgment>;
 /** Breaks a `<note` or `</note` in a note's own text, so the note cannot close its block or open one labelled A or B. */
 const defang = (text: string) => text.replace(/<(\/?note)/gi, "＜$1");
 
-const noteBlock = (label: string, n: Note) =>
+const noteBlock = (label: string, n: PairNote) =>
   [`<note id="${label}">`, `Created: ${new Date(n.createdAt).toISOString()}`, n.title ? `Title: ${defang(n.title)}` : "", n.tags.length ? `Tags: ${defang(n.tags.join(", "))}` : "", defang(n.content.slice(0, NOTE_CHARS)), "</note>"]
     .filter(Boolean)
     .join("\n");
 
-async function judge(older: Note, newer: Note): Promise<Judgment> {
+async function judge(older: PairNote, newer: PairNote): Promise<Judgment> {
   return chat({
     adapter: await smartModel(),
     threadId: `dream:${older.id}:${newer.id}`,
@@ -115,7 +137,7 @@ async function judge(older: Note, newer: Note): Promise<Judgment> {
 const pairKey = (a: string, b: string) => `pair:${[a, b].sort().join(":")}`;
 
 /** The proposal a verdict stands for, or null when it asks for nothing or answers without what the proposal needs. */
-export function proposalOf(older: Note, newer: Note, j: Judgment): NewDream | null {
+export function proposalOf(older: PairNote, newer: PairNote, j: Judgment): NewDream | null {
   const base = { workspaceId: older.workspaceId, key: pairKey(older.id, newer.id), reason: j.reason.trim().slice(0, 500), basis: { [older.id]: older.version, [newer.id]: newer.version } };
   if (j.verdict === "duplicate") {
     const content = j.merged?.content.trim().slice(0, MAX_CONTENT_CHARS);
@@ -129,14 +151,9 @@ export function proposalOf(older: Note, newer: Note, j: Judgment): NewDream | nu
   return null;
 }
 
-/** The two notes oldest first, when a model may read them: both live, in one active workspace, not reviews, not other people's text. */
-function eligiblePair(found: readonly Note[], activeWorkspaces: ReadonlySet<string>): [Note, Note] | null {
-  if (found.length !== 2) return null;
-  const [older, newer] = [...found].sort((x, y) => x.createdAt - y.createdAt || x.id.localeCompare(y.id)) as [Note, Note];
-  if (older.workspaceId !== newer.workspaceId || !activeWorkspaces.has(older.workspaceId)) return null;
-  const readable = (n: Note) => !n.deletedAt && n.kind !== "review" && trustOf(n) !== "untrusted";
-  return readable(older) && readable(newer) ? [older, newer] : null;
-}
+/** The two notes oldest first. */
+const byAge = ({ low, high }: Candidate): [PairNote, PairNote] =>
+  (low.createdAt - high.createdAt || low.id.localeCompare(high.id)) <= 0 ? [low, high] : [high, low];
 
 export interface PairsRun {
   judged: number;
@@ -144,28 +161,32 @@ export interface PairsRun {
 }
 
 /**
- * Judges up to MAX_JUDGMENTS new candidate pairs and stores a proposal for each that asks for a change. The cursor
- * moves past every link handled, so a pair judged distinct is never judged again. A failing model call stops the run
- * with the cursor still before that pair, and the next night tries it again.
+ * Judges up to MAX_JUDGMENTS candidate pairs and stores a proposal for each that asks for a change. Every pair handled
+ * is recorded at the versions it was read in, so it comes back only after a note changes. A pending proposal whose
+ * notes changed since is marked stale and the pair judged afresh; one an apply or revert holds is looked at again
+ * later. A failing model call stops the run before that pair is recorded, and the next night tries it again.
  */
 export async function runPairs(activeWorkspaces: ReadonlySet<string>): Promise<PairsRun> {
   const run: PairsRun = { judged: 0, created: 0 };
-  const start = await readCursor();
-  let cursor = start;
+  if (activeWorkspaces.size === 0) return run;
   try {
-    for (const link of await candidateLinks(cursor)) {
+    for (const candidate of await candidatePairs(activeWorkspaces)) {
       if (run.judged >= MAX_JUDGMENTS || queriesLeft() < QUERY_RESERVE) break;
-      const pair = eligiblePair(await db().select().from(notes).where(inArray(notes.id, [link.sourceId, link.targetId])), activeWorkspaces);
-      if (pair && !(await dreamExists(pair[0].workspaceId, pairKey(pair[0].id, pair[1].id)))) {
+      const pair = byAge(candidate);
+      const key = pairKey(pair[0].id, pair[1].id);
+      let existing = await dreamStatus(pair[0].workspaceId, key);
+      if (existing?.status === "pending" && !pair.every((n) => existing!.basis[n.id] === n.version)) {
+        existing = (await staleIfPending(existing.id)) ? undefined : await dreamStatus(pair[0].workspaceId, key);
+      }
+      if (existing === undefined) {
         const proposal = proposalOf(...pair, await judge(...pair));
         run.judged++;
         if (proposal && (await insertDream(proposal))) run.created++;
       }
-      cursor = { linkCreatedAt: link.createdAt, linkKey: linkKey(link) };
+      if (!existing || !isDreamInProgress(existing.status)) await recordPair(candidate);
     }
   } catch (error) {
     console.error("dream judgment failed; the pair is tried again tomorrow", error);
   }
-  if (cursor !== start) await writeCursor(cursor);
   return run;
 }

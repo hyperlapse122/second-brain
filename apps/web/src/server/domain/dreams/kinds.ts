@@ -1,10 +1,11 @@
-import { and, count, eq, isNull, notInArray, sql } from "drizzle-orm";
-import type { DreamChange, DreamKind, NoteVersions } from "../../../shared/dream.ts";
+import { and, count, eq, isNull, notInArray, sql, type SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
+import type { DreamChange, DreamKind, Versions } from "../../../shared/dream.ts";
 import { UNTRUSTED_NOTE_SOURCES } from "../../../shared/enums.ts";
 import { db } from "../../db/client.ts";
-import { notes, type Note } from "../../db/schema.ts";
+import { containers, notes, type Note } from "../../db/schema.ts";
 import type { Access } from "../access.ts";
-import { DomainError } from "../errors.ts";
+import { conflict, DomainError } from "../errors.ts";
 import { linkNotes, unlinkNotes } from "../links.ts";
 import { undoNote, wasUndone } from "../history.ts";
 import { loadNote, normalizeTags, restoreNote, trashNote, writeNote, type WriteGuard } from "../notes.ts";
@@ -27,19 +28,27 @@ export interface Claim {
   guard: WriteGuard;
   stopIfLost(): Promise<void>;
 }
-/** Drops a note from the proposal once its write was undone. Throws once the proposal is no longer being reverted. */
-export type Forget = (noteId: string) => Promise<void>;
+/**
+ * The revert's hold on its proposal, the counterpart of Claim. `forget` drops an id from `applied` once its change was
+ * undone, and throws once the proposal is no longer being reverted. A change that is one statement undoes and forgets
+ * in one batch instead: `holds` guards the undo, and `forgetStatement` follows it, matching only when the undo wrote.
+ */
+export interface Release {
+  holds: SQL;
+  forgetStatement(id: string): BatchItem<"sqlite">;
+  forget(id: string): Promise<void>;
+}
 
 interface DreamKindHandler<C extends DreamChange> {
-  /** The notes the change reads, for the preview and the stale check. Retag reads none: it works on the tags notes hold now. */
-  noteIds(change: C): string[];
+  /** The notes and containers the change reads, for the preview and the stale check. Retag reads none: it works on the tags notes hold now. */
+  reads(change: C): string[];
   /**
    * Makes the change as `access`, passing `claim.guard` to each note write. Notes are written only at the version in
    * `basis`. Returns false when the notes no longer fit the change.
    */
-  apply(access: Access, workspaceId: string, change: C, basis: NoteVersions, claim: Claim): Promise<boolean>;
-  /** Undoes `apply` note by note, calling `forget` after each. The caller has checked that no note in `applied` changed since; a retry gets only the notes still left. */
-  revert(access: Access, change: C, applied: NoteVersions, forget: Forget): Promise<void>;
+  apply(access: Access, workspaceId: string, change: C, basis: Versions, claim: Claim): Promise<boolean>;
+  /** Undoes `apply` one id at a time, forgetting each through `release`. The caller has checked that nothing in `applied` changed since; a retry gets only what is still left. */
+  revert(access: Access, change: C, applied: Versions, release: Release): Promise<void>;
 }
 
 /** Undoes the note's write at `version`, unless an earlier revert that died before it was forgotten already did. */
@@ -75,7 +84,7 @@ const notesHoldingTags = (workspaceId: string, tags: readonly string[]): Promise
     .limit(MAX_RETAG_NOTES + 1);
 
 const merge: DreamKindHandler<ChangeOf<"merge">> = {
-  noteIds: (c) => [c.keepId, ...c.absorbIds],
+  reads: (c) => [c.keepId, ...c.absorbIds],
   async apply(access, _workspaceId, c, basis, claim) {
     await writeNote(access, await loadNote(access, c.keepId), { title: c.title, content: c.content, tags: c.tags }, DREAM, {
       expectedVersion: basis[c.keepId],
@@ -85,7 +94,7 @@ const merge: DreamKindHandler<ChangeOf<"merge">> = {
     for (const id of c.absorbIds) await linkDream(access, c.keepId, id, claim);
     return true;
   },
-  async revert(access, c, applied, forget) {
+  async revert(access, c, applied, { forget }) {
     const version = applied[c.keepId];
     if (version === undefined) return;
     for (const id of c.absorbIds) await restoreNote(access, id);
@@ -96,13 +105,13 @@ const merge: DreamKindHandler<ChangeOf<"merge">> = {
 };
 
 const supersede: DreamKindHandler<ChangeOf<"supersede">> = {
-  noteIds: (c) => [c.newerId, c.olderId],
+  reads: (c) => [c.newerId, c.olderId],
   async apply(access, _workspaceId, c, basis, claim) {
     await writeNote(access, await loadNote(access, c.olderId), { status: "deprecated" }, DREAM, { expectedVersion: basis[c.olderId], guard: claim.guard });
     await linkDream(access, c.newerId, c.olderId, claim);
     return true;
   },
-  async revert(access, c, applied, forget) {
+  async revert(access, c, applied, { forget }) {
     const version = applied[c.olderId];
     if (version === undefined) return;
     await unlinkNotes(access, c.newerId, c.olderId, "supersedes", DREAM);
@@ -112,7 +121,7 @@ const supersede: DreamKindHandler<ChangeOf<"supersede">> = {
 };
 
 const retag: DreamKindHandler<ChangeOf<"retag">> = {
-  noteIds: () => [],
+  reads: () => [],
   async apply(access, workspaceId, c, _basis, claim) {
     const holders = await notesHoldingTags(workspaceId, c.from);
     if (holders.length === 0 || holders.length > MAX_RETAG_NOTES) return false;
@@ -130,7 +139,7 @@ const retag: DreamKindHandler<ChangeOf<"retag">> = {
     }
     return wrote > 0;
   },
-  async revert(access, _c, applied, forget) {
+  async revert(access, _c, applied, { forget }) {
     for (const [id, version] of Object.entries(applied)) {
       await undoWrite(access, id, version);
       await forget(id);
@@ -138,7 +147,55 @@ const retag: DreamKindHandler<ChangeOf<"retag">> = {
   },
 };
 
-const HANDLERS: { [K in DreamKind]: DreamKindHandler<ChangeOf<K>> } = { merge, supersede, retag };
+const archive: DreamKindHandler<ChangeOf<"archive">> = {
+  reads: (c) => [c.containerId],
+  async apply(_access, _workspaceId, c, basis, claim) {
+    const version = basis[c.containerId]!;
+    const [archived] = await db().batch([
+      db()
+        .update(containers)
+        .set({ status: "archived", version: version + 1, updatedAt: Date.now() })
+        .where(and(eq(containers.id, c.containerId), eq(containers.version, version), eq(containers.status, "active"), claim.guard.holds))
+        .returning({ id: containers.id }),
+      claim.guard.record!(c.containerId, version + 1),
+    ]);
+    if (archived.length > 0) return true;
+    await claim.stopIfLost();
+    return false;
+  },
+  async revert(_access, c, applied, release) {
+    const version = applied[c.containerId];
+    if (version === undefined) return;
+    const [restored] = await db().batch([
+      db()
+        .update(containers)
+        .set({ status: "active", version: version + 1, updatedAt: Date.now() })
+        .where(and(eq(containers.id, c.containerId), eq(containers.version, version), eq(containers.status, "archived"), release.holds))
+        .returning({ id: containers.id }),
+      release.forgetStatement(c.containerId),
+    ]);
+    if (restored.length === 0) throw conflict("The container changed, or this proposal is no longer being reverted, so it stopped.");
+  },
+};
+
+const move: DreamKindHandler<ChangeOf<"move">> = {
+  reads: (c) => [c.noteId, c.containerId],
+  async apply(access, _workspaceId, c, basis, claim) {
+    await writeNote(access, await loadNote(access, c.noteId), { containerId: c.containerId }, DREAM, {
+      expectedVersion: basis[c.noteId],
+      guard: claim.guard,
+    });
+    return true;
+  },
+  async revert(access, c, applied, { forget }) {
+    const version = applied[c.noteId];
+    if (version === undefined) return;
+    await undoWrite(access, c.noteId, version);
+    await forget(c.noteId);
+  },
+};
+
+const HANDLERS: { [K in DreamKind]: DreamKindHandler<ChangeOf<K>> } = { merge, supersede, retag, archive, move };
 
 /** The one place a change's kind selects behavior. */
 export const handlerOf = (change: DreamChange) => HANDLERS[change.kind] as DreamKindHandler<DreamChange>;

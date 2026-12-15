@@ -173,7 +173,7 @@ export async function updateContainer(
   await getContainer(access, id);
   const row = await db()
     .update(containers)
-    .set({ ...patch, updatedAt: Date.now() })
+    .set({ ...patch, version: sql`${containers.version} + 1`, updatedAt: Date.now() })
     .where(eq(containers.id, id))
     .returning()
     .get();

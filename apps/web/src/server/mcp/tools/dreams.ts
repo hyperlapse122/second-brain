@@ -13,7 +13,11 @@ function describe(view: DreamView, slug: string): string {
       ? `keep ${titled(c.keepId)}, rewritten as "${c.title}" (${oneLine(c.content, 120)}); trash ${c.absorbIds.map(titled).join(", ")}`
       : c.kind === "supersede"
         ? `${titled(c.newerId)} replaces ${titled(c.olderId)}, which becomes deprecated`
-        : `rewrite ${c.from.map((t) => `#${t}`).join(", ")} to #${c.to} on ${view.affected ?? "?"} notes`;
+        : c.kind === "retag"
+          ? `rewrite ${c.from.map((t) => `#${t}`).join(", ")} to #${c.to} on ${view.affected ?? "?"} notes`
+          : c.kind === "archive"
+            ? `archive container ${titled(c.containerId)}`
+            : `move note ${titled(c.noteId)} into container ${titled(c.containerId)}`;
   const status = isDreamInProgress(view.status)
     ? `${view.status} (in progress, wait)`
     : view.status === "applied" && !view.revertible
@@ -28,7 +32,7 @@ export function registerDreamTools({ access, tool }: ToolContext): void {
     {
       title: "List cleanup proposals",
       description:
-        "List the fixes the nightly dream pass proposed: merging duplicate notes, deprecating a note a newer one replaces, and unifying spelling variants of a tag. Nothing is applied until the owner or a client with write access calls resolve_proposal. Defaults to every status; pass status pending for the queue. A proposal that is applying or reverting is being worked on and cannot be resolved until it finishes.",
+        "List the fixes the nightly dream pass proposed: merging duplicate notes, deprecating a note a newer one replaces, unifying spelling variants of a tag, archiving a project whose deadline passed or that went quiet, and moving an inbox note into the container its suggestion names. A pair of notes is judged again after either note changes, unless a proposal for it was already applied or dismissed. Nothing is applied until the owner or a client with write access calls resolve_proposal. Defaults to every status; pass status pending for the queue. A proposal that is applying or reverting is being worked on and cannot be resolved until it finishes.",
       input: z.object({ workspace, status: z.enum(DREAM_STATUSES).optional() }),
     },
     async (a) => {
