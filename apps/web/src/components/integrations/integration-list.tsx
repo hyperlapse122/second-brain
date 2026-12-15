@@ -66,8 +66,8 @@ export function IntegrationList({ workspaceId }: { workspaceId: string }) {
                   <AlertDescription>{login.error.message}</AlertDescription>
                 </Alert>
               ) : null}
-              {item.mail ? <MailSettings key={item.id} item={{ id: item.id, name: item.name, mail: item.mail }} /> : null}
-              {item.chat ? <ChatSettings key={item.id} item={{ id: item.id, name: item.name, chat: item.chat }} /> : null}
+              {item.mail ? <MailSettings item={{ id: item.id, name: item.name, mail: item.mail }} /> : null}
+              {item.chat ? <ChatSettings item={{ id: item.id, name: item.name, chat: item.chat }} /> : null}
               <div className="flex flex-wrap gap-2">
                 {isM365Provider(item.provider) ? (
                   <Button size="sm" variant={item.status === "signin" ? "default" : "outline"} disabled={login.isPending && login.variables === item.id} onClick={() => login.mutate(item.id)}>
