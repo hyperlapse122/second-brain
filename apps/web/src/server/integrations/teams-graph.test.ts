@@ -74,6 +74,16 @@ describe("dayTranscript", () => {
     expect(t?.text).toBe("09:05 Ann: 첫 줄 [첨부: a.pdf]\n10:30 Bot: 두 번째 & 끝");
   });
 
+  it("keeps the link of a shared file, and no link for any other attachment", () => {
+    const url = "https://contoso.sharepoint.com/:w:/s/team/Eabc";
+    const t = dayTranscript([
+      msg("1", "2026-12-02T00:00:00Z", "계획서", { attachments: [{ name: "plan.docx", contentType: "reference", contentUrl: url }] }),
+      msg("2", "2026-12-02T00:01:00Z", "카드", { attachments: [{ name: "card", contentType: "application/vnd.microsoft.card.codesnippet", contentUrl: "https://example.com/x" }] }),
+      msg("3", "2026-12-02T00:02:00Z", "링크", { attachments: [{ name: "odd", contentType: "reference", contentUrl: "file:///etc/passwd" }] }),
+    ]);
+    expect(t?.text).toBe(`09:00 Ann: 계획서 [첨부: plan.docx (${url})]\n09:01 Ann: 카드 [첨부: card]\n09:02 Ann: 링크 [첨부: odd]`);
+  });
+
   it("counts the messages a person wrote, not those of a bot or app", () => {
     const bot = { from: { application: { displayName: "Bot" } } };
     expect(dayTranscript([msg("1", "2026-12-02T00:00:00Z", "a", bot), msg("2", "2026-12-02T00:01:00Z", "b", bot)])?.humanMessages).toBe(0);

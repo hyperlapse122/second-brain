@@ -54,6 +54,14 @@ describe("readNoteLinkedFile", () => {
     expect(read.found && read.url).toBe(LINK);
   });
 
+  it("reads a file a Teams transcript shares as `[첨부: name (url)]`", async () => {
+    loadNote.mockResolvedValue({ workspaceId: "ws_1", source: "teams", content: `09:00 Ann: 계획서 [첨부: plan.docx (${LINK})]`, externalUrl: null });
+    reader.readLinkedDriveFile.mockResolvedValue({ state: "found", name: "plan.docx", text: "Plan" });
+    const read = await readNoteLinkedFile(access, "n_1", LINK);
+    expect(reader.readLinkedDriveFile).toHaveBeenCalledWith("ws_1", LINK);
+    expect(read.found && read.url).toBe(LINK);
+  });
+
   it("reads a mail note's original for a link its summary dropped, and only then", async () => {
     loadNote.mockResolvedValue({ workspaceId: "ws_1", source: "m365", content: "- 계획서 공유", externalUrl: null });
     readNoteOriginal.mockResolvedValue({ found: true, text: `Plan: <${LINK}>`, url: null });

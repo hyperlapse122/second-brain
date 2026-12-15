@@ -22,6 +22,13 @@ export interface GraphChat {
   lastMessagePreview?: { createdDateTime?: string } | null;
 }
 
+/** `contentType` is `reference` for a file shared from OneDrive or SharePoint; its `contentUrl` is the file's link. */
+export interface GraphChatAttachment {
+  name?: string | null;
+  contentType?: string | null;
+  contentUrl?: string | null;
+}
+
 export interface GraphChatMessage {
   id: string;
   messageType?: string;
@@ -30,7 +37,7 @@ export interface GraphChatMessage {
   deletedDateTime?: string | null;
   from?: { user?: { displayName?: string | null } | null; application?: { displayName?: string | null } | null } | null;
   body?: { contentType?: string; content?: string | null } | null;
-  attachments?: Array<{ name?: string | null }>;
+  attachments?: GraphChatAttachment[];
 }
 
 export interface Page<T> {
@@ -145,10 +152,13 @@ export async function listDay(chatId: string, day: string, getPage: GetPage): Pr
 
 const senderOf = (m: GraphChatMessage) => m.from?.user?.displayName || m.from?.application?.displayName || "(알 수 없음)";
 
+/** A file shared from OneDrive or SharePoint: its link is what lets a reader open it. */
+const isSharedFile = (a: GraphChatAttachment) => a.contentType === "reference" && /^https?:\/\//i.test(a.contentUrl ?? "");
+
 function textOf(m: GraphChatMessage): string {
   const content = m.body?.content ?? "";
   const text = (m.body?.contentType === "html" ? htmlToText(content) : content).trim();
-  const files = (m.attachments ?? []).flatMap((a) => (a.name ? [`[첨부: ${a.name}]`] : []));
+  const files = (m.attachments ?? []).flatMap((a) => (a.name ? [`[첨부: ${a.name}${isSharedFile(a) ? ` (${a.contentUrl})` : ""}]`] : []));
   return [text, ...files].filter(Boolean).join(" ");
 }
 
