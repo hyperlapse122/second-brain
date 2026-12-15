@@ -789,6 +789,24 @@ describe("claims", () => {
     expect((await proposals())[0]?.status).toBe("reverted");
   });
 
+  it("adds no supersedes link after its abandoned claim was settled and reverted between the trash and the link", async () => {
+    const row = await proposeMerge();
+    hooks.afterWrite = async () => {
+      hooks.afterWrite = undefined;
+      hooks.beforeLoad = async () => {
+        hooks.beforeLoad = async () => {
+          await db().update(dreamProposals).set({ resolvedAt: ABANDONED }).where(eq(dreamProposals.id, row.id));
+          await resolveDream(owner, row.id, "revert");
+        };
+      };
+    };
+
+    await expect(resolveDream(owner, row.id, "apply")).rejects.toThrow("no longer being applied");
+    expect(await status()).toBe("reverted");
+    expect((await noteOf("n2")).deletedAt).toBeNull();
+    expect(await supersedesLinks()).toEqual([]);
+  });
+
   it("settles an apply abandoned more than ten minutes ago: applied when it recorded a write, pending when not", async () => {
     const row = await proposeRetag();
     await resolveDream(owner, row.id, "apply");

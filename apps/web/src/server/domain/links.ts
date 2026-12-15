@@ -1,16 +1,25 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { links, type LinkType } from "../db/schema.ts";
 import { assertCanWrite, type Access } from "./access.ts";
 import { invalid } from "./errors.ts";
 import { eventStatement, loadNote } from "./notes.ts";
 
-/** Writes the link, replacing one already there; with `keepExisting`, a link already there is left as it is. */
-export async function linkNotes(access: Access, sourceId: string, targetId: string, type: LinkType, note = "", keepExisting = false): Promise<void> {
+interface LinkOptions {
+  /** Leave a link already there as it is instead of replacing it. */
+  keepExisting?: boolean;
+  /** The link is written only while this holds, so a caller can tie it to a row of its own, as `WriteGuard.holds` does for a note write. */
+  guard?: SQL;
+}
+
+/** Writes the link, replacing one already there unless `keepExisting`. */
+export async function linkNotes(access: Access, sourceId: string, targetId: string, type: LinkType, note = "", { keepExisting = false, guard }: LinkOptions = {}): Promise<void> {
   assertCanWrite(access);
   if (sourceId === targetId) throw invalid("A note cannot link to itself");
   const [a, b] = await Promise.all([loadNote(access, sourceId), loadNote(access, targetId)]);
-  const insert = db().insert(links).values({ sourceId: a.id, targetId: b.id, type, provenance: "explicit", weight: 1, note });
+  const insert = db()
+    .insert(links)
+    .select(sql`SELECT ${a.id}, ${b.id}, ${type}, 'explicit', 1, ${note}, ${Date.now()} WHERE ${guard ?? sql`1`}`);
   const target = [links.sourceId, links.targetId, links.type];
   await db().batch([
     keepExisting ? insert.onConflictDoNothing({ target }) : insert.onConflictDoUpdate({ target, set: { provenance: "explicit", weight: 1, note } }),

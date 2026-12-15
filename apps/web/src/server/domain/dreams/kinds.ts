@@ -20,8 +20,8 @@ type ChangeOf<K extends DreamKind> = Extract<DreamChange, { kind: K }>;
 /**
  * The apply's hold on its proposal. Every note write passes `guard`: it lands only while the proposal is still applying
  * under this claim, and records the version it produced in the same batch, so the proposal always says what was
- * changed even if the worker dies, and a worker whose claim was settled writes no further note. A guarded write that conflicts
- * calls `stopIfLost`, which throws once the claim is gone.
+ * changed even if the worker dies, and a worker whose claim was settled writes no further note. The supersedes link
+ * passes `guard.holds` too. A guarded write that conflicts calls `stopIfLost`, which throws once the claim is gone.
  */
 export interface Claim {
   guard: WriteGuard;
@@ -45,6 +45,12 @@ interface DreamKindHandler<C extends DreamChange> {
 /** Undoes the note's write at `version`, unless an earlier revert that died before it was forgotten already did. */
 async function undoWrite(access: Access, id: string, version: number): Promise<void> {
   if (!(await wasUndone(id, version))) await undoNote(access, id, version);
+}
+
+/** Adds the dream's supersedes link only while the claim holds, then stops if it is gone, so a settled apply adds no link after its revert. */
+async function linkDream(access: Access, newerId: string, olderId: string, claim: Claim): Promise<void> {
+  await linkNotes(access, newerId, olderId, "supersedes", DREAM, { keepExisting: true, guard: claim.guard.holds });
+  await claim.stopIfLost();
 }
 
 export const holdingTags = (workspaceId: string, tags: readonly string[]) =>
@@ -76,7 +82,7 @@ const merge: DreamKindHandler<ChangeOf<"merge">> = {
       guard: claim.guard,
     });
     for (const id of c.absorbIds) await trashNote(access, id, { expectedVersion: basis[id], guard: claim.guard });
-    for (const id of c.absorbIds) await linkNotes(access, c.keepId, id, "supersedes", DREAM, true);
+    for (const id of c.absorbIds) await linkDream(access, c.keepId, id, claim);
     return true;
   },
   async revert(access, c, applied, forget) {
@@ -93,7 +99,7 @@ const supersede: DreamKindHandler<ChangeOf<"supersede">> = {
   noteIds: (c) => [c.newerId, c.olderId],
   async apply(access, _workspaceId, c, basis, claim) {
     await writeNote(access, await loadNote(access, c.olderId), { status: "deprecated" }, DREAM, { expectedVersion: basis[c.olderId], guard: claim.guard });
-    await linkNotes(access, c.newerId, c.olderId, "supersedes", DREAM, true);
+    await linkDream(access, c.newerId, c.olderId, claim);
     return true;
   },
   async revert(access, c, applied, forget) {
