@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-/** A Drive file, folder, or shared-drive id: the URL-safe characters Google issues, never short enough to be a typo. */
+/** A Drive file, folder, or shared-drive id: 10 to 128 letters, digits, `_` and `-`. */
 export const DRIVE_ID = z.string().trim().regex(/^[A-Za-z0-9_-]{10,128}$/, "not a Drive id");
 
 /** One way to say which Drive files a row mirrors. A file is mirrored when any selector of the row matches it. */
@@ -20,11 +20,22 @@ export const driveSourcesSchema = z.array(driveSourceSchema).min(1).max(30);
 export const drivePatchSchema = z.object({ sources: driveSourcesSchema });
 export type DrivePatch = z.infer<typeof drivePatchSchema>;
 
-/** The Drive id in what the owner pasted: a folder or drive URL (`/folders/<id>`, `?id=<id>`) or the id itself. Null when it is neither. */
+const FILE_PATH = /\/d\/[^/?#]+/;
+const FOLDER_PATH = /\/folders\/([^/?#]+)/;
+
+const asDriveId = (candidate: string): string | null => {
+  const parsed = DRIVE_ID.safeParse(candidate);
+  return parsed.success ? parsed.data : null;
+};
+
+/**
+ * The id of the folder or shared drive in what the owner pasted: a `/folders/<id>` URL (a shared drive's root has the
+ * same shape), an `?id=<id>` link, or the id itself. A file URL (`/d/<id>`) is no folder, so it gives null.
+ */
 export function parseDriveRef(input: string): string | null {
   const text = input.trim();
   const url = URL.parse(text);
-  const candidate = url ? (url.searchParams.get("id") ?? /\/(?:folders|d)\/([^/?#]+)/.exec(url.pathname)?.[1] ?? "") : text;
-  const parsed = DRIVE_ID.safeParse(candidate);
-  return parsed.success ? parsed.data : null;
+  if (!url) return asDriveId(text);
+  if (FILE_PATH.test(url.pathname)) return null;
+  return asDriveId(FOLDER_PATH.exec(url.pathname)?.[1] ?? url.searchParams.get("id") ?? "");
 }
