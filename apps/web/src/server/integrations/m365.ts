@@ -128,7 +128,7 @@ export async function syncMail(ctx: SyncContext): Promise<SyncOutcome> {
 
 /**
  * What one Microsoft sign-in feeds. Each part keeps its own cursor under its key and writes notes under its own
- * `source`, so mail notes stay `m365` and chat notes stay `teams`.
+ * `source`, so mail notes stay `m365`, chat notes stay `teams`, and calendar notes stay `outlook-calendar`.
  */
 const PARTS = [
   { key: "mail", source: "m365", sync: syncMail },

@@ -1,15 +1,15 @@
 import { z } from "zod";
 import { GraphClient, GraphError } from "./graph-client.ts";
-import { IMMUTABLE_IDS } from "./m365-graph.ts";
+import { DAY, LOOKAHEAD_DAYS, LOOKBACK_DAYS } from "./ical.ts";
+import { GRAPH, IMMUTABLE_IDS } from "./m365-graph.ts";
 import { m365ConfigSchema, M365Tokens, parseM365Secret } from "./m365-auth.ts";
 import { hasOutlookIcalFeed } from "./outlook-ical-feed.ts";
 import { MAX_ITEMS_PER_RUN, type SyncContext, type SyncOutcome } from "./types.ts";
 
-const DAY = 86_400_000;
-const LOOKBACK_DAYS = 2;
-const LOOKAHEAD_DAYS = 30;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
+
+const HELD_FOR_ICAL = "이 워크스페이스는 이미 iCal 연동으로 Outlook 캘린더를 가져오고 있어요. 같은 일정이 노트 두 개로 생기지 않도록 Microsoft 365 캘린더는 그 iCal 연동을 삭제할 때까지 보류됩니다. iCal 연동을 삭제해도 이미 만들어진 iCal 노트는 그대로 남아요.";
 
 const CALENDAR_NOT_GRANTED = "이 Microsoft 365 로그인에는 캘린더 접근 권한이 아직 허용되지 않았어요. 설정 → 연결에서 다시 로그인하면 허용됩니다.";
 
@@ -71,7 +71,7 @@ function occurrenceOf(event: GraphEvent): Occurrence {
 
 async function readWindow(client: GraphClient, from: number, to: number): Promise<{ events: GraphEvent[]; complete: boolean }> {
   const query = new URLSearchParams({ startDateTime: new Date(from).toISOString(), endDateTime: new Date(to).toISOString(), $select: SELECT, $orderby: "start/dateTime", $top: String(PAGE_SIZE) });
-  let url: string | undefined = `https://graph.microsoft.com/v1.0/me/calendarView?${query}`;
+  let url: string | undefined = `${GRAPH}/me/calendarView?${query}`;
   const events: GraphEvent[] = [];
   for (let page = 0; url && page < MAX_PAGES; page++) {
     const body = await client.json<unknown>(url).catch((error: unknown) => {
@@ -95,7 +95,7 @@ async function readWindow(client: GraphClient, from: number, to: number): Promis
 export async function syncCalendar(ctx: SyncContext, deps: { hasOutlookIcal: (workspaceId: string) => Promise<boolean> } = { hasOutlookIcal: hasOutlookIcalFeed }): Promise<SyncOutcome> {
   const { integration, config: rawConfig, secret, mirror, now, patchSecret } = ctx;
   if (await deps.hasOutlookIcal(integration.workspaceId)) {
-    throw new Error("이 워크스페이스는 이미 iCal 연동으로 Outlook 캘린더를 가져오고 있어요. 같은 일정이 노트 두 개로 생기지 않도록 Microsoft 365 캘린더는 그 iCal 연동을 삭제할 때까지 보류됩니다. iCal 연동을 삭제해도 이미 만들어진 iCal 노트는 그대로 남아요.");
+    throw new Error(HELD_FOR_ICAL);
   }
 
   const config = m365ConfigSchema.parse(rawConfig);

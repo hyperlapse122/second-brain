@@ -47,8 +47,9 @@ Building a Second Brain method:
     reads: Outlook mail, Teams chats, and the Outlook calendar. The authorize request asks consent for Graph (`Mail.Read`,
     `Chat.Read`, `Calendars.Read`),
     Azure RMS, and the MIP sync service at once. Each source keeps its own cursor under its key (`cursor.mail`,
-    `cursor.chat`) and its own policy (`config.mail`, `config.chat`), and writes notes under its own `source` (`m365`
-    for mail, `teams` for chats). One run syncs both; a source that fails does not hold back the other, and the run
+    `cursor.chat`, `cursor.calendar`), mail and chats their own policy (`config.mail`, `config.chat`), and each writes
+    notes under its own `source` (`m365` for mail, `teams` for chats, `outlook-calendar` for events). One run syncs all
+    three; a source that fails does not hold back the others, and the run
     then reports the first error, a lost sign-in first. A login stored before mail and chats shared a row lacks a
     scope; the first Graph call refreshes it with the wider scope, which works without a new sign-in when the account
     already consented to it, and otherwise sets the row to `signin`. Mail is polled from the Graph inbox oldest-first
@@ -81,8 +82,8 @@ Building a Second Brain method:
     syncing mail and chats, and the calendar part fails the row with a sign-in-again message until the owner consents.
     Each run reads Graph `calendarView` (recurring events already expanded, immutable ids, UTC times) from two days back
     to thirty days ahead, the same window as an iCal feed, and writes one `meeting` note per occurrence under source
-    `outlook-calendar` (`outlook:<eventId>|<startMs>`, version `changeKey`). A cancelled occurrence, or a future one
-    that left the window, trashes its note; a window cut short by the page cap removes nothing. The cursor is
+    `outlook-calendar` (`outlook:<eventId>|<startMs>`, version `changeKey`). A future occurrence that was cancelled or
+    left the window trashes its note; a window cut short by the page cap removes nothing. The cursor is
     `cursor.calendar = { syncedAt }`. While the workspace has a live iCal row on an Outlook host, the calendar part
     fails with a message asking the owner to remove that row, so one event never lands in two notes; removing the iCal
     row keeps the notes it made.

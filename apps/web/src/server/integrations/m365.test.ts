@@ -41,6 +41,7 @@ describe("one Microsoft sign-in", () => {
     for (const scope of [M365_SCOPES.redeem, M365_SCOPES.graph]) {
       expect(scope.split(" ")).toEqual(expect.arrayContaining(["Mail.Read", "Chat.Read"]));
       expect(scope).not.toMatch(/:\/\//);
+      expect(scope).not.toMatch(/Calendars/);
     }
   });
 
