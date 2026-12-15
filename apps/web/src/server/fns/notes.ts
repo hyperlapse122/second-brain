@@ -149,10 +149,10 @@ export const noteHistoryFn = createServerFn({ method: "GET" })
   });
 
 export const linkNotesFn = createServerFn({ method: "POST" })
-  .validator(z.object({ sourceId: id, targetId: id, type: z.enum(LINK_TYPES) }))
+  .validator(z.object({ sourceId: id, targetId: id, type: z.enum(LINK_TYPES), keepExisting: z.boolean().optional() }))
   .middleware([ownerOnly])
   .handler(async ({ context, data }) => {
-    await linkNotes(context.access, data.sourceId, data.targetId, data.type);
+    await linkNotes(context.access, data.sourceId, data.targetId, data.type, "", { keepExisting: data.keepExisting });
     return { ok: true as const };
   });
 

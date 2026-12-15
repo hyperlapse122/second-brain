@@ -301,7 +301,7 @@ function FocusView({
           ) : (
             <p className="text-sm text-muted-foreground">{NO_SUGGESTION[noSuggestionReason(note)]}</p>
           )}
-          <InstructionBox noteId={note.id} workspaceId={note.workspaceId} containers={own} organize={organize} inputRef={instructionInput} />
+          <InstructionBox key={note.id} noteId={note.id} workspaceId={note.workspaceId} containers={own} organize={organize} inputRef={instructionInput} />
           <div className="flex flex-wrap items-center gap-2">
             <SimpleSelect
               ariaLabel="보낼 곳"
@@ -414,7 +414,8 @@ function InstructionBox({
 }) {
   const [draft, setDraft] = useState("");
   const [pickedContainers, setPickedContainers] = useState<MentionItem[]>([]);
-  const pending = organize.isPending && organize.variables?.type === "instruct" && organize.variables.id === noteId;
+  const pending =
+    organize.isPending && organize.variables?.id === noteId && (organize.variables.type === "instruct" || organize.variables.type === "move");
   const link = useBrainMutation(linkNotesFn, { success: "연결했어요", errorTitle: "연결하지 못했어요", invalidate: noteKeys(noteId) });
   const noteMentions = useMentionNotes({ workspace: workspaceId, exclude: noteId });
   const items = useMemo(() => [...containerMentionItems(containers), ...noteMentions.items], [containers, noteMentions.items]);
@@ -429,7 +430,7 @@ function InstructionBox({
         setPickedContainers((picked) => [...picked.filter((c) => c.id !== item.id), item]);
         return item.label;
       }
-      link.mutate({ sourceId: noteId, targetId: item.id, type: "relates_to" });
+      link.mutate({ sourceId: noteId, targetId: item.id, type: "relates_to", keepExisting: true });
       return null;
     },
     onKeyDown: (e) => e.key === "Escape" && e.currentTarget.blur(),

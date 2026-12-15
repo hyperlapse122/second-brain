@@ -101,7 +101,8 @@ Building a Second Brain method:
   container is *where* (a destination, or an Ask search scope) and a note is *relates to*. Inputs differ only in timing.
   The capture box sets its selects and drops the token. The inbox box offers its own workspace only: a container
   name goes into the instruction, and an instruction that is only that name moves the note without a model call; a
-  note pick links at once. The editor offers notes and writes `[title](/notes/<id>)`. Ask also writes
+  note pick links at once (`linkNotesFn` with `keepExisting`, so a link already there keeps its type and note). Switching
+  to another inbox note starts a fresh box. The editor offers notes and writes `[title](/notes/<id>)`. Ask also writes
   `[name](/para/<id>)` and `[name](/?ws=<slug>)`, which its `recall` tool reads as `container` and `workspace` (the
   page's workspace scope still wins). `shared/mention-links.ts` holds the one grammar that writes and reads these
   links; an image `![alt](…)` with the same href is a picture, so it is neither shown as a mention nor made a relation.
