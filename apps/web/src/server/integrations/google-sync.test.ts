@@ -30,6 +30,8 @@ const BODY_BREAKS = "__body_breaks__";
 /** An export Drive answers with a rate limit. */
 const THROTTLED = "__throttled__";
 const DAY = 86_400_000;
+/** The time of the nth change of a test feed, one second apart. */
+const at = (n: number) => new Date(Date.parse("2026-12-02T11:00:00Z") + n * 1000).toISOString();
 const NOW = Date.parse("2026-12-02T00:00:00Z");
 const TEAM = "team-folder-00001";
 const SUB = "team-sub-folder-1";
@@ -282,7 +284,7 @@ async function imported(changes: Pages["changes"], sources = SOURCES, { before =
   state.reads.length = 0;
   state.listings.length = 0;
   state.lookups.length = 0;
-  return { mirror, store, served, ...state };
+  return { mirror, store, served, feed, ...state };
 }
 
 describe("the first run", () => {
@@ -477,7 +479,7 @@ describe("following changes", () => {
   });
 
   it("looks up a whole page of unrelated changes in one query and removes nothing", async () => {
-    const changes = Array.from({ length: 90 }, (_, i) => ({ changeType: "file", fileId: `unrelated-file-${i}`, removed: true }));
+    const changes = Array.from({ length: 90 }, (_, i) => ({ changeType: "file", fileId: `unrelated-file-${i}`, removed: true, time: at(i) }));
     const { mirror, store } = await imported({ "100": { changes, newStartPageToken: "101" } });
     const before = { ...mirror.calls };
 
@@ -600,7 +602,7 @@ describe("a shared drive in the change feed", () => {
   });
 
   it("does not list a drive again when it is gone", async () => {
-    const gone = { changes: [{ changeType: "drive", driveId: SHARED_DRIVE, removed: true }], newStartPageToken: "108" };
+    const gone = { changes: [{ changeType: "drive", driveId: SHARED_DRIVE, removed: true, time: at(0) }], newStartPageToken: "108" };
     const { mirror, store, listings } = await imported({ "100": gone }, withDrive, { before: seedDrive });
 
     await run(store, mirror, withDrive, { now: NOW + 1000 });
@@ -747,13 +749,29 @@ describe("removing many notes", () => {
   });
 
   it("spreads a large removal on the change feed over several runs", async () => {
-    const stale = Array.from({ length: 20 }, (_, i) => ({ changeType: "file", fileId: `stale-${i}`, removed: true }));
+    const stale = Array.from({ length: 20 }, (_, i) => ({ changeType: "file", fileId: `stale-${i}`, removed: true, time: at(i) }));
     const { mirror, store } = await imported({ "100": { changes: stale, newStartPageToken: "101" } });
     withStale(mirror, 20);
 
     expect(await run(store, mirror, SOURCES, { now: NOW + 1000 })).toMatchObject({ removed: 15 });
-    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "100", done: 15 });
+    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "100", applied: { time: at(14), ids: ["stale-14"] } });
     expect(await run(store, mirror, SOURCES, { now: NOW + 2000 })).toMatchObject({ removed: 5 });
+    expect(store.cursor).toEqual(followingFrom("101"));
+  });
+
+  it("applies every change of a page that Drive reorders between two runs, even when a change already applied moves to its end", async () => {
+    const entry = (id: string, n: number) => ({ changeType: "file", fileId: id, removed: true, time: at(n) });
+    const first = Array.from({ length: 20 }, (_, i) => entry(`stale-${i}`, i));
+    const { mirror, store, feed } = await imported({ "100": { changes: first, newStartPageToken: "101" } });
+    withStale(mirror, 20);
+
+    expect(await run(store, mirror, SOURCES, { now: NOW + 1000 })).toMatchObject({ removed: 15 });
+
+    // Drive keeps one entry per file: stale-3 changes again, so its old entry goes and a newer one comes last, and every entry after it moves up.
+    feed["100"] = { changes: [...first.filter((c) => c.fileId !== "stale-3"), entry("stale-3", 30)], newStartPageToken: "101" };
+    await run(store, mirror, SOURCES, { now: NOW + 2000 });
+
+    expect([...mirror.notes.keys()].filter((id) => id.startsWith("stale-"))).toEqual([]);
     expect(store.cursor).toEqual(followingFrom("101"));
   });
 });
@@ -788,7 +806,7 @@ describe("walking a file's folders", () => {
       addFile(world, { id: `up-${i}-parent`, mimeType: "application/vnd.google-apps.folder", parents: [`up-${i}-grand`] });
       addFile(world, { id: `up-${i}-grand`, mimeType: "application/vnd.google-apps.folder", parents: [] });
       const file = i === 50 ? world.files.get("pdf-contract-0000")! : { id: `noise-${i}`, name: `Noise ${i}`, mimeType: DOC, modifiedTime: "2026-12-02T09:00:00.000Z", parents: [`up-${i}-parent`], ownedByMe: true, trashed: false };
-      changes.push({ changeType: "file", fileId: file.id, removed: false, file });
+      changes.push({ changeType: "file", fileId: file.id, removed: false, time: at(i), file });
     }
     const { mirror, store, lookups } = await imported({ "100": { changes, newStartPageToken: "101" } }, ROOT_ONLY, {
       after: (w) => {
@@ -801,7 +819,7 @@ describe("walking a file's folders", () => {
     expect(first.removed).toBe(0);
     expect(mirror.notes.has("pdf-contract-0000")).toBe(true);
     expect(lookups).toHaveLength(100);
-    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "100", done: 50 });
+    expect(store.cursor).toMatchObject({ phase: "changes", pageToken: "100", applied: { time: at(49), ids: ["noise-49"] } });
 
     await run(store, mirror, ROOT_ONLY, { now: NOW + 2000 });
 

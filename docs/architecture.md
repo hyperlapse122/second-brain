@@ -77,10 +77,12 @@ Building a Second Brain method:
     `sweep` takes each note no listing marked seen, asks Drive for its file (`files.get`), and removes the note only if
     Drive says the file is gone, trashed, or outside the selectors; a note whose file still matches is marked seen and
     kept. Checks and removals share a cap of 15 per run. `changes` then follows `changes.list` (`includeRemoved`,
-    `supportsAllDrives`, `includeItemsFromAllDrives`) from the token taken before the import and keeps
-    `newStartPageToken`. A file change is applied directly: the file is mirrored when a selector matches it (a `folder`
+    `supportsAllDrives`, `includeItemsFromAllDrives`, and a `fields` mask that names `driveId` and `time`) from the token
+    taken before the import and keeps `newStartPageToken`. A file change is applied directly: the file is mirrored when a selector matches it (a `folder`
     selector walks `parents`, at most 100 folder lookups per run; a file the walk cannot place yet waits for the next
-    run, and the cursor remembers how far into the page it got) and its note is removed otherwise. A file's own
+    run, and the cursor remembers the `time` of the last change it applied and the files applied at that time, so a page
+    Drive reorders meanwhile, because it keeps one entry per file, skips only the entries that were done) and its note
+    is removed otherwise. A file's own
     add or edit gives its folder no change, but a folder's own entry changes when it is created, renamed, moved,
     starred, shared, or first opened. So a change to a folder that is a selected folder or sits under one adds a
     listing of that folder to the cursor's `rescan` queue, which is read, subfolders included, before the feed goes on;

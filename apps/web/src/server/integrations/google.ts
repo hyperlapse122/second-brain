@@ -50,10 +50,13 @@ const REIMPORT_AFTER_MS = 7 * 86_400_000;
  */
 const fingerprint = z.string();
 const listings = z.array(driveSourceSchema);
+/** The changes of one page that are done: the time of the latest, and the files applied at exactly that time. */
+const appliedSchema = z.object({ time: z.string(), ids: z.array(z.string()) });
+type Applied = z.infer<typeof appliedSchema>;
 const cursorSchema = z.discriminatedUnion("phase", [
   z.object({ phase: z.literal("import"), fingerprint, queue: listings, pageToken: z.string().optional(), startPageToken: z.string(), startedAt: z.number() }),
   z.object({ phase: z.literal("sweep"), fingerprint, startPageToken: z.string(), startedAt: z.number() }),
-  z.object({ phase: z.literal("changes"), fingerprint, pageToken: z.string(), done: z.number().optional(), rescan: listings, rescanPageToken: z.string().optional(), lastFullImportAt: z.number() }),
+  z.object({ phase: z.literal("changes"), fingerprint, pageToken: z.string(), applied: appliedSchema.optional(), rescan: listings, rescanPageToken: z.string().optional(), lastFullImportAt: z.number() }),
 ]);
 export type DriveCursor = z.infer<typeof cursorSchema>;
 type CursorIn<Phase extends DriveCursor["phase"]> = Extract<DriveCursor, { phase: Phase }>;
@@ -304,6 +307,19 @@ async function applyFileChange(run: Run, change: DriveChange, known: Known, posi
   return mirrorFile(run, file, known, position);
 }
 
+const changeKey = (change: DriveChange) => change.fileId ?? change.driveId ?? "";
+
+/** Whether the change is no newer than what is applied: older, or at the same time and for a file already done. */
+function wasApplied(change: DriveChange, applied: Applied | undefined): boolean {
+  if (!applied) return false;
+  const at = Date.parse(change.time);
+  const last = Date.parse(applied.time);
+  return at < last || (at === last && applied.ids.includes(changeKey(change)));
+}
+
+const withApplied = (applied: Applied | undefined, change: DriveChange): Applied =>
+  applied && Date.parse(applied.time) === Date.parse(change.time) ? { time: applied.time, ids: [...applied.ids, changeKey(change)] } : { time: change.time, ids: [changeKey(change)] };
+
 /** One page of the change feed, or one page of a listing a change asked for; a rescan is read before the feed goes on. */
 async function changesStep(run: Run, cursor: CursorIn<"changes">): Promise<Step> {
   const { fingerprint, lastFullImportAt } = cursor;
@@ -321,17 +337,19 @@ async function changesStep(run: Run, cursor: CursorIn<"changes">): Promise<Step>
     throw error;
   });
   if (!page) return { stop: {} };
-  const start = cursor.done ?? 0;
-  const known = await run.ctx.mirror.versions(page.changes.slice(start).flatMap((c) => (c.changeType === "file" && c.fileId ? [c.fileId] : [])));
+  // Drive keeps one entry per file, so fetching this page again can shift entries; the time of the last applied change, not a position, says where to go on.
+  const todo = page.changes.filter((change) => !wasApplied(change, cursor.applied));
+  const known = await run.ctx.mirror.versions(todo.flatMap((c) => (c.changeType === "file" && c.fileId ? [c.fileId] : [])));
   let rescan = cursor.rescan;
-  for (let i = start; i < page.changes.length; i++) {
-    const change = page.changes[i]!;
+  let applied = cursor.applied;
+  for (const change of todo) {
     const wanted = await rescanFor(run, change);
     // A change this run cannot place yet, or one past its budget, waits where it is; what came before it is done.
-    const waitsHere = { stop: { ...cursor, done: i, rescan } };
+    const waitsHere = { stop: { ...cursor, applied, rescan } };
     if (wanted === "unknown") return waitsHere;
     if (wanted) rescan = enqueue([wanted], rescan);
     else if (change.changeType === "file" && (await applyFileChange(run, change, known, cursor)) === "deferred") return waitsHere;
+    applied = withApplied(applied, change);
   }
   const next = { phase: "changes" as const, fingerprint, lastFullImportAt, rescan, pageToken: page.nextPageToken ?? page.newStartPageToken ?? cursor.pageToken };
   return page.nextPageToken || rescan.length ? { next } : { stop: next };

@@ -38,6 +38,8 @@ const changeSchema = z.object({
   /** The shared drive a `drive` change is about. */
   driveId: z.string().optional(),
   removed: z.boolean().default(false),
+  /** When the change happened; the feed lists changes oldest first, and a file keeps only its latest entry. */
+  time: z.string(),
   file: driveFileSchema.optional(),
 });
 export type DriveChange = z.infer<typeof changeSchema>;
@@ -139,7 +141,7 @@ export class DriveClient {
         includeRemoved: true,
         supportsAllDrives: true,
         includeItemsFromAllDrives: true,
-        fields: `nextPageToken,newStartPageToken,changes(changeType,driveId,fileId,removed,file(${FILE_FIELDS}))`,
+        fields: `nextPageToken,newStartPageToken,changes(changeType,driveId,fileId,removed,time,file(${FILE_FIELDS}))`,
       },
       changePageSchema,
     );
