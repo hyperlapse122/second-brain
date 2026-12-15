@@ -190,6 +190,19 @@ export const dreamProposals = sqliteTable(
   ],
 );
 
+/** The note versions at which a candidate pair was last looked at, so a dream looks again only after one of the notes changed. */
+export const dreamPairs = sqliteTable(
+  "dream_pairs",
+  {
+    lowId: text("low_id").notNull(),
+    highId: text("high_id").notNull(),
+    lowVersion: integer("low_version").notNull(),
+    highVersion: integer("high_version").notNull(),
+    checkedAt: timestamp("checked_at").notNull().default(now),
+  },
+  (t) => [primaryKey({ columns: [t.lowId, t.highId] })],
+);
+
 export const accessTokens = sqliteTable("access_tokens", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),

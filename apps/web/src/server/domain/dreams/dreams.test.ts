@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
-import { dreamProposals, events, links, noteVersions, notes, workspaces, type Note } from "../../db/schema.ts";
+import { dreamPairs, dreamProposals, events, links, noteVersions, notes, workspaces, type Note } from "../../db/schema.ts";
 import { D1_QUERY_LIMIT, queriesSpent, withQueryBudget } from "../../db/query-budget.ts";
 import { testDb } from "../../db/test-sqlite.ts";
 import { accessFromGrant, ownerAccess } from "../access.ts";
@@ -114,24 +114,86 @@ describe("pair candidates", () => {
     expect(vi.mocked(chat)).toHaveBeenCalledTimes(3);
   });
 
-  it("skips a link whose reverse link was created earlier", async () => {
+  it("judges a pair once however many links of whatever type or direction join it", async () => {
     await addNote("n1");
     await addNote("n2");
-    await addLink("n1", "n2", { createdAt: 500 });
-    await addLink("n2", "n1", { createdAt: 400 });
+    await addLink("n1", "n2", { type: "relates_to", createdAt: 500 });
+    await addLink("n1", "n2", { type: "duplicate_of", createdAt: 500 });
+    await addLink("n2", "n1", { type: "duplicate_of", createdAt: 400 });
+    await addLink("n2", "n1", { type: "relates_to", createdAt: 500 });
     vi.mocked(chat).mockResolvedValue(distinct);
 
+    expect((await runDreams()).judged).toBe(1);
+    expect((await runDreams()).judged).toBe(0);
+  });
+
+  it("judges a pair judged distinct again once a note was edited, and not before", async () => {
+    await chain(2);
+    vi.mocked(chat).mockResolvedValue(distinct);
+    await runDreams();
+    await runDreams();
+    expect(vi.mocked(chat)).toHaveBeenCalledTimes(1);
+
+    await db().update(notes).set({ version: 2, updatedAt: 5_000 }).where(eq(notes.id, "n2"));
+    expect((await runDreams()).judged).toBe(1);
+    expect((await runDreams()).judged).toBe(0);
+    expect(vi.mocked(chat)).toHaveBeenCalledTimes(2);
+  });
+
+  it("judges a pair again when only its tags changed", async () => {
+    await chain(2);
+    vi.mocked(chat).mockResolvedValue(distinct);
+    await runDreams();
+
+    await db().update(notes).set({ tags: ["x"], version: 2, updatedAt: 5_000 }).where(eq(notes.id, "n1"));
     expect((await runDreams()).judged).toBe(1);
   });
 
-  it("judges a pair once when both directions were created in the same millisecond", async () => {
-    await addNote("n1");
-    await addNote("n2");
-    await addLink("n1", "n2", { createdAt: 500 });
-    await addLink("n2", "n1", { createdAt: 500 });
-    vi.mocked(chat).mockResolvedValue(distinct);
+  it("judges a pair again after its proposal went stale", async () => {
+    await chain(2);
+    vi.mocked(chat).mockResolvedValue(duplicate);
+    await runDreams();
+    await db().update(notes).set({ content: "edited", version: 2, updatedAt: 5_000 }).where(eq(notes.id, "n1"));
+    await expect(resolveDream(owner, (await proposals())[0]!.id, "apply")).rejects.toThrow();
 
+    expect(await runDreams()).toEqual({ created: 1, judged: 1 });
+    expect((await proposals())[0]).toMatchObject({ status: "pending", basis: { n1: 2, n2: 1 } });
+  });
+
+  it("does not judge a pair whose proposal is still waiting, even after an edit", async () => {
+    await chain(2);
+    vi.mocked(chat).mockResolvedValue(duplicate);
+    await runDreams();
+    await db().update(notes).set({ version: 2, updatedAt: 5_000 }).where(eq(notes.id, "n1"));
+
+    expect(await runDreams()).toEqual({ created: 0, judged: 0 });
+    expect(vi.mocked(chat)).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not look again at a pair a model may not read until a note changes", async () => {
+    await addNote("n1");
+    await addNote("n2", { source: "m365" });
+    await addLink("n1", "n2");
+    expect((await runDreams()).judged).toBe(0);
+    expect(await db().select().from(dreamPairs)).toHaveLength(1);
+
+    await db().delete(dreamPairs);
+    await db().insert(dreamPairs).values({ lowId: "n1", highId: "n2", lowVersion: 1, highVersion: 1, checkedAt: 1 });
+    await db().update(notes).set({ source: "web", version: 2 }).where(eq(notes.id, "n2"));
+    vi.mocked(chat).mockResolvedValue(distinct);
     expect((await runDreams()).judged).toBe(1);
+  });
+
+  it("shares the nightly judgments between new and changed pairs in the order they became candidates", async () => {
+    await chain(16);
+    vi.mocked(chat).mockResolvedValue(distinct);
+    expect((await runDreams()).judged).toBe(MAX_JUDGMENTS);
+    for (let i = 1; i <= 11; i++) await db().update(notes).set({ version: 2, updatedAt: 50_000 }).where(eq(notes.id, `n${i}`));
+
+    expect((await runDreams()).judged).toBe(MAX_JUDGMENTS);
+    expect(await db().select().from(dreamPairs).where(eq(dreamPairs.lowId, "n15"))).toHaveLength(1);
+    expect((await runDreams()).judged).toBe(5);
+    expect((await runDreams()).judged).toBe(0);
   });
 
   it("leaves out mail and mirror notes, reviews, trashed notes, and pairs across workspaces", async () => {

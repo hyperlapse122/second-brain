@@ -42,11 +42,13 @@ Building a Second Brain method:
       Per night, at most 10 pairs go to the smart model, one call each, with each note cut to 6,000 characters. A
       verdict of `duplicate` proposes merging into the older note (the model writes the merged text; the other note
       goes to the trash and a `supersedes` link joins them). `supersedes` proposes deprecating the outdated note and
-      linking the pair. `distinct` stores nothing. The cursor (`settings` row `dream_cursor`, a link's creation time
-      plus its key, since one enrichment writes all its links in the same millisecond) moves past every link handled,
-      so a pair is judged once and a backlog drains over nights. A link whose reverse was created earlier is skipped.
-      A failing model call stops the run with the cursor before that pair. Mail, mirrors, and reviews never reach the
-      model, because a merge writes model text into a note.
+      linking the pair. `distinct` stores nothing. `dream_pairs` records the versions of the two notes at which each
+      unordered pair was last looked at, and a pair comes back only when it has no row or either note's version differs,
+      so a pair judged `distinct` is judged again after an edit (tags included), and two links of one pair count once. New and changed
+      pairs share the 10 judgments in one queue ordered by the time they became candidates (a new pair's earliest link,
+      a changed pair's latest edit), and a backlog drains over nights. A pair a model may not read, or whose proposal
+      is still waiting, is recorded without a call. A failing model call stops the run before that pair is recorded.
+      Mail, mirrors, and reviews never reach the model, because a merge writes model text into a note.
     - **retag** needs no model. Tags that differ only in `-`, `_`, or spaces are grouped, and the most used spelling
       wins (ties: shortest, then alphabetical). A group that would rewrite more than 100 notes is skipped, and so are
       mirror, mail, and review notes, whose sync resets their tags. Apply reads the notes at that moment. The phase
