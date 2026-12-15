@@ -1,10 +1,7 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, type FormEvent } from "react";
-import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { useState } from "react";
 import { Input } from "@/components/ui/input";
-import { Spinner } from "@/components/ui/spinner";
 import { updateIntegrationFn } from "@/server/fns/integrations";
+import { SettingsDisclosure } from "./settings-disclosure";
 import { TriageFields, type TriageCopy, type TriageValue } from "./triage-fields";
 
 type Mode = "heuristic" | "model";
@@ -27,34 +24,12 @@ const COPY: TriageCopy<Mode> = {
 
 /** Name and mail-triage settings of one IMAP or Microsoft 365 connection. */
 export function MailSettings({ item }: { item: MailSettingsItem }) {
-  const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
   const [name, setName] = useState(item.name);
   const [triage, setTriage] = useState(item.mail.triage);
   const [attachments, setAttachments] = useState(item.mail.attachments);
 
-  const save = useMutation({
-    mutationFn: () => updateIntegrationFn({ data: { id: item.id, name, mail: { triage, attachments } } }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["integrations"] }),
-  });
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    save.mutate();
-  };
-
-  if (!open) {
-    return (
-      <div>
-        <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>
-          메일 분류 설정
-        </Button>
-      </div>
-    );
-  }
-
   return (
-    <form onSubmit={submit} className="grid gap-3 rounded-lg bg-muted/40 p-3">
+    <SettingsDisclosure label="메일 분류 설정" save={() => updateIntegrationFn({ data: { id: item.id, name, mail: { triage, attachments } } })}>
       <label className="grid gap-1.5 text-sm">
         이름
         <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} required />
@@ -64,21 +39,6 @@ export function MailSettings({ item }: { item: MailSettingsItem }) {
         <input type="checkbox" checked={attachments} onChange={(e) => setAttachments(e.target.checked)} />
         첨부 파일 내용을 노트에 포함
       </label>
-      {save.error ? (
-        <Alert variant="destructive">
-          <AlertDescription>{save.error.message}</AlertDescription>
-        </Alert>
-      ) : null}
-      <div className="flex gap-2">
-        <Button type="submit" size="sm" disabled={save.isPending}>
-          {save.isPending ? <Spinner /> : null}
-          저장
-        </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>
-          닫기
-        </Button>
-        {save.isSuccess ? <span className="self-center text-xs text-muted-foreground">저장했어요.</span> : null}
-      </div>
-    </form>
+    </SettingsDisclosure>
   );
 }

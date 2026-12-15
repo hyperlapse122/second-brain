@@ -1,9 +1,7 @@
 import { z } from "zod";
 import { INTEGRATION_PROVIDERS } from "../../db/schema.ts";
-import { drivePatchSchema } from "../../../shared/drive.ts";
-import { mailPolicyPatchSchema } from "../../integrations/mail/policy.ts";
+import { settingsPatchShape } from "../../integrations/settings-table.ts";
 import type { TriageSettings } from "../../integrations/decision.ts";
-import { chatPolicyPatchSchema } from "../../integrations/teams-triage.ts";
 import { createToken, listTokens, revokeToken } from "../../domain/tokens.ts";
 import { brainImportSchema, EXPORT_FORMAT, exportBrain, importBrain, type BrainExport } from "../../domain/transfer.ts";
 import { iso } from "../../views.ts";
@@ -114,7 +112,7 @@ export function registerManageTools({ access, tool }: ToolContext): void {
       title: "Rename an integration or change its mail or chat triage",
       description:
         "Change an integration's display name and, for imap and m365 rows, its mail policy, and for m365 rows, its Teams chat policy. Owner-only. Only the fields you pass change. triage.mode is heuristic (skip mail that looks automated) or model (a Cloudflare Clef decision model decides, with triage.model clef-flash, clef, or clef-2; triage.instructions says in the owner's words what is worth keeping; a mail is kept when the model's probability reaches triage.threshold, 0 to 1). attachments turns reading attachments into the note on or off. chat.triage takes the same fields for an m365 integration's Teams chats, with mode model (the default: the decision model skips days that hold only small talk; a day is kept when its probability reaches triage.threshold), heuristic (skip days that only bots or apps wrote), or all (keep every day that has a message). A day is judged once, when its note would be created. drive.sources replaces a google row's selectors. list_integrations shows the current policies.",
-      input: z.object({ id: z.string(), name: z.string().trim().min(1).max(80).optional() }).extend({ mail: mailPolicyPatchSchema.optional(), chat: chatPolicyPatchSchema.optional(), drive: drivePatchSchema.optional().describe("google rows only: the Drive selectors, replacing the old ones. The next sync lists everything again, imports new files, and removes files that no longer match.") }),
+      input: z.object({ id: z.string(), name: z.string().trim().min(1).max(80).optional() }).extend(settingsPatchShape),
       manage: true,
       write: true,
       idempotent: true,
