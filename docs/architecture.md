@@ -67,22 +67,44 @@ Building a Second Brain method:
     drive). A pasted folder or shared-drive URL or a raw id is accepted in the dashboard; a file URL is refused.
     The cursor is a state machine and carries a fingerprint of the account and selectors it was made for, so a cursor
     saved for other selectors or another account is ignored and the sync starts over (saving unchanged selectors
-    changes nothing). `{}` takes `changes.getStartPageToken` and enters `import`, which lists the files the account
-    can see (oldest edit first), applies the selectors, and marks what it saw; `sweep` then removes the items not
-    seen since the import began (a deselected or unshared file), at most 15 per run; `changes` follows
-    `changes.list` (`includeRemoved`, `supportsAllDrives`, `includeItemsFromAllDrives`) from the token taken before
-    the import and keeps `newStartPageToken`. An import where Drive reported `incompleteSearch` skips the sweep. A page
-    token Drive no longer accepts (404, 410, or a 400 that blames `pageToken`) restarts the import, as does a changed
-    folder when the row has a folder selector and a shared-drive change when it has a `drive` or `shared` selector,
-    because the files below a moved folder get no change of their own. Per page the sync reads the mirrored versions in one query and marks the
-    page's files seen in one write, which keeps a run well under D1's 1,000 queries per invocation. Notes are
-    `reference` notes with source `google`, tags `drive` and
-    `drive:<doc|sheet|slides|file>`, versioned `modifiedTime|name`, so an edit or a rename updates the note in place
-    and a removed, trashed, unshared, or moved-out file removes it. Docs export as Markdown, Slides as plain text,
-    Sheets as xlsx converted by `env.AI.toMarkdown` (CSV carries only the first sheet), and other files are
-    downloaded and converted within the attachment caps; folders, shortcuts, and forms make no note. A run reads at
-    most 10 files, so a large Drive finishes over several cron runs. A network error or timeout stops the run (the
-    cursor keeps its place) instead of skipping the file.
+    changes nothing). `{}` takes `changes.getStartPageToken` and enters `import`, a queue of listings, one per
+    selector: `shared` lists `sharedWithMe = true` (`corpora=user`), `drive` lists one shared drive (`corpora=drive`,
+    `driveId`), and `folder` lists `'<id>' in parents and trashed = false`, and every folder that listing meets goes to
+    the front of the queue, so a folder's tree is read depth first. No listing uses `corpora=allDrives`, so Drive never
+    reports `incompleteSearch`. Listings are ordered by `modifiedTime`, which Drive documents as the cheap sort on
+    large collections (`createdTime` is the one it says to avoid). A listing page the sync stops in is saved with its
+    page token; a token Drive rejects makes that one listing start again from its first page. When the queue is empty,
+    `sweep` takes each note no listing marked seen, asks Drive for its file (`files.get`), and removes the note only if
+    Drive says the file is gone, trashed, or outside the selectors; a note whose file still matches is marked seen and
+    kept. Checks and removals share a cap of 15 per run. `changes` then follows `changes.list` (`includeRemoved`,
+    `supportsAllDrives`, `includeItemsFromAllDrives`) from the token taken before the import and keeps
+    `newStartPageToken`. A file change is applied directly: the file is mirrored when a selector matches it (a `folder`
+    selector walks `parents`, at most 100 folder lookups per run; a file the walk cannot place yet waits for the next
+    run, and the cursor remembers how far into the page it got) and its note is removed otherwise. A file's own
+    add or edit gives its folder no change, but a folder's own entry changes when it is created, renamed, moved,
+    starred, shared, or first opened. So a change to a folder that is a selected folder or sits under one adds a
+    listing of that folder to the cursor's `rescan` queue, which is read, subfolders included, before the feed goes on;
+    a rescan mirrors files and never sweeps. A `drive` change rescans that drive only when the row selected it and it
+    still exists. A page token that `changes.list` no longer accepts (404, 410, or a 400 that blames `pageToken`)
+    starts a new import. Once a week (`lastFullImportAt`) the sync also starts a new import from a fresh start token.
+    Per page the sync reads the mirrored versions in one query and marks an import page's files seen in one write; the
+    per-run D1 and subrequest arithmetic is in the doc comment above `MAX_PAGES_PER_RUN` in
+    `server/integrations/google.ts`. Notes are `reference` notes with source `google`, tags `drive` and
+    `drive:<doc|sheet|slides|file>`, versioned `modifiedTime|name`, so an edit or a rename updates the note in place.
+    Docs export as Markdown, Slides as plain text, Sheets as xlsx converted by `env.AI.toMarkdown` (CSV carries only
+    the first sheet), and other files are downloaded and converted within the attachment caps; folders, shortcuts, and
+    forms make no note. A run reads at most 10 files, so a large Drive finishes over several cron runs. Only a lost
+    sign-in, a failed token request, or a 429, 5xx, or quota answer from Drive ends a run. A file whose read fails for
+    any other reason (a timeout, a dropped connection, a refusal of that file) still gets a note that says why, stored
+    under a version marked `failed:<n>:<version>`, so the next pass over the file reads it again; the third failed
+    attempt stores the real version, and the file is read again only when it changes.
+    Staleness: an edit, a new file, a deletion, or an unshare of a selected file reaches the notes within the cron
+    cadence once the change feed shows it. A folder moved into a selection is listed again from its change, so it
+    follows the same cadence plus the time to list its tree. A folder moved out of a selection, a deselected source,
+    and a file whose change Drive never sent keep their notes until the next import ends (at most a week, plus the
+    runs the import and its sweep take; changing the selectors starts the import at once). A failed read is retried when
+    the file next appears in a listing, which is the weekly import, or when it changes. A shared drive or folder the
+    owner lost access to makes its listing fail with a 404, so the row shows the error until the selectors change.
     A refresh token Google rejects (`invalid_grant`) puts the row in `signin` with a message asking the owner to sign
     in again. While the Google Cloud OAuth app is in Testing status, Google expires refresh tokens after 7 days;
     publish the app (In production) to stop that, see `infra/terraform/README.md`.
