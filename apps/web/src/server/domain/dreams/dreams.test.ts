@@ -438,6 +438,29 @@ describe("applying and reverting", () => {
       expect((await proposals())[0]).toMatchObject({ status: "pending", applied: null });
     });
 
+    it("does not trash a duplicate edited after the stale check", async () => {
+      const row = await propose(duplicate);
+      hooks.afterWrite = async (id) => {
+        if (id === "n1") await db().update(notes).set({ content: "owner edit", version: 2 }).where(eq(notes.id, "n2"));
+      };
+
+      await expect(resolveDream(owner, row.id, "apply")).rejects.toThrow("changed");
+      expect(await noteOf("n2")).toMatchObject({ content: "owner edit", deletedAt: null });
+      expect((await proposals())[0]).toMatchObject({ status: "applied", applied: { n1: 2 } });
+    });
+
+    it("cannot be reverted once the trash purged the duplicate, and says so", async () => {
+      const row = await propose(duplicate);
+      await resolveDream(owner, row.id, "apply");
+      expect((await listDreams(owner))[0]?.revertible).toBe(true);
+      await db().delete(notes).where(eq(notes.id, "n2"));
+
+      expect((await listDreams(owner))[0]?.revertible).toBe(false);
+      await expect(resolveDream(owner, row.id, "revert")).rejects.toThrow("permanently deleted");
+      expect((await proposals())[0]?.status).toBe("applied");
+      expect((await noteOf("n1")).title).toBe("합친 노트");
+    });
+
     it("does nothing twice on a second apply", async () => {
       const row = await propose(duplicate);
       await resolveDream(owner, row.id, "apply");
@@ -749,8 +772,21 @@ describe("claims", () => {
 
     await expect(resolveDream(owner, row.id, "apply")).rejects.toThrow("no longer being applied");
     const rewritten = (await db().select().from(notes)).filter((n) => n.tags.includes("xy") && n.version === 2);
-    expect(rewritten).toHaveLength(1);
-    expect((await proposals())[0]?.status).toBe("applied");
+    expect(rewritten.map((n) => n.id)).toEqual(["t3"]);
+    expect((await proposals())[0]).toMatchObject({ status: "applied", applied: { t3: 2 } });
+  });
+
+  it("writes no tag after its abandoned claim was settled and reverted", async () => {
+    const row = await proposeRetag();
+    hooks.afterWrite = async () => {
+      hooks.afterWrite = undefined;
+      await db().update(dreamProposals).set({ resolvedAt: ABANDONED }).where(eq(dreamProposals.id, row.id));
+      await resolveDream(owner, row.id, "revert").catch(() => undefined);
+    };
+
+    await expect(resolveDream(owner, row.id, "apply")).rejects.toThrow("no longer being applied");
+    expect((await db().select().from(notes)).filter((n) => n.tags.includes("xy")).map((n) => n.id).sort()).toEqual(["t1", "t2"]);
+    expect((await proposals())[0]?.status).toBe("reverted");
   });
 
   it("settles an apply abandoned more than ten minutes ago: applied when it recorded a write, pending when not", async () => {
@@ -921,6 +957,14 @@ describe("claims", () => {
 
     expect((await listDreams(owner)).map((d) => d.status)).toEqual(["pending"]);
     expect((await proposals())[0]).toMatchObject({ status: "pending", applied: null, resolvedAt: null });
+  });
+
+  it("leaves an abandoned claim alone when a read-only client lists the queue", async () => {
+    const row = await proposeRetag();
+    await db().update(dreamProposals).set({ status: "applying", applied: {}, resolvedAt: ABANDONED }).where(eq(dreamProposals.id, row.id));
+
+    expect((await listDreams({ ...owner, canWrite: false })).map((d) => d.status)).toEqual(["applying"]);
+    expect((await proposals())[0]).toMatchObject({ status: "applying", resolvedAt: ABANDONED });
   });
 
   it("lists a claim younger than ten minutes as in progress", async () => {

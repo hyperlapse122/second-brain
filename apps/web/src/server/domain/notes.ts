@@ -1,5 +1,6 @@
 import { waitUntil } from "cloudflare:workers";
 import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
 import { seoulMinute } from "../../shared/seoul.ts";
 import { hasLlm } from "../ai/llm.ts";
 import { db } from "../db/client.ts";
@@ -212,9 +213,20 @@ export async function getNoteDetail(access: Access, id: string): Promise<NoteDet
 
 const STALE_MESSAGE = "This note changed since you opened it; reload and try again";
 
+/**
+ * Lets a caller make a write depend on a row of its own. The note changes only while `holds` is true, and `record`
+ * runs in the same batch right after the note update, so the write and its record land together or not at all.
+ * `record` must match no row unless `changes() = 1`, which is true only when the note update wrote.
+ */
+export interface WriteGuard {
+  holds: SQL;
+  record?: (noteId: string, version: number) => BatchItem<"sqlite">;
+}
+
 interface WriteOptions {
   expectedVersion?: number;
   snapshotReason?: string;
+  guard?: WriteGuard;
 }
 
 export async function writeNote(
@@ -222,7 +234,7 @@ export async function writeNote(
   note: Note,
   changes: NoteChanges,
   reason: string,
-  { expectedVersion, snapshotReason = reason }: WriteOptions = {},
+  { expectedVersion, snapshotReason = reason, guard }: WriteOptions = {},
 ): Promise<Note> {
   assertCanWrite(access);
   if (note.deletedAt) throw invalid("Restore the note from the trash before changing it");
@@ -243,8 +255,9 @@ export async function writeNote(
     db()
       .update(notes)
       .set({ ...changes, ...derived, version: note.version + 1, updatedAt: Date.now() })
-      .where(and(eq(notes.id, note.id), eq(notes.version, note.version)))
+      .where(and(eq(notes.id, note.id), eq(notes.version, note.version), guard?.holds))
       .returning(),
+    ...(guard?.record ? [guard.record(note.id, note.version + 1)] : []),
     eventStatement(access, note, reason, { fields: Object.keys(changes) }),
     db()
       .insert(noteVersions)
@@ -328,16 +341,24 @@ export async function transitionNote(access: Access, id: string, action: Transit
   return writeNote(access, note, TRANSITIONS[action](dueAt), "resolve");
 }
 
-export async function trashNote(access: Access, id: string): Promise<Note> {
+/** With `expectedVersion` or a `guard`, a note that moved on or a guard that no longer holds raises a conflict instead of trashing. */
+export async function trashNote(access: Access, id: string, { expectedVersion, guard }: Pick<WriteOptions, "expectedVersion" | "guard"> = {}): Promise<Note> {
   assertCanWrite(access);
   const note = await loadNote(access, id);
   if (note.deletedAt) return note;
+  if (expectedVersion !== undefined && expectedVersion !== note.version) throw conflict(STALE_MESSAGE);
   const [trashed] = await db().batch([
-    db().update(notes).set({ deletedAt: Date.now() }).where(and(eq(notes.id, id), isNull(notes.deletedAt))).returning(),
+    db()
+      .update(notes)
+      .set({ deletedAt: Date.now() })
+      .where(and(eq(notes.id, id), isNull(notes.deletedAt), expectedVersion === undefined ? undefined : eq(notes.version, expectedVersion), guard?.holds))
+      .returning(),
     eventStatement(access, note, "trashed"),
   ]);
+  const row = trashed[0];
+  if (!row && (expectedVersion !== undefined || guard)) throw conflict(STALE_MESSAGE);
   waitUntil(import("./vectors.ts").then(({ deleteNoteVectors }) => deleteNoteVectors(note.id, note.vectorCount)));
-  return trashed[0] ?? note;
+  return row ?? note;
 }
 
 export async function restoreNote(access: Access, id: string): Promise<Note> {
