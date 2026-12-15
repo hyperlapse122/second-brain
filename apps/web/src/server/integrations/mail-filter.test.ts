@@ -57,8 +57,11 @@ describe("htmlToText", () => {
     expect(htmlToText(`<a href="${SHARE.replace("&", amp)}">budget.docx</a>`)).toBe(`budget.docx (${SHARE})`);
   });
 
-  it("reads a body full of unclosed links in linear time", () => {
-    const html = `<a href="${SHARE}">x `.repeat(4000) + `<a href=${SHARE}>y `.repeat(4000);
+  it.each([
+    ["unclosed links", `<a href="${SHARE}">x `.repeat(4000) + `<a href=${SHARE}>y `.repeat(4000)],
+    ["bare hrefs with no closing bracket", "<a href=https://x.example/aaaa ".repeat(30_000)],
+    ["quoted hrefs with no closing bracket", '<a href="https://x.example/aaaa" '.repeat(30_000)],
+  ])("reads a body of %s in linear time", (_, html) => {
     const started = performance.now();
     htmlToText(html);
     expect(performance.now() - started).toBeLessThan(1000);

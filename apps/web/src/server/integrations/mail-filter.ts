@@ -18,7 +18,7 @@ export function isAutomatedMail(headers: readonly MailHeader[], fromAddress: str
   return Boolean(local && AUTOMATED_LOCAL_PART.test(local));
 }
 
-const ANCHOR = /<a\s(?:[^>]*?\s)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>((?:(?!<a[\s>])[\s\S])*?)<\/a>/gi;
+const ANCHOR = /<a\s(?:[^<>]*?\s)?href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s<>]+))[^<>]*>((?:(?!<a[\s>])[\s\S])*?)<\/a>/gi;
 const decodeAmp = (s: string) => s.replace(/&(?:amp|#0*38|#x0*26);/gi, "&");
 
 /** The address a Defender Safe Links wrapper points at, so readers see the real host. Any other URL is returned as it is. */
@@ -37,7 +37,7 @@ function unwrapSafeLink(href: string): string {
 function anchorText(_: string, dq: string | undefined, sq: string | undefined, bare: string | undefined, inner: string): string {
   const href = unwrapSafeLink(decodeAmp((dq ?? sq ?? bare ?? "").trim()));
   if (!/^https?:\/\//i.test(href)) return inner;
-  const visible = decodeAmp(inner.replace(/<[^>]+>/g, "")).trim();
+  const visible = decodeAmp(inner.replace(/<[^<>]+>/g, "")).trim();
   if (visible === "") return href;
   if (visible === href || visible === href.replace(/^https?:\/\//i, "")) return inner;
   return `${inner} (${href})`;
@@ -49,7 +49,7 @@ export function htmlToText(html: string): string {
     .replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, "")
     .replace(ANCHOR, anchorText)
     .replace(/<br\s*\/?>|<\/(p|div|tr|li|h[1-6])>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
+    .replace(/<[^<>]+>/g, "")
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
     .replace(/&lt;/g, "<")
