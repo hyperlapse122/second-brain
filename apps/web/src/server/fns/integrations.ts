@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { INTEGRATION_PROVIDERS } from "../db/schema.ts";
-import { drivePatchSchema } from "../integrations/google-auth.ts";
+import { drivePatchSchema } from "../../shared/drive.ts";
 import { mailPolicyPatchSchema } from "../integrations/mail/policy.ts";
 import { chatPolicyPatchSchema } from "../integrations/teams-triage.ts";
 import { ownerOnly } from "./middleware.ts";

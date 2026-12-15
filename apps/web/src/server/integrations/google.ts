@@ -2,7 +2,8 @@ import { env } from "cloudflare:workers";
 import { z } from "zod";
 import type { DriveSource } from "../../shared/drive.ts";
 import { MAX_CONTENT_CHARS } from "../domain/notes.ts";
-import { googleClient, googleConfigSchema, GoogleTokens } from "./google-auth.ts";
+import { googleClient, GoogleTokens } from "./google-auth.ts";
+import { googleConfigSchema } from "./google-config.ts";
 import { parseOAuthSecret, SigninRequiredError } from "./oauth.ts";
 import { driveKind, readDriveContent, type DriveContent, type DriveKind } from "./google-content.ts";
 import { DriveClient, DriveError, FOLDER_MIME, type ChangePage, type DriveChange, type DriveFile } from "./google-drive.ts";
@@ -207,7 +208,6 @@ async function syncDrive(ctx: SyncContext): Promise<SyncOutcome> {
 }
 
 export const provider: Provider = {
-  needsSignin: true,
   parseConfig: (raw) => googleConfigSchema.parse(raw),
 
   // There is nothing to check against Google before the owner signs in; the sign-in itself proves the account.

@@ -147,7 +147,6 @@ function splitCursor(cursor: Record<string, unknown>): Record<string, Record<str
 }
 
 export const provider: Provider = {
-  needsSignin: true,
   parseConfig: (raw) => m365ConfigSchema.parse(raw),
 
   // There is nothing to check against Microsoft before the owner signs in; the sign-in itself proves the tenant and client.

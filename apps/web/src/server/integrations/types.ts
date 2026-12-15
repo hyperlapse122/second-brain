@@ -57,8 +57,6 @@ export interface MailSource {
 export type SourceContext = Pick<SyncContext, "integration" | "secret" | "config" | "patchSecret">;
 
 export interface Provider {
-  /** The source has no secret to hand over; the owner signs in through OAuth instead, so a new row starts as `signin`. */
-  needsSignin?: boolean;
   parseConfig(raw: unknown): Record<string, unknown>;
   validate(secret: string, config: Record<string, unknown>): Promise<{ label: string }>;
   sync(ctx: SyncContext): Promise<SyncOutcome>;

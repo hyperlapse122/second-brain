@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { INTEGRATION_PROVIDERS } from "../../db/schema.ts";
-import { drivePatchSchema } from "../../integrations/google-auth.ts";
+import { drivePatchSchema } from "../../../shared/drive.ts";
 import { mailPolicyPatchSchema } from "../../integrations/mail/policy.ts";
 import type { TriageSettings } from "../../integrations/decision.ts";
 import { chatPolicyPatchSchema } from "../../integrations/teams-triage.ts";

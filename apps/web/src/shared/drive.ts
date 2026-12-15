@@ -16,6 +16,10 @@ export type DriveSource = z.infer<typeof driveSourceSchema>;
 
 export const driveSourcesSchema = z.array(driveSourceSchema).min(1).max(30);
 
+/** What `updateIntegration` takes for a Google row: the new selectors, which replace the old ones whole. */
+export const drivePatchSchema = z.object({ sources: driveSourcesSchema });
+export type DrivePatch = z.infer<typeof drivePatchSchema>;
+
 /** The Drive id in what the owner pasted: a folder or drive URL (`/folders/<id>`, `?id=<id>`) or the id itself. Null when it is neither. */
 export function parseDriveRef(input: string): string | null {
   const text = input.trim();

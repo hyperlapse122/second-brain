@@ -7,11 +7,11 @@ import {
   buildGoogleAuthorizeUrl,
   googleClient,
   googleCodeRedemption,
-  googleConfigSchema,
   grantsDriveRead,
   requestToken,
 } from "./google-auth.ts";
 import { parseOAuthSecret, pkceChallenge, serializeOAuthSecret } from "./oauth.ts";
+import { googleConfigSchema } from "./google-config.ts";
 import { patchIntegrationSecret } from "./secret.ts";
 
 const USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";

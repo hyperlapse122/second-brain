@@ -1,20 +1,5 @@
-import { z } from "zod";
-import { driveSourcesSchema } from "../../shared/drive.ts";
 import { postTokenForm, SigninRequiredError, storeRefreshedTokens, type OAuthSecret, type TokenResponse } from "./oauth.ts";
 import type { PatchSecret } from "./secret.ts";
-
-/** Plain `integrations.config` of a Google row: the account, and which Drive files it mirrors. There is no secret in it. */
-export const googleConfigSchema = z.object({
-  /** Set at login from the signed-in account. */
-  email: z.string().optional(),
-  label: z.string().default(""),
-  sources: driveSourcesSchema.default([{ kind: "shared" }]),
-});
-export type GoogleConfig = z.infer<typeof googleConfigSchema>;
-
-/** What `updateIntegration` takes for a Google row: the new selectors, which replace the old ones whole. */
-export const drivePatchSchema = z.object({ sources: driveSourcesSchema });
-export type DrivePatch = z.infer<typeof drivePatchSchema>;
 
 export const DRIVE_READONLY_SCOPE = "https://www.googleapis.com/auth/drive.readonly";
 /** What the authorize request asks consent for: Drive read access, which also covers exporting Docs and Sheets, and the account's email. */

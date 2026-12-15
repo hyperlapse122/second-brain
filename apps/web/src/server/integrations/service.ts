@@ -9,15 +9,15 @@ import { decryptString, encryptString } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
 import { applyMailPolicyPatch, readMailPolicy, type MailPolicy, type MailPolicyPatch } from "./mail/policy.ts";
 import { SigninRequiredError } from "./oauth.ts";
-import { googleConfigSchema, type DrivePatch } from "./google-auth.ts";
-import type { DriveSource } from "../../shared/drive.ts";
+import { googleConfigSchema } from "./google-config.ts";
+import type { DrivePatch, DriveSource } from "../../shared/drive.ts";
 import { dueIntegrations } from "./due.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
 import { patchIntegrationSecret } from "./secret.ts";
 import { applyChatPolicyPatch, readChatPolicy, type ChatPolicy, type ChatPolicyPatch } from "./teams-triage.ts";
 import type { MailSource, SourceContext } from "./types.ts";
-import { hasChatPolicy, hasDriveSources, isMailSource } from "../../shared/enums.ts";
+import { hasChatPolicy, hasDriveSources, isMailSource, needsSignin } from "../../shared/enums.ts";
 
 export type IntegrationView = Omit<Integration, "secretEnc" | "cursor" | "config" | "oauthState"> & {
   config: Record<string, string | number | boolean | null>;
@@ -63,7 +63,7 @@ export async function createIntegration(access: Access, input: NewIntegration): 
   const container = await resolveContainer(workspace.id, input.container);
   const provider = await loadProvider(input.provider);
   const config = provider.parseConfig(input.config);
-  if (!provider.needsSignin && !input.secret) throw invalid("A credential is required");
+  if (!needsSignin(input.provider) && !input.secret) throw invalid("A credential is required");
   const { label } = await provider.validate(input.secret, config);
   const row = await db()
     .insert(integrations)
@@ -74,8 +74,8 @@ export async function createIntegration(access: Access, input: NewIntegration): 
       workspaceId: workspace.id,
       containerId: container?.id ?? null,
       // A source that signs in through OAuth has no secret until the owner logs in; "" is how the row says so.
-      secretEnc: provider.needsSignin ? "" : await encryptString(env.ENCRYPTION_KEY, input.secret),
-      status: provider.needsSignin ? "signin" : "active",
+      secretEnc: needsSignin(input.provider) ? "" : await encryptString(env.ENCRYPTION_KEY, input.secret),
+      status: needsSignin(input.provider) ? "signin" : "active",
       config: { ...config, label },
     })
     .returning()

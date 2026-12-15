@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { INTEGRATION_PROVIDERS, needsSignin } from "../../shared/enums.ts";
+import { INTEGRATION_PROVIDERS, needsSignin, SIGNIN_PROVIDERS } from "../../shared/enums.ts";
 import { credentialPayload, EMPTY_CREDENTIALS, PROVIDERS } from "./providers.ts";
 
 const values = { secret: "s3cret", host: "imap.example.com", username: "me@example.com", tenantId: "contoso", clientId: "app-id", sources: [{ kind: "folder" as const, id: "1aBcDeFgHiJkLm" }] };
@@ -10,9 +10,9 @@ describe("provider registry", () => {
   });
 
   it("signs in through OAuth exactly for the providers the server treats as needing a sign-in", () => {
-    for (const provider of INTEGRATION_PROVIDERS) {
-      expect(["m365", "google"].includes(PROVIDERS[provider].credential.kind)).toBe(needsSignin(provider));
-    }
+    const signInKinds: readonly string[] = SIGNIN_PROVIDERS;
+    expect(INTEGRATION_PROVIDERS.filter((provider) => signInKinds.includes(PROVIDERS[provider].credential.kind))).toEqual([...SIGNIN_PROVIDERS]);
+    for (const provider of SIGNIN_PROVIDERS) expect(needsSignin(provider)).toBe(true);
   });
 });
 
