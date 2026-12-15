@@ -2,7 +2,7 @@ import { withQueryBudget } from "../db/query-budget.ts";
 import { CRON } from "../../shared/cron.ts";
 import { enrichPending } from "../domain/enrich.ts";
 import { syncDueIntegrations } from "../integrations/service.ts";
-import { purgeTrash, runWeeklyReviews } from "./maintenance.ts";
+import { purgeTrash, runNightlyDreams, runWeeklyReviews } from "./maintenance.ts";
 import { sendDueReminders } from "./reminders.ts";
 
 
@@ -27,6 +27,7 @@ async function run(cron: string, at: number): Promise<void> {
       return;
     case CRON.nightly:
       await step("purge-trash", () => purgeTrash(at));
+      await step("dream", () => runNightlyDreams());
       return;
     case CRON.weekly:
       await step("weekly-review", () => runWeeklyReviews(at));
