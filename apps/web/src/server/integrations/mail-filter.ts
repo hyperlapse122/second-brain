@@ -34,12 +34,14 @@ function unwrapSafeLink(href: string): string {
 
 /** `text (url)` for an http(s) link whose visible text is not already the URL. Other schemes and anchors keep the text alone. */
 function linkText(rawHref: string, inner: string): string {
-  const href = unwrapSafeLink(decodeAmp(rawHref.trim()));
-  if (!/^https?:\/\//i.test(href)) return inner;
-  const visible = decodeAmp(inner).trim();
+  const decoded = decodeAmp(rawHref.trim());
+  if (!/^https?:\/\//i.test(decoded)) return inner;
+  const href = unwrapSafeLink(decoded);
+  const visible = decodeAmp(inner).trim().replace(/\/$/, "");
   if (visible === "") return href;
-  if (visible === href || visible === href.replace(/^https?:\/\//i, "")) return inner;
-  return `${inner} (${href})`;
+  const bare = href.replace(/\/$/, "");
+  if (visible === bare || visible === bare.replace(/^https?:\/\//i, "")) return inner;
+  return `${inner.trimEnd()} (${href})`;
 }
 
 /** Elements whose content is never text. */
@@ -59,13 +61,23 @@ const trimLineEnd = (line: string) => {
  * scan: every character is read a bounded number of times and no pattern can backtrack across the body.
  */
 export function htmlToText(html: string): string {
-  const lower = html.toLowerCase();
+  // ASCII-only lowercasing keeps every index valid in `html` too; `toLowerCase` lengthens İ.
+  const lower = html.replace(/[A-Z]+/g, (s) => s.toLowerCase());
+  /** The next `>` at or after a position, found once and reused until the scan passes it. */
+  let gt = -2;
+  const gtFrom = (from: number) => {
+    if (gt === -1 || gt >= from) return gt;
+    gt = html.indexOf(">", from);
+    return gt;
+  };
   /** Where each hidden element's next closing tag is, or -1 once none is left. */
   const closers = new Map<string, number>();
   const closerAfter = (name: string, from: number) => {
     const known = closers.get(name);
     if (known !== undefined && (known === -1 || known >= from)) return known;
-    const found = lower.indexOf(`</${name}`, from);
+    let found = lower.indexOf(`</${name}`, from);
+    // `</head` must not match `</header`.
+    while (found !== -1 && /[a-z0-9]/.test(lower[found + name.length + 2] ?? "")) found = lower.indexOf(`</${name}`, found + 1);
     closers.set(name, found);
     return found;
   };
@@ -81,27 +93,27 @@ export function htmlToText(html: string): string {
     }
     out.push(html.slice(at, open));
     if (html.startsWith("<!--", open)) {
-      const close = html.indexOf("-->", open + 4);
+      // From `open + 2`, so `<!-->` and `<!--->` are the empty comments the HTML spec makes them.
+      const close = html.indexOf("-->", open + 2);
       if (close === -1) break;
       at = close + 3;
       continue;
     }
-    // A tag ends at the first `>`; a `<` before it means the first `<` was text.
-    let end = open + 1;
-    while (end < html.length && html[end] !== ">" && html[end] !== "<") end++;
-    if (html[end] !== ">") {
-      out.push(html.slice(open, end));
-      at = end;
+    // As in HTML, `<` opens a tag only before a letter, `/` or `!`; otherwise, or with no `>` left, it is text.
+    const end = /[a-z/!]/i.test(html[open + 1] ?? "") ? gtFrom(open + 1) : -1;
+    if (end === -1) {
+      out.push("<");
+      at = open + 1;
       continue;
     }
     at = end + 1;
     const body = html.slice(open + 1, end);
     const closing = body.startsWith("/");
-    const name = /^\/?([a-z][a-z0-9]*)/i.exec(body)?.[1]?.toLowerCase() ?? "";
+    const name = /^\/?([a-z][a-z0-9]*)(?:[\s/]|$)/i.exec(body)?.[1]?.toLowerCase() ?? "";
     if (!closing && HIDDEN.has(name)) {
       const close = closerAfter(name, at);
       if (close !== -1) {
-        const closeEnd = html.indexOf(">", close);
+        const closeEnd = gtFrom(close);
         at = closeEnd === -1 ? html.length : closeEnd + 1;
       }
     } else if (name === "br" || (closing && BLOCK_END.test(name))) {
