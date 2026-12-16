@@ -87,6 +87,7 @@ export function registerOrganizeTools({ access, tool }: ToolContext): void {
         kind: z.enum(CONTAINER_KINDS).optional().describe("project, area, or resource"),
         status: z.enum([...LIFECYCLE_STATUSES, "all"]).default("active"),
       }),
+      alwaysLoad: true,
     },
     async (a) => {
       const rows = await listContainers(access, { workspace: a.workspace, kind: a.kind, status: a.status === "all" ? undefined : a.status });

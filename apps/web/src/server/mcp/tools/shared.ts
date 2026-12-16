@@ -24,6 +24,7 @@ export interface ToolConfig<S extends z.ZodObject<z.ZodRawShape>> {
   when?: boolean;
   idempotent?: boolean;
   destructive?: boolean;
+  alwaysLoad?: boolean;
 }
 
 export type ToolFn = <S extends z.ZodObject<z.ZodRawShape>>(name: string, config: ToolConfig<S>, run: (args: z.infer<S>) => Promise<Output>) => void;
@@ -52,6 +53,7 @@ export function createToolContext(server: McpServer, access: Access): ToolContex
           idempotentHint: config.idempotent ?? !write,
           openWorldHint: false,
         },
+        ...(config.alwaysLoad ? {} : { _meta: { "anthropic/alwaysLoad": false } }),
       },
       async (args): Promise<CallToolResult> => {
         try {
