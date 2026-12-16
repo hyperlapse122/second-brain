@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { and, isNull, ne, sql } from "drizzle-orm";
 import type { ModelMessage } from "@tanstack/ai";
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import {
@@ -21,11 +21,6 @@ import {
   type NoteStatus,
 } from "../../shared/enums.ts";
 import type { DreamChange, Versions } from "../../shared/dream.ts";
-
-/**
- * D1 schema. The FTS5 index (`notes_fts`) and its sync triggers live in hand-written SQL in
- * migrations/0001_fts.sql, because Drizzle cannot model virtual tables.
- */
 
 export {
   CONTAINER_KINDS,
@@ -69,6 +64,8 @@ export const containers = sqliteTable(
     status: text("status", { enum: LIFECYCLE_STATUSES }).notNull().default("active"),
     /** Bumped by every edit, so a dream proposal can tell the container changed since it read it. */
     version: integer("version").notNull().default(1),
+    /** Set by each write to identify the row a guarded batch wrote. */
+    writeToken: text("write_token"),
     createdAt: timestamp("created_at").notNull().default(now),
     updatedAt: timestamp("updated_at").notNull().default(now),
   },
@@ -98,12 +95,12 @@ export const notes = sqliteTable(
     content: text("content").notNull(),
     kind: text("kind", { enum: NOTE_KINDS }).notNull().default("note"),
     status: text("status", { enum: NOTE_STATUSES }).notNull().default("canonical"),
-    tags: text("tags", { mode: "json" }).$type<string[]>().notNull().default(sql`'[]'`),
+    tags: text("tags", { mode: "json" }).$type<string[]>().notNull().default([]),
     source: text("source").notNull().default("web"),
     client: text("client").notNull().default(""),
     externalUrl: text("external_url"),
     summary: text("summary").notNull().default(""),
-    highlights: text("highlights", { mode: "json" }).$type<string[]>().notNull().default(sql`'[]'`),
+    highlights: text("highlights", { mode: "json" }).$type<string[]>().notNull().default([]),
     dueAt: timestamp("due_at"),
     doneAt: timestamp("done_at"),
     remindedAt: timestamp("reminded_at"),
@@ -112,6 +109,8 @@ export const notes = sqliteTable(
     enrichAttempts: integer("enrich_attempts").notNull().default(0),
     vectorCount: integer("vector_count").notNull().default(0),
     version: integer("version").notNull().default(1),
+    /** Set by each write to identify the row a guarded batch wrote. */
+    writeToken: text("write_token"),
     createdAt: timestamp("created_at").notNull().default(now),
     updatedAt: timestamp("updated_at").notNull().default(now),
     deletedAt: timestamp("deleted_at"),
@@ -125,7 +124,7 @@ export const notes = sqliteTable(
   ],
 );
 
-export const inboxNote = sql`${notes.containerId} IS NULL AND ${notes.kind} <> 'review'`;
+export const inboxNote = and(isNull(notes.containerId), ne(notes.kind, "review"))!;
 
 export const noteVersions = sqliteTable(
   "note_versions",
@@ -180,7 +179,7 @@ export const dreamProposals = sqliteTable(
     key: text("key").notNull(),
     change: text("change", { mode: "json" }).$type<DreamChange>().notNull(),
     reason: text("reason").notNull(),
-    basis: text("basis", { mode: "json" }).$type<Versions>().notNull().default(sql`'{}'`),
+    basis: text("basis", { mode: "json" }).$type<Versions>().notNull().default({}),
     applied: text("applied", { mode: "json" }).$type<Versions | null>(),
     status: text("status", { enum: DREAM_STATUSES }).notNull().default("pending"),
     createdAt: timestamp("created_at").notNull().default(now),
@@ -227,8 +226,8 @@ export const integrations = sqliteTable(
       .references(() => workspaces.id),
     containerId: text("container_id"),
     secretEnc: text("secret_enc").notNull(),
-    config: text("config", { mode: "json" }).$type<Record<string, unknown>>().notNull().default(sql`'{}'`),
-    cursor: text("cursor", { mode: "json" }).$type<Record<string, unknown>>().notNull().default(sql`'{}'`),
+    config: text("config", { mode: "json" }).$type<Record<string, unknown>>().notNull().default({}),
+    cursor: text("cursor", { mode: "json" }).$type<Record<string, unknown>>().notNull().default({}),
     status: text("status", { enum: INTEGRATION_STATUSES }).notNull().default("active"),
     lastSyncedAt: timestamp("last_synced_at"),
     /** When the latest run started, written before it does any work; a run that died leaves it set. */
@@ -274,7 +273,7 @@ export const mcpServers = sqliteTable("mcp_servers", {
   oauthEnc: text("oauth_enc"),
   /** The `state` of the login in progress, so the callback finds its server. Cleared once used. */
   oauthState: text("oauth_state").unique(),
-  allowedTools: text("allowed_tools", { mode: "json" }).$type<string[]>().notNull().default(sql`'[]'`),
+  allowedTools: text("allowed_tools", { mode: "json" }).$type<string[]>().notNull().default([]),
   workspaceIds: text("workspace_ids", { mode: "json" }).$type<string[] | null>(),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   lastError: text("last_error"),
@@ -321,7 +320,7 @@ export const events = sqliteTable(
     workspaceId: text("workspace_id"),
     actor: text("actor").notNull(),
     action: text("action").notNull(),
-    detail: text("detail", { mode: "json" }).$type<Record<string, unknown>>().notNull().default(sql`'{}'`),
+    detail: text("detail", { mode: "json" }).$type<Record<string, unknown>>().notNull().default({}),
     createdAt: timestamp("created_at").notNull().default(now),
   },
   (t) => [index("events_note").on(t.noteId, t.createdAt), index("events_created").on(t.createdAt)],

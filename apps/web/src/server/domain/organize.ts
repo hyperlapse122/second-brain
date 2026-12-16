@@ -1,10 +1,12 @@
-import { and, count, eq, inArray, isNull, max, sql } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, max } from "drizzle-orm";
 import type { LifecycleStatus, WorkspaceColor, WorkspaceKind } from "../../shared/enums.ts";
+import { nameKey } from "../../shared/names.ts";
 import { db } from "../db/client.ts";
 import { containers, inboxNote, notes, workspaces, type Container, type ContainerKind, type NewContainer, type Workspace } from "../db/schema.ts";
 import { newId } from "../lib/ids.ts";
+import { serialize } from "../lib/serialize.ts";
 import { assertCanRead, assertCanWrite, assertFullAccess, listAccessibleWorkspaces, readScope, resolveWorkspace, type Access } from "./access.ts";
-import { invalid, notFound } from "./errors.ts";
+import { conflict, invalid, notFound } from "./errors.ts";
 
 const SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
@@ -16,17 +18,22 @@ export interface WorkspaceSummary extends Workspace {
 export async function listWorkspaces(access: Access): Promise<WorkspaceSummary[]> {
   const rows = await listAccessibleWorkspaces(access);
   if (rows.length === 0) return [];
-  const counts = await db()
-    .select({
-      workspaceId: notes.workspaceId,
-      total: count(),
-      inbox: sql<number>`sum(case when ${inboxNote} then 1 else 0 end)`,
-    })
-    .from(notes)
-    .where(and(inArray(notes.workspaceId, rows.map((r) => r.id)), isNull(notes.deletedAt)))
-    .groupBy(notes.workspaceId);
-  const byId = new Map(counts.map((c) => [c.workspaceId, c]));
-  return rows.map((w) => ({ ...w, noteCount: byId.get(w.id)?.total ?? 0, inboxCount: Number(byId.get(w.id)?.inbox ?? 0) }));
+  const workspaceIds = rows.map((r) => r.id);
+  const [counts, inboxCounts] = await Promise.all([
+    db()
+      .select({ workspaceId: notes.workspaceId, total: count() })
+      .from(notes)
+      .where(and(inArray(notes.workspaceId, workspaceIds), isNull(notes.deletedAt)))
+      .groupBy(notes.workspaceId),
+    db()
+      .select({ workspaceId: notes.workspaceId, inbox: count() })
+      .from(notes)
+      .where(and(inArray(notes.workspaceId, workspaceIds), isNull(notes.deletedAt), inboxNote))
+      .groupBy(notes.workspaceId),
+  ]);
+  const totalById = new Map(counts.map((c) => [c.workspaceId, c.total]));
+  const inboxById = new Map(inboxCounts.map((c) => [c.workspaceId, c.inbox]));
+  return rows.map((w) => ({ ...w, noteCount: totalById.get(w.id) ?? 0, inboxCount: inboxById.get(w.id) ?? 0 }));
 }
 
 export interface WorkspaceInput {
@@ -105,6 +112,7 @@ export interface ContainerInput {
 }
 
 const CONTAINER_ID_PREFIX: Record<ContainerKind, string> = { project: "pj", area: "ar", resource: "rs" };
+const containerLocks = new Map<string, Promise<unknown>>();
 
 export async function createContainer(access: Access, input: ContainerInput): Promise<Container> {
   assertCanWrite(access);
@@ -126,10 +134,7 @@ export async function createContainer(access: Access, input: ContainerInput): Pr
     .get();
 }
 
-/**
- * Reuses an active container of that kind and name, so a retried or repeated request never makes a second one. The
- * check and the insert are one statement: two notes accepting the same proposal at once still get one container.
- */
+/** Reuses an active container of that kind and name, so a retried request never makes a second one. */
 export async function ensureContainer(
   access: Access,
   workspaceId: string,
@@ -139,22 +144,35 @@ export async function ensureContainer(
   const workspace = await resolveWorkspace(access, workspaceId, "write");
   const name = input.name.trim().slice(0, 120);
   if (!name) throw invalid("Name is required");
-  const id = newId(CONTAINER_ID_PREFIX[input.kind]);
-  const sameName = and(
-    eq(containers.workspaceId, workspace.id),
-    eq(containers.kind, input.kind),
-    eq(containers.status, "active"),
-    sql`lower(${containers.name}) = lower(${name})`,
-  );
-  await db()
-    .insert(containers)
-    .select(
-      sql`SELECT ${id}, ${workspace.id}, ${input.kind}, ${name}, ${input.description}, ${input.outcome}, NULL, 'active', ${Date.now()}, ${Date.now()}
-        WHERE NOT EXISTS (SELECT 1 FROM ${containers} WHERE ${sameName})`,
-    );
-  const container = await db().select().from(containers).where(sameName).orderBy(containers.createdAt, containers.id).get();
-  if (!container) throw notFound("Container");
-  return { container, created: container.id === id };
+  const keyed = nameKey(name);
+  return serialize(containerLocks, `${workspace.id}:${input.kind}:${keyed}`, async () => {
+    const active = await db()
+      .select()
+      .from(containers)
+      .where(
+        and(
+          eq(containers.workspaceId, workspace.id),
+          eq(containers.kind, input.kind),
+          eq(containers.status, "active"),
+        ),
+      )
+      .orderBy(containers.createdAt, containers.id);
+    const existing = active.find((container) => nameKey(container.name) === keyed);
+    if (existing) return { container: existing, created: false };
+    const container = await db()
+      .insert(containers)
+      .values({
+        id: newId(CONTAINER_ID_PREFIX[input.kind]),
+        workspaceId: workspace.id,
+        kind: input.kind,
+        name,
+        description: input.description,
+        outcome: input.outcome,
+      })
+      .returning()
+      .get();
+    return { container, created: true };
+  });
 }
 
 export async function getContainer(access: Access, id: string): Promise<Container> {
@@ -170,13 +188,16 @@ export async function updateContainer(
   patch: Partial<Omit<ContainerInput, "workspace">> & { status?: LifecycleStatus },
 ): Promise<Container> {
   assertCanWrite(access);
-  await getContainer(access, id);
-  const row = await db()
-    .update(containers)
-    .set({ ...patch, version: sql`${containers.version} + 1`, updatedAt: Date.now() })
-    .where(eq(containers.id, id))
-    .returning()
-    .get();
-  if (!row) throw notFound("Container");
-  return row;
+  let current = await getContainer(access, id);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const row = await db()
+      .update(containers)
+      .set({ ...patch, version: current.version + 1, writeToken: newId("w"), updatedAt: Date.now() })
+      .where(and(eq(containers.id, id), eq(containers.version, current.version)))
+      .returning()
+      .get();
+    if (row) return row;
+    current = await getContainer(access, id);
+  }
+  throw conflict("The container changed while it was being updated; try again");
 }

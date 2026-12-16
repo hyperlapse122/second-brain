@@ -1,4 +1,4 @@
-import { asc, inArray, sql } from "drizzle-orm";
+import { asc, inArray } from "drizzle-orm";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 import { integrations } from "../db/schema.ts";
 
@@ -12,6 +12,6 @@ export function dueIntegrations(d: BaseSQLiteDatabase<"async", unknown, Record<s
     .select({ id: integrations.id, provider: integrations.provider })
     .from(integrations)
     .where(inArray(integrations.status, ["active", "error"]))
-    .orderBy(sql`${integrations.lastAttemptAt} IS NOT NULL`, asc(integrations.lastAttemptAt))
+    .orderBy(asc(integrations.lastAttemptAt))
     .limit(limit);
 }

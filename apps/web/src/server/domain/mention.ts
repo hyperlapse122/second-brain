@@ -5,8 +5,8 @@ import { readScope, type Access } from "./access.ts";
 import { titleOrContentContains } from "./like.ts";
 
 /**
- * Notes for the dashboard's `@` menu. A plain `LIKE` on title and content, because the menu asks on every keystroke and
- * recall would embed each one. The newest edits come first, and an empty query lists the latest notes.
+ * Notes for the dashboard's `@` menu. A plain substring match on title and content, because the menu asks on every
+ * keystroke and recall would embed each one. The newest edits come first, and an empty query lists the latest notes.
  */
 export async function findNotesForMention(
   access: Access,
@@ -16,16 +16,11 @@ export async function findNotesForMention(
   const scope = await readScope(access, workspace);
   if (scope.length === 0) return [];
   const term = query.trim();
-  return db()
+  const rows = await db()
     .select()
     .from(notes)
-    .where(
-      and(
-        inArray(notes.workspaceId, scope),
-        isNull(notes.deletedAt),
-        term ? titleOrContentContains(term) : undefined,
-      ),
-    )
-    .orderBy(desc(notes.updatedAt))
-    .limit(limit);
+    .where(and(inArray(notes.workspaceId, scope), isNull(notes.deletedAt)))
+    .orderBy(desc(notes.updatedAt));
+  const matched = term ? rows.filter((note) => titleOrContentContains(note, term)) : rows;
+  return matched.slice(0, limit);
 }

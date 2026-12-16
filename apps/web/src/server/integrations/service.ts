@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { integrationItems, integrations, type Integration } from "../db/schema.ts";
 import { invalid, notFound } from "../domain/errors.ts";
@@ -70,8 +70,14 @@ export async function createIntegration(access: Access, input: NewIntegration): 
   return view(row);
 }
 
-const setConfigPathsInPlace = (paths: ReadonlyArray<readonly [string, unknown]>) =>
-  paths.reduce((acc, [path, value]) => sql`json_set(${acc}, ${path}, json(${JSON.stringify(value)}))`, sql`${integrations.config}`);
+const setConfigPathsInPlace = (config: Record<string, unknown>, paths: ReadonlyArray<readonly [string, unknown]>) => {
+  const next = { ...config };
+  for (const [path, value] of paths) {
+    const key = path.startsWith("$.") ? path.slice(2) : path;
+    next[key] = value;
+  }
+  return next;
+};
 
 export type IntegrationPatch = { name?: string } & SettingsPatches;
 
@@ -82,7 +88,7 @@ export async function updateIntegration(access: Access, id: string, patch: Integ
   const name = patch.name?.trim();
   if (patch.name !== undefined && !name) throw invalid("The name cannot be empty");
   const writes = settingsWrites(row.provider, row.config, patch, invalid);
-  const config = setConfigPathsInPlace(writes);
+  const config = setConfigPathsInPlace(row.config, writes);
   const updated = await db()
     .update(integrations)
     .set({

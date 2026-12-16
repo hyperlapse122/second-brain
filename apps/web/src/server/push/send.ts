@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { eq, sql } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { pushSubscriptions } from "../db/schema.ts";
 import { invalid } from "../domain/errors.ts";
@@ -32,13 +32,29 @@ export async function vapidPublicKey(): Promise<string> {
 }
 
 export async function countSubscriptions(): Promise<number> {
-  const row = await db().select({ n: sql<number>`count(*)` }).from(pushSubscriptions).get();
+  const row = await db().select({ n: count() }).from(pushSubscriptions).get();
   return row?.n ?? 0;
 }
 
 export async function assertCanNotify(): Promise<void> {
   if (!pushConfigured()) throw invalid("Push notifications are not configured on this deployment");
   if ((await countSubscriptions()) === 0) throw invalid("No device is subscribed to notifications");
+}
+
+async function incrementFailCount(id: string, known: number): Promise<void> {
+  let current = known;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const updated = await db()
+      .update(pushSubscriptions)
+      .set({ failCount: current + 1 })
+      .where(and(eq(pushSubscriptions.id, id), eq(pushSubscriptions.failCount, current)))
+      .returning({ id: pushSubscriptions.id })
+      .get();
+    if (updated) return;
+    const row = await db().select({ failCount: pushSubscriptions.failCount }).from(pushSubscriptions).where(eq(pushSubscriptions.id, id)).get();
+    if (!row) return;
+    current = row.failCount;
+  }
 }
 
 export async function broadcast(message: PushMessage): Promise<PushResult> {
@@ -79,10 +95,7 @@ export async function broadcast(message: PushMessage): Promise<PushResult> {
     } catch (error) {
       result.failed++;
       console.error("push failed", new URL(sub.endpoint).origin, error);
-      await db()
-        .update(pushSubscriptions)
-        .set({ failCount: sql`${pushSubscriptions.failCount} + 1` })
-        .where(eq(pushSubscriptions.id, sub.id));
+      await incrementFailCount(sub.id, sub.failCount);
     }
   }
   return result;

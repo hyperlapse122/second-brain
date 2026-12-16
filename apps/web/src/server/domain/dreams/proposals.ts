@@ -1,4 +1,4 @@
-import { and, count, desc, eq, exists, inArray, lt, ne, sql, type SQL } from "drizzle-orm";
+import { and, count, desc, eq, exists, inArray, lt, ne, or } from "drizzle-orm";
 import type { DreamChange, Versions } from "../../../shared/dream.ts";
 import { DREAM_IN_PROGRESS, isDreamInProgress, type DreamStatus } from "../../../shared/enums.ts";
 import { db } from "../../db/client.ts";
@@ -10,6 +10,13 @@ import { wasUndone } from "../history.ts";
 import { countHolders, handlerOf, type Claim, type Release } from "./kinds.ts";
 
 const LIST_LIMIT = 50;
+const ID_CHUNK = 90;
+
+const chunks = <T>(values: readonly T[]): T[][] => {
+  const out: T[][] = [];
+  for (let index = 0; index < values.length; index += ID_CHUNK) out.push(values.slice(index, index + ID_CHUNK));
+  return out;
+};
 
 export interface NewDream {
   workspaceId: string;
@@ -100,17 +107,24 @@ export async function listDreams(
     .orderBy(desc(dreamProposals.createdAt))
     .limit(LIST_LIMIT);
   const ids = [...new Set(rows.flatMap(revertNeeds))];
-  const idList = sql`(select value from json_each(${JSON.stringify(ids)}))`;
   const [titled, named] = ids.length
     ? await Promise.all([
-        db()
-          .select({ id: notes.id, title: notes.title, content: notes.content, workspaceId: notes.workspaceId })
-          .from(notes)
-          .where(sql`${notes.id} in ${idList}`),
-        db()
-          .select({ id: containers.id, name: containers.name, workspaceId: containers.workspaceId })
-          .from(containers)
-          .where(sql`${containers.id} in ${idList}`),
+        Promise.all(
+          chunks(ids).map((chunk) =>
+            db()
+              .select({ id: notes.id, title: notes.title, content: notes.content, workspaceId: notes.workspaceId })
+              .from(notes)
+              .where(inArray(notes.id, chunk)),
+          ),
+        ).then((parts) => parts.flat()),
+        Promise.all(
+          chunks(ids).map((chunk) =>
+            db()
+              .select({ id: containers.id, name: containers.name, workspaceId: containers.workspaceId })
+              .from(containers)
+              .where(inArray(containers.id, chunk)),
+          ),
+        ).then((parts) => parts.flat()),
       ])
     : [[], []];
   const present = new Set([...titled, ...named].map((r) => r.id));
@@ -197,10 +211,17 @@ export async function settleStuckDreams(workspaceIds?: readonly string[]): Promi
 /** The version of each note or container among `ids`. A container is never trashed. */
 async function versionsOf(ids: readonly string[]): Promise<Map<string, { version: number; trashed: boolean }>> {
   if (ids.length === 0) return new Map();
-  const idList = sql`(select value from json_each(${JSON.stringify(ids)}))`;
   const [noteRows, containerRows] = await Promise.all([
-    db().select({ id: notes.id, version: notes.version, deletedAt: notes.deletedAt }).from(notes).where(sql`${notes.id} in ${idList}`),
-    db().select({ id: containers.id, version: containers.version }).from(containers).where(sql`${containers.id} in ${idList}`),
+    Promise.all(
+      chunks(ids).map((chunk) =>
+        db().select({ id: notes.id, version: notes.version, deletedAt: notes.deletedAt }).from(notes).where(inArray(notes.id, chunk)),
+      ),
+    ).then((parts) => parts.flat()),
+    Promise.all(
+      chunks(ids).map((chunk) =>
+        db().select({ id: containers.id, version: containers.version }).from(containers).where(inArray(containers.id, chunk)),
+      ),
+    ).then((parts) => parts.flat()),
   ]);
   return new Map([
     ...noteRows.map((r): [string, { version: number; trashed: boolean }] => [r.id, { version: r.version, trashed: r.deletedAt !== null }]),
@@ -220,46 +241,78 @@ async function changedSince(versions: Versions, undone = false): Promise<boolean
   return results.some((undid) => !undid);
 }
 
-const appliedPath = (id: string) => `$."${id}"`;
-
-/** Writes `applied` for the row only while it is still in `status` under the claim stamped `claim`; a row that left it was settled or moved by someone else, so the caller must stop. */
-async function editApplied(id: string, status: DreamStatus, claim: number, applied: SQL, gone: string): Promise<void> {
-  const edited = await db().update(dreamProposals).set({ applied }).where(claimed(id, status, claim)).returning({ id: dreamProposals.id });
-  if (edited.length === 0) throw conflict(gone);
-}
-
 const claimed = (id: string, status: DreamStatus, claim: number) => and(eq(dreamProposals.id, id), eq(dreamProposals.status, status), eq(dreamProposals.resolvedAt, claim));
+
+const wroteTarget = (target: string, writeToken: string) =>
+  or(
+    exists(
+      db()
+        .select({ id: notes.id })
+        .from(notes)
+        .where(and(eq(notes.id, target), eq(notes.writeToken, writeToken))),
+    ),
+    exists(
+      db()
+        .select({ id: containers.id })
+        .from(containers)
+        .where(and(eq(containers.id, target), eq(containers.writeToken, writeToken))),
+    ),
+  );
 
 const LOST_APPLY = "This proposal is no longer being applied, so it stopped writing.";
 
 /** The note writes of one apply, guarded by its claim; see Claim. */
-const claimOf = (id: string, claim: number): Claim => ({
-  guard: {
-    holds: exists(db().select({ id: dreamProposals.id }).from(dreamProposals).where(claimed(id, "applying", claim))),
-    record: (target, version) =>
-      db()
-        .update(dreamProposals)
-        .set({ applied: sql`json_set(coalesce(${dreamProposals.applied}, '{}'), ${appliedPath(target)}, ${version})` })
-        .where(and(claimed(id, "applying", claim), sql`changes() = 1`)),
-  },
-  async stopIfLost() {
-    const row = await db().select({ id: dreamProposals.id }).from(dreamProposals).where(claimed(id, "applying", claim)).get();
-    if (!row) throw conflict(LOST_APPLY);
-  },
-});
+const claimOf = (id: string, claim: number, initialApplied: Versions): Claim => {
+  let applied: Versions = { ...initialApplied };
+  return {
+    guard: {
+      holds: exists(db().select({ id: dreamProposals.id }).from(dreamProposals).where(claimed(id, "applying", claim))),
+      record: (target, version, writeToken) =>
+        db()
+          .update(dreamProposals)
+          .set({ applied: { ...applied, [target]: version } })
+          .where(and(claimed(id, "applying", claim), wroteTarget(target, writeToken))),
+      landed: (target, version) => {
+        applied = { ...applied, [target]: version };
+      },
+    },
+    async stopIfLost() {
+      const row = await db().select({ id: dreamProposals.id }).from(dreamProposals).where(claimed(id, "applying", claim)).get();
+      if (!row) throw conflict(LOST_APPLY);
+    },
+  };
+};
 
 const LOST_REVERT = "This proposal is no longer being reverted, so it stopped undoing.";
 
 /** The id drops out of `applied` under the revert's claim; see Release. */
-const releaseOf = (id: string, claim: number): Release => ({
-  holds: exists(db().select({ id: dreamProposals.id }).from(dreamProposals).where(claimed(id, "reverting", claim))),
-  forgetStatement: (target) =>
-    db()
-      .update(dreamProposals)
-      .set({ applied: sql`json_remove(${dreamProposals.applied}, ${appliedPath(target)})` })
-      .where(and(claimed(id, "reverting", claim), sql`changes() = 1`)),
-  forget: (target) => editApplied(id, "reverting", claim, sql`json_remove(${dreamProposals.applied}, ${appliedPath(target)})`, LOST_REVERT),
-});
+const releaseOf = (id: string, claim: number, initialApplied: Versions): Release => {
+  let applied: Versions = { ...initialApplied };
+  const without = (target: string): Versions => {
+    const next = { ...applied };
+    delete next[target];
+    applied = next;
+    return next;
+  };
+  return {
+    holds: exists(db().select({ id: dreamProposals.id }).from(dreamProposals).where(claimed(id, "reverting", claim))),
+    forgetStatement: (target, writeToken) => {
+      const next = without(target);
+      return db()
+        .update(dreamProposals)
+        .set({ applied: next })
+        .where(and(claimed(id, "reverting", claim), wroteTarget(target, writeToken)));
+    },
+    forget: async (target) => {
+      const edited = await db()
+        .update(dreamProposals)
+        .set({ applied: without(target) })
+        .where(claimed(id, "reverting", claim))
+        .returning({ id: dreamProposals.id });
+      if (edited.length === 0) throw conflict(LOST_REVERT);
+    },
+  };
+};
 
 export async function resolveDream(access: Access, id: string, action: DreamAction): Promise<DreamProposal> {
   assertCanWrite(access);
@@ -290,7 +343,7 @@ async function applyDream(access: Access, row: DreamProposal): Promise<DreamProp
   const taken = await move(row.id, "pending", "applying", { applied: {} });
   if (!taken) return current(row.id);
   const claim = taken.resolvedAt!;
-  const hold = claimOf(row.id, claim);
+  const hold = claimOf(row.id, claim, taken.applied ?? {});
   let fits: boolean;
   try {
     fits = await handlerOf(row.change).apply(access, row.workspaceId, row.change, row.basis, hold);
@@ -327,7 +380,7 @@ async function revertDream(access: Access, row: DreamProposal): Promise<DreamPro
   if (!taken) return current(row.id);
   const claim = taken.resolvedAt!;
   try {
-    await handlerOf(taken.change).revert(access, taken.change, taken.applied ?? {}, releaseOf(row.id, claim));
+    await handlerOf(taken.change).revert(access, taken.change, taken.applied ?? {}, releaseOf(row.id, claim, taken.applied ?? {}));
   } catch (error) {
     await move(row.id, "reverting", "applied", {}, claim);
     throw error;
