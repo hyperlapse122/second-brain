@@ -37,10 +37,19 @@ async function requireSession(headers: Headers) {
   return session;
 }
 
+/**
+ * better-auth's `/list-sessions` refuses a session older than `freshAge` (one day), so it would break
+ * this page from the second day of a 30-day login. The tokens it guards never leave the server here.
+ */
+async function activeSessions(userId: string) {
+  const { internalAdapter } = await getAuth().$context;
+  return internalAdapter.listSessions(userId, { onlyActiveSessions: true });
+}
+
 export async function getAccount(headers: Headers): Promise<AccountView> {
   const [auth, { getAuthenticatorName }] = await Promise.all([getPasskeyAuth(), import("@better-auth/passkey")]);
   const { user, session } = await requireSession(headers);
-  const [passkeys, sessions] = await Promise.all([auth.api.listPasskeys({ headers }), auth.api.listSessions({ headers })]);
+  const [passkeys, sessions] = await Promise.all([auth.api.listPasskeys({ headers }), activeSessions(user.id)]);
   return {
     name: user.name,
     email: user.email,
@@ -80,10 +89,10 @@ export async function deletePasskey(headers: Headers, id: string): Promise<void>
 
 /** Session tokens stay on the server; the dashboard names a session by its id. */
 export async function revokeSession(headers: Headers, id: string): Promise<void> {
-  const auth = getAuth();
-  const target = (await auth.api.listSessions({ headers })).find((s) => s.id === id);
+  const { user } = await requireSession(headers);
+  const target = (await activeSessions(user.id)).find((s) => s.id === id);
   if (!target) throw notFound("Session");
-  await auth.api.revokeSession({ headers, body: { token: target.token } });
+  await getAuth().api.revokeSession({ headers, body: { token: target.token } });
 }
 
 export async function revokeOtherSessions(headers: Headers): Promise<void> {
