@@ -44,6 +44,7 @@ export function registerNoteTools({ access, tool }: ToolContext): void {
         status: status.optional().describe("canonical (default), draft for unconfirmed, deprecated for outdated."),
       }),
       write: true,
+      alwaysLoad: true,
     },
     async (a) => {
       const note = await captureNote(access, {
@@ -81,6 +82,7 @@ export function registerNoteTools({ access, tool }: ToolContext): void {
         limit: z.number().int().min(1).max(30).default(8),
         include_deprecated: z.boolean().default(false),
       }),
+      alwaysLoad: true,
     },
     async (a) => {
       const result = await recall(access, {
@@ -116,6 +118,7 @@ export function registerNoteTools({ access, tool }: ToolContext): void {
         full: z.boolean().default(false),
         original: z.boolean().default(false).describe("For a mail note: also fetch the original email from the mailbox."),
       }),
+      alwaysLoad: true,
     },
     async (a) => {
       const maxChars = a.full ? Number.POSITIVE_INFINITY : GET_CHARS;

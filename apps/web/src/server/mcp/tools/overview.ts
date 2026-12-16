@@ -16,6 +16,7 @@ export function registerOverviewTools({ access, tool }: ToolContext): void {
       description:
         "What needs attention now: overdue and upcoming tasks, the Inbox backlog, quiet projects, cleanup proposals waiting for approval, and the latest weekly review. Call it at the start of a work session, or when the user asks what is on their plate.",
       input: z.object({ workspace }),
+      alwaysLoad: true,
     },
     async (a) => {
       const b = await briefView(await brief(access, a.workspace));
