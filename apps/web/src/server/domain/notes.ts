@@ -1,6 +1,7 @@
 import { waitUntil } from "cloudflare:workers";
-import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lt, or, type SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
+import { nameKey } from "../../shared/names.ts";
 import { seoulMinute } from "../../shared/seoul.ts";
 import { hasLlm } from "../ai/llm.ts";
 import { db } from "../db/client.ts";
@@ -106,30 +107,31 @@ export async function resolveContainer(scope: string | readonly string[], ref: s
   if (!key || key.toLowerCase() === "inbox") return null;
   const workspaceIds = typeof scope === "string" ? [scope] : [...scope];
   const rows = workspaceIds.length
-    ? await db()
-        .select()
-        .from(containers)
-        .where(and(inArray(containers.workspaceId, workspaceIds), or(eq(containers.id, key), sql`lower(${containers.name}) = lower(${key})`)))
-        .limit(5)
+    ? await db().select().from(containers).where(inArray(containers.workspaceId, workspaceIds))
     : [];
   const byId = rows.find((r) => r.id === key);
   if (byId) return byId;
-  if (rows.length === 0) throw notFound(`Container "${key}"`);
-  if (rows.length > 1) throw invalid(`Several containers are named "${key}"; pass the workspace too, or use the container id`);
-  return rows[0]!;
+  const keyed = nameKey(key);
+  const byName = rows.filter((r) => nameKey(r.name) === keyed);
+  if (byName.length === 0) throw notFound(`Container "${key}"`);
+  if (byName.length > 1) throw invalid(`Several containers are named "${key}"; pass the workspace too, or use the container id`);
+  return byName[0]!;
 }
 
 function actorLabel(access: Access): string {
   return access.client ? `${access.channel}:${access.client}` : access.channel;
 }
 
-export function eventStatement(access: Access, note: Pick<Note, "id" | "workspaceId">, action: string, detail: Record<string, unknown> = {}) {
-  return db()
-    .insert(events)
-    .select(
-      sql`SELECT ${newId("ev")}, ${note.id}, ${note.workspaceId}, ${actorLabel(access)}, ${action}, ${JSON.stringify(detail)}, ${Date.now()}
-        WHERE changes() = 1`,
-    );
+export function eventValues(access: Access, note: Pick<Note, "id" | "workspaceId">, action: string, detail: Record<string, unknown> = {}) {
+  return {
+    id: newId("ev"),
+    noteId: note.id,
+    workspaceId: note.workspaceId,
+    actor: actorLabel(access),
+    action,
+    detail,
+    createdAt: Date.now(),
+  };
 }
 
 function scheduleEnrichment(noteId: string, original?: string) {
@@ -167,7 +169,7 @@ export async function captureNote(access: Access, input: CaptureInput): Promise<
         updatedAt: now,
       })
       .returning(),
-    eventStatement(access, { id, workspaceId: workspace.id }, "created"),
+    db().insert(events).values(eventValues(access, { id, workspaceId: workspace.id }, "created")),
   ]);
   scheduleEnrichment(id, input.original);
   return inserted[0]!;
@@ -215,12 +217,13 @@ const STALE_MESSAGE = "This note changed since you opened it; reload and try aga
 
 /**
  * Lets a caller make a write depend on a row of its own. The note changes only while `holds` is true, and `record`
- * runs in the same batch right after the note update, so the write and its record land together or not at all.
- * `record` must match no row unless `changes() = 1`, which is true only when the note update wrote.
+ * runs in the same batch right after the note update, matching only when the target row was written at the new version.
  */
 export interface WriteGuard {
   holds: SQL;
-  record?: (noteId: string, version: number) => BatchItem<"sqlite">;
+  record?: (noteId: string, version: number, writeToken: string) => BatchItem<"sqlite">;
+  /** Called after the batch when the guarded write landed, so a caller can commit bookkeeping it built the record from. */
+  landed?: (noteId: string, version: number) => void;
 }
 
 interface WriteOptions {
@@ -251,26 +254,61 @@ export async function writeNote(
     ...(differs("dueAt") ? { remindedAt: null } : {}),
   };
 
-  const [updated] = await db().batch([
-    db()
-      .update(notes)
-      .set({ ...changes, ...derived, version: note.version + 1, updatedAt: Date.now() })
-      .where(and(eq(notes.id, note.id), eq(notes.version, note.version), guard?.holds))
-      .returning(),
-    ...(guard?.record ? [guard.record(note.id, note.version + 1)] : []),
-    eventStatement(access, note, reason, { fields: Object.keys(changes) }),
-    db()
-      .insert(noteVersions)
-      .select(
-        sql`SELECT NULL, ${note.id}, ${note.version}, ${note.title}, ${note.content}, ${JSON.stringify(note.tags)}, ${note.status}, ${note.kind},
-          ${note.containerId}, ${note.workspaceId}, ${note.dueAt}, ${note.doneAt}, ${note.summary}, ${JSON.stringify(note.highlights)},
-          ${snapshotReason}, ${actorLabel(access)}, ${Date.now()}
-          WHERE changes() = 1`,
-      )
-      .onConflictDoNothing(),
-  ]);
+  const nextVersion = note.version + 1;
+  const writeToken = newId("w");
+  const update = db()
+    .update(notes)
+    .set({ ...changes, ...derived, version: nextVersion, writeToken, updatedAt: Date.now() })
+    .where(and(eq(notes.id, note.id), eq(notes.version, note.version), guard?.holds))
+    .returning();
+  const event = db()
+    .insert(events)
+    .values(eventValues(access, note, reason, { fields: Object.keys(changes) }))
+    .returning({ id: events.id });
+  const snapshot = db()
+    .insert(noteVersions)
+    .values({
+      noteId: note.id,
+      version: note.version,
+      title: note.title,
+      content: note.content,
+      tags: note.tags,
+      status: note.status,
+      kind: note.kind,
+      containerId: note.containerId,
+      workspaceId: note.workspaceId,
+      dueAt: note.dueAt,
+      doneAt: note.doneAt,
+      summary: note.summary,
+      highlights: note.highlights,
+      reason: snapshotReason,
+      actor: actorLabel(access),
+      createdAt: Date.now(),
+    })
+    .onConflictDoNothing()
+    .returning({ id: noteVersions.id });
+  const record = guard?.record ? guard.record(note.id, nextVersion, writeToken) : undefined;
+  const cleanup = async (eventId: string | undefined, snapshotId: number | undefined) => {
+    if (eventId !== undefined) await db().delete(events).where(eq(events.id, eventId));
+    if (snapshotId !== undefined) await db().delete(noteVersions).where(eq(noteVersions.id, snapshotId));
+  };
+  if (record) {
+    const [updated, , insertedEvent, insertedSnapshot] = await db().batch([update, record, event, snapshot]);
+    const row = updated[0];
+    if (!row) {
+      await cleanup(insertedEvent[0]?.id, insertedSnapshot[0]?.id);
+      throw conflict(STALE_MESSAGE);
+    }
+    guard?.landed?.(note.id, nextVersion);
+    if (reEnrich) scheduleEnrichment(note.id);
+    return row;
+  }
+  const [updated, insertedEvent, insertedSnapshot] = await db().batch([update, event, snapshot]);
   const row = updated[0];
-  if (!row) throw conflict(STALE_MESSAGE);
+  if (!row) {
+    await cleanup(insertedEvent[0]?.id, insertedSnapshot[0]?.id);
+    throw conflict(STALE_MESSAGE);
+  }
   if (reEnrich) scheduleEnrichment(note.id);
   return row;
 }
@@ -347,16 +385,19 @@ export async function trashNote(access: Access, id: string, { expectedVersion, g
   const note = await loadNote(access, id);
   if (note.deletedAt) return note;
   if (expectedVersion !== undefined && expectedVersion !== note.version) throw conflict(STALE_MESSAGE);
-  const [trashed] = await db().batch([
+  const [trashed, insertedEvent] = await db().batch([
     db()
       .update(notes)
       .set({ deletedAt: Date.now() })
       .where(and(eq(notes.id, id), isNull(notes.deletedAt), expectedVersion === undefined ? undefined : eq(notes.version, expectedVersion), guard?.holds))
       .returning(),
-    eventStatement(access, note, "trashed"),
+    db().insert(events).values(eventValues(access, note, "trashed")).returning({ id: events.id }),
   ]);
   const row = trashed[0];
-  if (!row && (expectedVersion !== undefined || guard)) throw conflict(STALE_MESSAGE);
+  if (!row) {
+    if (insertedEvent[0]) await db().delete(events).where(eq(events.id, insertedEvent[0].id));
+    if (expectedVersion !== undefined || guard) throw conflict(STALE_MESSAGE);
+  }
   waitUntil(import("./vectors.ts").then(({ deleteNoteVectors }) => deleteNoteVectors(note.id, note.vectorCount)));
   return row ?? note;
 }
@@ -365,14 +406,15 @@ export async function restoreNote(access: Access, id: string): Promise<Note> {
   assertCanWrite(access);
   const note = await loadNote(access, id);
   if (!note.deletedAt) return note;
-  const [restored] = await db().batch([
+  const [restored, insertedEvent] = await db().batch([
     db()
       .update(notes)
       .set({ deletedAt: null, enrichState: "pending", enrichAttempts: 0 })
       .where(and(eq(notes.id, id), isNotNull(notes.deletedAt)))
       .returning(),
-    eventStatement(access, note, "restored"),
+    db().insert(events).values(eventValues(access, note, "restored")).returning({ id: events.id }),
   ]);
+  if (!restored[0] && insertedEvent[0]) await db().delete(events).where(eq(events.id, insertedEvent[0].id));
   scheduleEnrichment(id);
   return restored[0] ?? note;
 }
@@ -387,9 +429,10 @@ export interface NoteFilter {
   dueOnly?: boolean;
 }
 
-interface CompiledFilter {
+export interface CompiledFilter {
   workspaceIds: string[];
   where: SQL;
+  tag?: string;
 }
 
 export async function compileNoteFilter(access: Access, filter: NoteFilter): Promise<CompiledFilter | null> {
@@ -402,18 +445,18 @@ export async function compileNoteFilter(access: Access, filter: NoteFilter): Pro
   }
   if (filter.kind) where.push(eq(notes.kind, filter.kind));
   if (filter.status) where.push(eq(notes.status, filter.status));
-  if (filter.tag) where.push(sql`exists (select 1 from json_each(${notes.tags}) where value = ${filter.tag.toLowerCase()})`);
   if (filter.dueOnly) where.push(isNotNull(notes.dueAt), isNull(notes.doneAt));
-  return { workspaceIds, where: and(...where)! };
+  return { workspaceIds, where: and(...where)!, ...(filter.tag ? { tag: filter.tag.toLowerCase() } : {}) };
 }
 
 export async function listNotes(access: Access, input: NoteFilter & { before?: number; limit?: number } = {}): Promise<Note[]> {
   const filter = await compileNoteFilter(access, input);
   if (!filter) return [];
-  return db()
+  const rows = await db()
     .select()
     .from(notes)
     .where(input.before ? and(filter.where, lt(notes.createdAt, input.before)) : filter.where)
-    .orderBy(input.dueOnly ? notes.dueAt : desc(notes.createdAt))
-    .limit(Math.min(input.limit ?? 50, 500));
+    .orderBy(input.dueOnly ? notes.dueAt : desc(notes.createdAt));
+  const matched = filter.tag ? rows.filter((note) => note.tags.includes(filter.tag!)) : rows;
+  return matched.slice(0, Math.min(input.limit ?? 50, 500));
 }

@@ -1,10 +1,10 @@
-import { and, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, or, type SQL } from "drizzle-orm";
 import { db } from "../db/client.ts";
-import { links, type LinkType } from "../db/schema.ts";
+import { events, links, notes, type LinkType } from "../db/schema.ts";
 import { assertCanWrite, type Access } from "./access.ts";
 import { noteRefIds } from "../../shared/mention-links.ts";
 import { invalid } from "./errors.ts";
-import { eventStatement, loadNote } from "./notes.ts";
+import { eventValues, loadNote } from "./notes.ts";
 
 interface LinkOptions {
   /** Leave a link already there as it is instead of replacing it. */
@@ -18,14 +18,26 @@ export async function linkNotes(access: Access, sourceId: string, targetId: stri
   assertCanWrite(access);
   if (sourceId === targetId) throw invalid("A note cannot link to itself");
   const [a, b] = await Promise.all([loadNote(access, sourceId), loadNote(access, targetId)]);
-  const insert = db()
-    .insert(links)
-    .select(sql`SELECT ${a.id}, ${b.id}, ${type}, 'explicit', 1, ${note}, ${Date.now()} WHERE ${guard ?? sql`1`}`);
+  if (guard) {
+    const held = await db().select({ id: notes.id }).from(notes).where(and(eq(notes.id, sourceId), guard)).get();
+    if (!held) return;
+  }
   const target = [links.sourceId, links.targetId, links.type];
-  await db().batch([
-    keepExisting ? insert.onConflictDoNothing({ target }) : insert.onConflictDoUpdate({ target, set: { provenance: "explicit", weight: 1, note } }),
-    eventStatement(access, a, "linked", { targetId: b.id, type }),
-  ]);
+  const existing = keepExisting
+    ? await db()
+        .select({ sourceId: links.sourceId })
+        .from(links)
+        .where(and(eq(links.sourceId, a.id), eq(links.targetId, b.id), eq(links.type, type)))
+        .get()
+    : undefined;
+  const insert = db().insert(links).values({ sourceId: a.id, targetId: b.id, type, provenance: "explicit", weight: 1, note, createdAt: Date.now() });
+  const write = keepExisting
+    ? insert.onConflictDoNothing({ target })
+    : insert.onConflictDoUpdate({ target, set: { provenance: "explicit", weight: 1, note } });
+  const statements = existing
+    ? [write]
+    : [write, db().insert(events).values(eventValues(access, a, "linked", { targetId: b.id, type }))];
+  await db().batch(statements as [(typeof statements)[number], ...typeof statements]);
 }
 
 /**
@@ -51,7 +63,10 @@ export async function linkMentionedNotes(access: Access, sourceId: string, conte
 export async function unlinkNotes(access: Access, sourceId: string, targetId: string, type?: LinkType, note?: string): Promise<number> {
   assertCanWrite(access);
   await Promise.all([loadNote(access, sourceId), loadNote(access, targetId)]);
-  const pair = sql`((${links.sourceId} = ${sourceId} AND ${links.targetId} = ${targetId}) OR (${links.sourceId} = ${targetId} AND ${links.targetId} = ${sourceId}))`;
+  const pair = or(
+    and(eq(links.sourceId, sourceId), eq(links.targetId, targetId)),
+    and(eq(links.sourceId, targetId), eq(links.targetId, sourceId)),
+  );
   const removed = await db()
     .delete(links)
     .where(and(pair, type ? eq(links.type, type) : undefined, note === undefined ? undefined : eq(links.note, note)))

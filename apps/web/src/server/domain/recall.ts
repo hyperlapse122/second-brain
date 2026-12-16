@@ -1,10 +1,9 @@
-import { and, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, inArray, isNull, or } from "drizzle-orm";
 import { embed, rerank } from "../ai/embed.ts";
 import { db } from "../db/client.ts";
 import { links, notes, type Note } from "../db/schema.ts";
 import type { Access } from "./access.ts";
-import { titleOrContentContains } from "./like.ts";
-import { compileNoteFilter, type NoteFilter } from "./notes.ts";
+import { compileNoteFilter, type CompiledFilter, type NoteFilter } from "./notes.ts";
 import { searchVectors } from "./vectors.ts";
 
 export interface RecallInput extends Omit<NoteFilter, "dueOnly"> {
@@ -33,36 +32,56 @@ function tokenize(query: string): string[] {
   return [...new Set(query.toLowerCase().split(/[\s,.;:!?()"'`[\]{}<>]+/u).filter(Boolean))].slice(0, 12);
 }
 
-/** FTS5 MATCH expression: each token quoted (so user text cannot inject syntax), joined with OR. */
-function ftsMatch(tokens: string[]): string | null {
-  const eligible = tokens.filter((t) => [...t].length >= TRIGRAM_MIN);
-  if (eligible.length === 0) return null;
-  return eligible.map((t) => `"${t.replace(/"/g, '""')}"`).join(" OR ");
+function countOccurrences(haystack: string, needle: string): number {
+  if (!needle) return 0;
+  let count = 0;
+  let from = 0;
+  for (;;) {
+    const index = haystack.indexOf(needle, from);
+    if (index === -1) return count;
+    count++;
+    from = index + needle.length;
+  }
 }
 
-async function keywordSearch(query: string, filter: SQL): Promise<string[]> {
+function keywordScore(row: { title: string; content: string; summary: string }, tokens: readonly string[]): number {
+  const title = row.title.toLowerCase();
+  const content = row.content.toLowerCase();
+  const summary = row.summary.toLowerCase();
+  return tokens.reduce(
+    (score, token) => score + 3 * countOccurrences(title, token) + 1.5 * countOccurrences(summary, token) + countOccurrences(content, token),
+    0,
+  );
+}
+
+async function keywordSearch(query: string, filter: CompiledFilter): Promise<string[]> {
   const tokens = tokenize(query);
-  const match = ftsMatch(tokens);
+  const rows = await db()
+    .select({ id: notes.id, title: notes.title, content: notes.content, summary: notes.summary, updatedAt: notes.updatedAt, tags: notes.tags })
+    .from(notes)
+    .where(filter.where)
+    .orderBy(desc(notes.updatedAt));
+  const eligible = filter.tag ? rows.filter((row) => row.tags.includes(filter.tag!)) : rows;
   const ids: string[] = [];
-  if (match) {
-    const rows = await db().all<{ id: string }>(
-      sql`SELECT ${notes.id} AS id FROM notes_fts JOIN ${notes} ON ${notes}.rowid = notes_fts.rowid
-          WHERE notes_fts MATCH ${match} AND ${filter}
-          ORDER BY bm25(notes_fts, 3.0, 1.0, 1.5) LIMIT ${CANDIDATES}`,
-    );
-    ids.push(...rows.map((r) => r.id));
+  const long = tokens.filter((t) => [...t].length >= TRIGRAM_MIN);
+  if (long.length > 0) {
+    const scored = eligible
+      .map((row) => ({ row, score: keywordScore(row, long) }))
+      .filter((entry) => entry.score > 0)
+      .sort((a, b) => b.score - a.score || b.row.updatedAt - a.row.updatedAt)
+      .slice(0, CANDIDATES);
+    ids.push(...scored.map((entry) => entry.row.id));
   }
-  // Trigrams cannot match one- or two-character terms (common in Korean); scan for those.
   const short = tokens.filter((t) => [...t].length < TRIGRAM_MIN);
   if (short.length > 0 && ids.length < CANDIDATES) {
-    const likes = short.map(titleOrContentContains);
-    const rows = await db()
-      .select({ id: notes.id })
-      .from(notes)
-      .where(and(filter, ...likes))
-      .orderBy(sql`${notes.updatedAt} DESC`)
-      .limit(CANDIDATES - ids.length);
-    for (const r of rows) if (!ids.includes(r.id)) ids.push(r.id);
+    const matched = eligible.filter((row) => {
+      const text = `${row.title.toLowerCase()}\n${row.content.toLowerCase()}\n${row.summary.toLowerCase()}`;
+      return short.every((token) => text.includes(token));
+    });
+    for (const row of matched) {
+      if (ids.length >= CANDIDATES) break;
+      if (!ids.includes(row.id)) ids.push(row.id);
+    }
   }
   return ids;
 }
@@ -86,7 +105,7 @@ export async function recall(access: Access, { query: rawQuery, limit: rawLimit,
 
   const [semantic, keyword] = await Promise.all([
     semanticSearch(query, filter.workspaceIds),
-    keywordSearch(query, filter.where),
+    keywordSearch(query, filter),
   ]);
   const fused = new Map<string, { rrf: number; matchedBy: Set<"semantic" | "keyword"> }>();
   const add = (ids: string[], source: "semantic" | "keyword") =>
@@ -100,10 +119,12 @@ export async function recall(access: Access, { query: rawQuery, limit: rawLimit,
   add(keyword, "keyword");
   if (fused.size === 0) return { hits: [], semantic: semantic !== null };
 
-  const candidates = await db()
-    .select()
-    .from(notes)
-    .where(and(inArray(notes.id, [...fused.keys()]), filter.where));
+  const candidates = (
+    await db()
+      .select()
+      .from(notes)
+      .where(and(inArray(notes.id, [...fused.keys()]), filter.where))
+  ).filter((note) => !filter.tag || note.tags.includes(filter.tag));
   const maxRrf = Math.max(...candidates.map((n) => fused.get(n.id)!.rrf), Number.EPSILON);
 
   let rerankScores = new Map<string, number>();

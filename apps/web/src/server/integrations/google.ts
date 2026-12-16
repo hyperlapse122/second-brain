@@ -23,14 +23,14 @@ import { IDS_PER_QUERY, MAX_ITEMS_PER_RUN, type Provider, type SyncContext, type
  * - the cursor is saved once per page, once at the start of a fresh import, once more when the `changes` phase hands
  *   over to its retries, and twice around each file read (`itemProgress`): 5 + 1 + 1 + 2 * 10 = 27;
  * - each page looks up the mirrored versions once, and an import page also marks its files seen once: 5 * 2 = 10;
- * - a read that writes a note costs `UPSERT` (14: the lookup, the workspace and container, the note, its event or
- *   history, the item row, the due-date marks, and the enrichment that follows): 10 * 14 = 140;
+ * - a read that writes a note costs `UPSERT` (15: the lookup, the workspace and container, the note, its event or
+ *   history, the item row, the due-date marks, and the enrichment that follows): 10 * 15 = 150;
  * - a removal costs `QUERIES.removed` (6), and a sweep also spends 2 on listing its candidates and marking the kept
  *   ones seen: 15 * 6 + 2 = 92;
  * - the retry of failed reads, which runs once at the end of a run in the `changes` phase, looks up the failed ones
  *   in one query and may need a second; the reads and removals it makes come out of the same caps as above: 2;
  * - one token refresh, rotated through `patchIntegrationSecret`: `QUERIES.secretRotation` (10).
- * That is 281 queries in the worst run, which an import that ends in its sweep can reach. Drive calls, folder
+ * That is 291 queries in the worst run, which an import that ends in its sweep can reach. Drive calls, folder
  * lookups, and the checks a sweep makes are HTTP and cost no D1 query: at most 1 token refresh, 1 start token, 5
  * listing pages, 5 lookups that place a selected folder in its shared drive, 10 reads, 100 folder lookups, the 15
  * candidate checks, and 10 lookups of failed files before their retry, which is under 150 subrequests.

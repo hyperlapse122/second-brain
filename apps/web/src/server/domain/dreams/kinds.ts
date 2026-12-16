@@ -1,9 +1,10 @@
-import { and, count, eq, isNull, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, eq, isNull, notInArray, type SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { DreamChange, DreamKind, Versions } from "../../../shared/dream.ts";
 import { UNTRUSTED_NOTE_SOURCES } from "../../../shared/enums.ts";
 import { db } from "../../db/client.ts";
 import { containers, notes, type Note } from "../../db/schema.ts";
+import { newId } from "../../lib/ids.ts";
 import type { Access } from "../access.ts";
 import { conflict, DomainError } from "../errors.ts";
 import { linkNotes, unlinkNotes } from "../links.ts";
@@ -35,7 +36,7 @@ export interface Claim {
  */
 export interface Release {
   holds: SQL;
-  forgetStatement(id: string): BatchItem<"sqlite">;
+  forgetStatement(id: string, writeToken: string): BatchItem<"sqlite">;
   forget(id: string): Promise<void>;
 }
 
@@ -62,26 +63,21 @@ async function linkDream(access: Access, newerId: string, olderId: string, claim
   await claim.stopIfLost();
 }
 
-export const holdingTags = (workspaceId: string, tags: readonly string[]) =>
-  and(
-    eq(notes.workspaceId, workspaceId),
-    isNull(notes.deletedAt),
-    notInArray(notes.source, [...UNTRUSTED_NOTE_SOURCES]),
-    sql`exists (select 1 from json_each(${notes.tags}) where value in (select value from json_each(${JSON.stringify(tags)})))`,
-  );
+const retaggable = (workspaceId: string) =>
+  and(eq(notes.workspaceId, workspaceId), isNull(notes.deletedAt), notInArray(notes.source, [...UNTRUSTED_NOTE_SOURCES]));
+
+const holdsAnyTag = (tags: readonly string[], wanted: readonly string[]) => tags.some((tag) => wanted.includes(tag));
 
 export async function countHolders(workspaceId: string, tags: readonly string[]): Promise<number> {
-  const row = await db().select({ n: count() }).from(notes).where(holdingTags(workspaceId, tags)).get();
-  return row?.n ?? 0;
+  const rows = await db().select({ tags: notes.tags }).from(notes).where(retaggable(workspaceId));
+  return rows.filter((row) => holdsAnyTag(row.tags, tags)).length;
 }
 
 /** One more than the cap, so a caller can tell the cap was exceeded. */
-const notesHoldingTags = (workspaceId: string, tags: readonly string[]): Promise<Note[]> =>
-  db()
-    .select()
-    .from(notes)
-    .where(holdingTags(workspaceId, tags))
-    .limit(MAX_RETAG_NOTES + 1);
+const notesHoldingTags = async (workspaceId: string, tags: readonly string[]): Promise<Note[]> => {
+  const rows = await db().select().from(notes).where(retaggable(workspaceId));
+  return rows.filter((row) => holdsAnyTag(row.tags, tags)).slice(0, MAX_RETAG_NOTES + 1);
+};
 
 const merge: DreamKindHandler<ChangeOf<"merge">> = {
   reads: (c) => [c.keepId, ...c.absorbIds],
@@ -151,28 +147,33 @@ const archive: DreamKindHandler<ChangeOf<"archive">> = {
   reads: (c) => [c.containerId],
   async apply(_access, _workspaceId, c, basis, claim) {
     const version = basis[c.containerId]!;
+    const writeToken = newId("w");
     const [archived] = await db().batch([
       db()
         .update(containers)
-        .set({ status: "archived", version: version + 1, updatedAt: Date.now() })
+        .set({ status: "archived", version: version + 1, writeToken, updatedAt: Date.now() })
         .where(and(eq(containers.id, c.containerId), eq(containers.version, version), eq(containers.status, "active"), claim.guard.holds))
         .returning({ id: containers.id }),
-      claim.guard.record!(c.containerId, version + 1),
+      claim.guard.record!(c.containerId, version + 1, writeToken),
     ]);
-    if (archived.length > 0) return true;
+    if (archived.length > 0) {
+      claim.guard.landed?.(c.containerId, version + 1);
+      return true;
+    }
     await claim.stopIfLost();
     return false;
   },
   async revert(_access, c, applied, release) {
     const version = applied[c.containerId];
     if (version === undefined) return;
+    const writeToken = newId("w");
     const [restored] = await db().batch([
       db()
         .update(containers)
-        .set({ status: "active", version: version + 1, updatedAt: Date.now() })
+        .set({ status: "active", version: version + 1, writeToken, updatedAt: Date.now() })
         .where(and(eq(containers.id, c.containerId), eq(containers.version, version), eq(containers.status, "archived"), release.holds))
         .returning({ id: containers.id }),
-      release.forgetStatement(c.containerId),
+      release.forgetStatement(c.containerId, writeToken),
     ]);
     if (restored.length === 0) throw conflict("The container changed, or this proposal is no longer being reverted, so it stopped.");
   },

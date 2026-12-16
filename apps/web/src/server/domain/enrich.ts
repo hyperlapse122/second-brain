@@ -1,5 +1,5 @@
 import { chat, maxIterations } from "@tanstack/ai";
-import { and, desc, eq, inArray, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, ne } from "drizzle-orm";
 import { z } from "zod";
 import { fastModel, hasLlm } from "../ai/llm.ts";
 import { db } from "../db/client.ts";
@@ -124,11 +124,9 @@ async function pendingProposals(note: Note): Promise<Array<{ kind: string; name:
         ne(notes.id, note.id),
         isNull(notes.containerId),
         isNull(notes.deletedAt),
-        sql`json_extract(${notes.suggestion}, '$.type') = 'new'`,
       ),
     )
-    .orderBy(desc(notes.updatedAt))
-    .limit(100);
+    .orderBy(desc(notes.updatedAt));
   const seen = new Map<string, { kind: string; name: string }>();
   const armed = trustOf(note) !== "untrusted";
   for (const { suggestion, source } of rows) {
@@ -241,14 +239,18 @@ async function inferLinks(note: Note, vector: number[]): Promise<void> {
       weight: h.score,
     }));
   if (rows.length === 0) return;
-  await db()
-    .insert(links)
-    .values(rows)
-    .onConflictDoUpdate({
-      target: [links.sourceId, links.targetId, links.type],
-      set: { weight: sql`excluded.weight` },
-      where: sql`${links.provenance} = 'inferred'`,
-    });
+  await db().batch([
+    db()
+      .delete(links)
+      .where(
+        and(
+          eq(links.sourceId, note.id),
+          eq(links.provenance, "inferred"),
+          inArray(links.targetId, rows.map((row) => row.targetId)),
+        ),
+      ),
+    db().insert(links).values(rows).onConflictDoNothing(),
+  ]);
 }
 
 export interface EnrichOptions {

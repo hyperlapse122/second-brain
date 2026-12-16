@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { integrations, workspaces, type Integration } from "../db/schema.ts";
 import { assertFullAccess, type Access } from "../domain/access.ts";
@@ -93,13 +93,14 @@ async function completeLogin(row: Integration, login: LoginProvider, code: strin
   const tokens = { refreshToken: issued.refresh_token, accessToken: issued.access_token, expiresAt: Date.now() + issued.expires_in * 1000, scope: issued.scope ?? login.scopeIfUnstated };
   await patchIntegrationSecret(row.id, () => serializeOAuthSecret({ tokens }));
   const previous = accountOf(row, login);
+  const current = await db().select({ config: integrations.config }).from(integrations).where(eq(integrations.id, row.id)).get();
   await db()
     .update(integrations)
     .set({
       // A paused row stays paused: signing in again is not the owner asking to resume.
       status: row.status === "paused" ? "paused" : "active",
       lastError: null,
-      config: sql`json_set(${integrations.config}, ${`$.${login.accountKey}`}, ${account}, '$.label', ${account})`,
+      config: { ...(current?.config ?? row.config), [login.accountKey]: account, label: account },
       // Another account has another inbox, chats, and files, so the old positions mean nothing.
       ...(previous && previous !== account ? { cursor: {} } : {}),
     })

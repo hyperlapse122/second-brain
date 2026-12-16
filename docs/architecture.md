@@ -280,9 +280,9 @@ Building a Second Brain method:
       (the queries spent when the loop began plus each admitted row's declared cost), so the enrichment a finished
       row still has in flight is never mistaken for free budget. A row that does not fit is skipped with a warning, a
       cheaper one after it may still run, and the skipped row stays first in the due list. A provider that cannot be
-      loaded is a failed run: it is stamped and its error written. Worst cases: Drive 281, iCal and Notion 201, IMAP
-      302 (including the MIP session a protected mail opens), Microsoft 365 715 (mail 302, chats 170, calendar 202,
-      a token refresh for the sync and one per part, and a cursor save); each note a run writes counts 6 more for its
+      loaded is a failed run: it is stamped and its error written. Worst cases: Drive 291, iCal and Notion 211, IMAP
+      312 (including the MIP session a protected mail opens), Microsoft 365 745 (mail 312, chats 180, calendar 212,
+      a token refresh for the sync and one per part, and a cursor save); each note a run writes counts 7 more for its
       enrichment. The items a run writes are capped, a note that is gone included, and the Teams day cap holds inside
       one chat: a chat cut short is listed in the Teams cursor's `cut`, which keeps it a candidate whatever its preview
       time says and keeps its mark through the `since` cleanup, until a run reads its last day. `query-cost.test.ts`
@@ -370,7 +370,7 @@ Client routes are code split automatically.
 
 | Binding | Product | Purpose |
 | --- | --- | --- |
-| `DB` | D1 | All relational data, plus the FTS5 trigram index |
+| `DB` | D1 | All relational data, queried through Drizzle ORM |
 | `VECTORIZE` | Vectorize | 1024-dimension cosine vectors from `@cf/baai/bge-m3`, with a `workspace_id` metadata index |
 | `AI` | Workers AI | Embeddings and reranking, Clef mail triage, `toMarkdown` for attachments |
 | `BROWSER` | Browser Run | `fetch_page` for ingest and Ask (Quick Actions `markdown`) |
@@ -394,7 +394,6 @@ notes(id, workspace_id → workspaces, container_id → containers NULL = inbox,
       summary, highlights JSON, due_at, done_at, pinned,
       enrich_state: pending|done|failed, enrich_attempts, vector_count,
       version, created_at, updated_at, deleted_at NULL = live)
-notes_fts(title, content, summary)  — FTS5 trigram, external content = notes, kept by triggers
 note_versions(id, note_id, version, title, content, tags, status, container_id, reason, actor, created_at)
 dream_proposals(id, workspace_id → workspaces, key, change JSON: merge|supersede|retag|archive|move, reason, basis JSON, applied JSON | NULL,
                 status: pending|applying|applied|reverting|dismissed|reverted|stale, created_at, resolved_at = decision or claim time) UNIQUE(workspace_id, key)
@@ -452,7 +451,7 @@ a new reminder when the due date moves. A caller can pass the version it last sa
 
 1. Embed the query.
 2. Query Vectorize with a `workspace_id $in` filter.
-3. Query FTS5 with bm25, in the same workspaces.
+3. Query the notes with Drizzle ORM for matching keyword tokens, in the same workspaces.
 4. Fuse the two lists with RRF.
 5. Load the rows and drop deleted or out-of-scope ones.
 6. Boost by status and recency, then optionally rerank with `bge-reranker-base`.
@@ -464,7 +463,7 @@ If Vectorize fails, the keyword arm still answers.
 | Path | Owns |
 | --- | --- |
 | `server.ts` | Worker entry: routes auth, MCP, REST, Start; `scheduled`; `email`; the `MipDecryptor` class |
-| `server/db/` | Drizzle schema and client. Migrations live in `apps/web/migrations` |
+| `server/db/` | Drizzle schema and client. Drizzle Kit generates `apps/web/migrations` |
 | `server/domain/` | Business logic. Every exported function takes `Access` first. No HTTP, no MCP. |
 | `server/views.ts` | JSON views of domain results, shared by MCP `structuredContent` and REST |
 | `shared/` | Dependency-free code for server and client: enums, Seoul time, the note and mention links a body or question holds |

@@ -67,13 +67,16 @@ the other way round.
 
 ## Checks
 
-From `apps/web`: `pnpm typecheck` (it generates the Worker types first), `pnpm test`, and `pnpm exec cf build`.
+From `apps/web`: `pnpm typecheck` (it generates the Worker types first), `pnpm test`, `pnpm db:check`, and `pnpm exec cf build`.
 
 ## Schema changes
 
-Generate a migration with `pnpm exec drizzle-kit generate` from `apps/web`. On a push to `main`, CI applies the
-migrations first and deploys the new Worker second. Between those steps the old Worker runs on the new schema, and
-Drizzle names every column it selects. A migration must therefore leave everything the deployed Worker reads in place.
+Database code, including schema definitions and queries, uses Drizzle ORM only; do not add raw SQL queries. Change the
+schema in `src/server/db/schema.ts` and generate a migration with `pnpm db:generate` (`drizzle-kit generate`) from
+`apps/web`; do not create or edit migration SQL by hand. `pnpm db:check` verifies the generated migrations match the
+schema. On a push to `main`, CI applies the migrations first and deploys the new Worker second. Between those steps the
+old Worker runs on the new schema, and Drizzle names every column it selects. A migration must therefore leave
+everything the deployed Worker reads in place.
 
 - **Add** columns and tables in the same release as the code that uses them.
 - **Remove or rename** a column or table in a later release, after the deployed Worker has stopped reading it.

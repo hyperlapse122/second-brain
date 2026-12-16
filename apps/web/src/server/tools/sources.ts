@@ -1,4 +1,4 @@
-import { asc, eq, sql } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import type { SourceVia } from "../../shared/enums.ts";
 import { db } from "../db/client.ts";
 import { noteSources } from "../db/schema.ts";
@@ -33,17 +33,18 @@ export interface NoteSourceSummary {
   fetchedAt: number;
 }
 
-export function listNoteSources(noteId: string): Promise<NoteSourceSummary[]> {
-  return db()
+export async function listNoteSources(noteId: string): Promise<NoteSourceSummary[]> {
+  const rows = await db()
     .select({
       ref: noteSources.ref,
       via: noteSources.via,
       url: noteSources.url,
       title: noteSources.title,
-      excerpt: sql<string>`substr(${noteSources.content}, 1, ${EXCERPT_CHARS})`,
+      content: noteSources.content,
       fetchedAt: noteSources.fetchedAt,
     })
     .from(noteSources)
     .where(eq(noteSources.noteId, noteId))
     .orderBy(asc(noteSources.fetchedAt));
+  return rows.map(({ content, ...row }) => ({ ...row, excerpt: content.slice(0, EXCERPT_CHARS) }));
 }

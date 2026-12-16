@@ -247,7 +247,7 @@ describe("m365", () => {
 
 describe("the declared worst cases", () => {
   it("add up as derived in query-cost.ts and the provider comments, MIP session and per-part token refreshes included", () => {
-    expect(MAIL_QUERIES).toBe(302);
-    expect({ google: google.maxQueries, ical: ical.maxQueries, notion: notion.maxQueries, imap: imap.maxQueries, m365: m365.maxQueries }).toEqual({ google: 281, ical: 201, notion: 201, imap: 302, m365: 715 });
+    expect(MAIL_QUERIES).toBe(312);
+    expect({ google: google.maxQueries, ical: ical.maxQueries, notion: notion.maxQueries, imap: imap.maxQueries, m365: m365.maxQueries }).toEqual({ google: 291, ical: 211, notion: 211, imap: 312, m365: 745 });
   });
 });

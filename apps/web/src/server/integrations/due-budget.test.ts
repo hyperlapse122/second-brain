@@ -14,7 +14,7 @@ vi.mock("./registry.ts", () => ({ loadProvider: async (name: string) => state.pr
 const { syncDueIntegrations } = await import("./service.ts");
 
 /** The worst Drive run (google.ts, `MAX_PAGES_PER_RUN`); the fake provider spends it as real queries. */
-const WORST_RUN = 281;
+const WORST_RUN = 291;
 /** The margin `syncDueIntegrations` keeps out of the budget. */
 const SAFETY_MARGIN = 30;
 

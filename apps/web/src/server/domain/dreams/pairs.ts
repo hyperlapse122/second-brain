@@ -1,6 +1,5 @@
 import { chat } from "@tanstack/ai";
-import { and, eq, gte, inArray, isNull, ne, notInArray, or, sql } from "drizzle-orm";
-import { alias } from "drizzle-orm/sqlite-core";
+import { and, eq, gte, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { isDreamInProgress, UNTRUSTED_NOTE_SOURCES } from "../../../shared/enums.ts";
 import { smartModel } from "../../ai/llm.ts";
@@ -18,13 +17,10 @@ export const MAX_JUDGMENTS = 10;
 const MAX_EXAMINED = 100;
 const NOTE_CHARS = 6_000;
 
-const lo = alias(notes, "lo");
-const hi = alias(notes, "hi");
-const lowId = sql<string>`min(${links.sourceId}, ${links.targetId})`;
-const highId = sql<string>`max(${links.sourceId}, ${links.targetId})`;
-
 /** What a judgment reads of a note. */
-type PairNote = Pick<Note, "id" | "version" | "workspaceId" | "createdAt" | "title" | "tags" | "content">;
+type PairNote = Pick<Note, "id" | "version" | "workspaceId" | "createdAt" | "title" | "tags" | "content"> & {
+  updatedAt: number;
+};
 
 /** A candidate pair, its notes ordered by id as `dream_pairs` stores them. */
 interface Candidate {
@@ -32,15 +28,18 @@ interface Candidate {
   high: PairNote;
 }
 
-const pairNote = (n: typeof lo | typeof hi) => ({
-  id: n.id,
-  version: n.version,
-  workspaceId: n.workspaceId,
-  createdAt: n.createdAt,
-  title: n.title,
-  tags: n.tags,
-  content: sql<string>`substr(${n.content}, 1, ${NOTE_CHARS})`,
+const pairNote = (row: Note): PairNote => ({
+  id: row.id,
+  version: row.version,
+  workspaceId: row.workspaceId,
+  createdAt: row.createdAt,
+  updatedAt: row.updatedAt,
+  title: row.title,
+  tags: row.tags,
+  content: row.content.slice(0, NOTE_CHARS),
 });
+
+const pairKeyOf = (a: string, b: string) => (a <= b ? `${a}\u0000${b}` : `${b}\u0000${a}`);
 
 /**
  * Pairs of live notes in one active workspace, neither a review nor other people's text, that inferred links strong enough to suggest they say the same thing connect,
@@ -48,35 +47,58 @@ const pairNote = (n: typeof lo | typeof hi) => ({
  * note changed since `dream_pairs` recorded it, is a candidate. They queue by the time they became one, a new pair by
  * its earliest link and a changed pair by its latest edit.
  */
-function candidatePairs(activeWorkspaces: ReadonlySet<string>): Promise<Candidate[]> {
-  const active = [...activeWorkspaces];
-  const pair = db()
-    .select({ low: lowId.as("pair_low"), high: highId.as("pair_high"), since: sql<number>`min(${links.createdAt})`.as("since") })
+async function candidatePairs(activeWorkspaces: ReadonlySet<string>): Promise<Candidate[]> {
+  if (activeWorkspaces.size === 0) return [];
+  const linkRows = await db()
+    .select({ sourceId: links.sourceId, targetId: links.targetId, createdAt: links.createdAt })
     .from(links)
-    .where(and(inArray(links.type, [...CANDIDATE_TYPES]), eq(links.provenance, "inferred"), gte(links.weight, MIN_WEIGHT)))
-    .groupBy(lowId, highId)
-    .as("p");
-  return db()
-    .select({ low: pairNote(lo), high: pairNote(hi) })
-    .from(pair)
-    .innerJoin(lo, eq(lo.id, pair.low))
-    .innerJoin(hi, eq(hi.id, pair.high))
-    .leftJoin(dreamPairs, and(eq(dreamPairs.lowId, pair.low), eq(dreamPairs.highId, pair.high)))
     .where(
       and(
-        isNull(lo.deletedAt),
-        isNull(hi.deletedAt),
-        inArray(lo.workspaceId, active),
-        eq(lo.workspaceId, hi.workspaceId),
-        ne(lo.kind, "review"),
-        ne(hi.kind, "review"),
-        notInArray(lo.source, [...UNTRUSTED_NOTE_SOURCES]),
-        notInArray(hi.source, [...UNTRUSTED_NOTE_SOURCES]),
-        or(isNull(dreamPairs.lowId), ne(dreamPairs.lowVersion, lo.version), ne(dreamPairs.highVersion, hi.version)),
+        inArray(links.type, [...CANDIDATE_TYPES]),
+        eq(links.provenance, "inferred"),
+        gte(links.weight, MIN_WEIGHT),
       ),
-    )
-    .orderBy(sql`case when ${dreamPairs.lowId} is null then ${pair.since} else max(${lo.updatedAt}, ${hi.updatedAt}) end`, sql`${pair.low}`, sql`${pair.high}`)
-    .limit(MAX_EXAMINED);
+    );
+  if (linkRows.length === 0) return [];
+
+  const pairs = new Map<string, { lowId: string; highId: string; since: number }>();
+  for (const link of linkRows) {
+    if (link.sourceId === link.targetId) continue;
+    const key = pairKeyOf(link.sourceId, link.targetId);
+    const [lowId, highId] = link.sourceId <= link.targetId ? [link.sourceId, link.targetId] : [link.targetId, link.sourceId];
+    const current = pairs.get(key);
+    if (!current || link.createdAt < current.since) pairs.set(key, { lowId, highId, since: link.createdAt });
+  }
+  if (pairs.size === 0) return [];
+
+  const ids = [...new Set([...pairs.values()].flatMap((pair) => [pair.lowId, pair.highId]))];
+  const noteRows: Note[] = [];
+  for (let index = 0; index < ids.length; index += 80) {
+    noteRows.push(...(await db().select().from(notes).where(inArray(notes.id, ids.slice(index, index + 80)))));
+  }
+  const noteById = new Map(noteRows.map((note) => [note.id, note]));
+  const recorded = new Map((await db().select().from(dreamPairs)).map((pair) => [pairKeyOf(pair.lowId, pair.highId), pair]));
+  const untrusted = new Set<string>(UNTRUSTED_NOTE_SOURCES);
+
+  const candidates: Array<{ low: PairNote; high: PairNote; queueAt: number; lowId: string; highId: string }> = [];
+  for (const pair of pairs.values()) {
+    const low = noteById.get(pair.lowId);
+    const high = noteById.get(pair.highId);
+    if (!low || !high || low.deletedAt !== null || high.deletedAt !== null) continue;
+    if (!activeWorkspaces.has(low.workspaceId) || low.workspaceId !== high.workspaceId) continue;
+    if (low.kind === "review" || high.kind === "review") continue;
+    if (untrusted.has(low.source) || untrusted.has(high.source)) continue;
+    const seen = recorded.get(pairKeyOf(pair.lowId, pair.highId));
+    if (seen && seen.lowVersion === low.version && seen.highVersion === high.version) continue;
+    const queueAt = seen ? Math.max(low.updatedAt, high.updatedAt) : pair.since;
+    candidates.push({ low: pairNote(low), high: pairNote(high), queueAt, lowId: pair.lowId, highId: pair.highId });
+  }
+  candidates.sort((a, b) =>
+    a.queueAt - b.queueAt ||
+    (a.lowId < b.lowId ? -1 : a.lowId > b.lowId ? 1 : 0) ||
+    (a.highId < b.highId ? -1 : a.highId > b.highId ? 1 : 0),
+  );
+  return candidates.slice(0, MAX_EXAMINED).map(({ low, high }) => ({ low, high }));
 }
 
 /** Records the versions the pair was looked at in, whatever came of it. */

@@ -1,10 +1,11 @@
-import { eq, like, sql } from "drizzle-orm";
+import { eq, like } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.ts";
 import { settings, workspaces } from "../db/schema.ts";
 import { assertFullAccess, resolveWorkspace, type Access } from "../domain/access.ts";
 import { invalid } from "../domain/errors.ts";
 import { resolveContainer } from "../domain/notes.ts";
+import { serialize } from "../lib/serialize.ts";
 
 /** One settings row per workspace, keyed `inbound_email:<workspaceId>`. Saving keeps each sender entry in one row. */
 const routeSchema = z.object({
@@ -22,6 +23,7 @@ export interface InboundSettingsInput {
 }
 
 const PREFIX = "inbound_email:";
+const inboundLocks = new Map<string, Promise<unknown>>();
 const assertManage = (access: Access) => assertFullAccess(access, "manage inbound email");
 
 /** Every workspace's route that allows at least one sender, archived workspaces included. */
@@ -59,24 +61,19 @@ export async function saveInboundSettings(access: Access, input: InboundSettings
 
   const key = PREFIX + workspace.id;
   const value = { allow, containerId: container?.id ?? null };
-  // One statement checks and writes, so two saves cannot both claim an entry for different workspaces.
-  const result = await db().run(sql`
-    INSERT INTO ${settings} (key, value, updated_at)
-    SELECT ${key}, ${JSON.stringify(value)}, ${Date.now()}
-    WHERE NOT EXISTS (
-      SELECT 1 FROM ${settings} AS other, json_each(other.value, '$.allow') AS entry
-      WHERE other.key LIKE 'inbound!_email:%' ESCAPE '!' AND other.key <> ${key}
-        AND entry.value IN (SELECT value FROM json_each(${JSON.stringify(allow)}))
-    )
-    ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`);
-  if (result.meta.changes === 0) throw await takenError(access, workspace.id, allow);
-  return { workspaceId: workspace.id, archived: workspace.status === "archived", ...value };
-}
-
-async function takenError(access: Access, workspaceId: string, allow: string[]) {
-  const owner = (await listInboundRoutes(access)).find((r) => r.workspaceId !== workspaceId && r.allow.some((a) => allow.includes(a)));
-  const entry = owner?.allow.find((a) => allow.includes(a));
-  if (!owner || !entry) return invalid("Another workspace claimed one of these senders; reload and try again");
-  const other = await db().select({ name: workspaces.name }).from(workspaces).where(eq(workspaces.id, owner.workspaceId)).get();
-  return invalid(`"${entry}" already sends mail to workspace "${other?.name ?? owner.workspaceId}"; remove it there first`);
+  return serialize(inboundLocks, "inbound-email", async () => {
+    const routes = await listInboundRoutes(access);
+    const owner = routes.find((r) => r.workspaceId !== workspace.id && r.allow.some((a) => allow.includes(a)));
+    if (owner) {
+      const entry = owner.allow.find((a) => allow.includes(a))!;
+      const other = await db().select({ name: workspaces.name }).from(workspaces).where(eq(workspaces.id, owner.workspaceId)).get();
+      throw invalid(`"${entry}" already sends mail to workspace "${other?.name ?? owner.workspaceId}"; remove it there first`);
+    }
+    const now = Date.now();
+    await db()
+      .insert(settings)
+      .values({ key, value, updatedAt: now })
+      .onConflictDoUpdate({ target: settings.key, set: { value, updatedAt: now } });
+    return { workspaceId: workspace.id, archived: workspace.status === "archived", ...value };
+  });
 }

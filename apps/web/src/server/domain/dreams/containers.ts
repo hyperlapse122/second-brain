@@ -1,7 +1,7 @@
-import { and, eq, isNull, lte, max, notExists, sql } from "drizzle-orm";
+import { and, eq, isNull, lte, max } from "drizzle-orm";
 import { db } from "../../db/client.ts";
 import { queriesLeft } from "../../db/query-budget.ts";
-import { containers, dreamProposals, inboxNote, notes } from "../../db/schema.ts";
+import { containers, inboxNote, notes } from "../../db/schema.ts";
 import { dreamKeys, insertDream, QUERY_RESERVE } from "./proposals.ts";
 
 const DAY = 86_400_000;
@@ -21,7 +21,8 @@ async function runArchives(workspaceId: string, now: number): Promise<number> {
       id: containers.id,
       version: containers.version,
       deadlineAt: containers.deadlineAt,
-      editedAt: sql<number>`max(${containers.updatedAt}, ${containers.createdAt})`,
+      createdAt: containers.createdAt,
+      updatedAt: containers.updatedAt,
       lastNoteAt: max(notes.updatedAt),
     })
     .from(containers)
@@ -35,8 +36,9 @@ async function runArchives(workspaceId: string, now: number): Promise<number> {
     if (queriesLeft() < QUERY_RESERVE) break;
     const key = `archive:${project.id}`;
     if (known.has(key)) continue;
+    const editedAt = Math.max(project.updatedAt, project.createdAt);
     const overdueDays = project.deadlineAt === null ? 0 : Math.floor((now - project.deadlineAt) / DAY);
-    const quietDays = Math.floor((now - Math.max(project.lastNoteAt ?? 0, project.editedAt)) / DAY);
+    const quietDays = Math.floor((now - Math.max(project.lastNoteAt ?? 0, editedAt)) / DAY);
     const reason =
       overdueDays > OVERDUE_DAYS
         ? `마감일이 ${overdueDays}일 지났어요. 보관하자고 제안해요.`
@@ -52,43 +54,44 @@ async function runArchives(workspaceId: string, now: number): Promise<number> {
 
 /** Proposes filing an inbox note into the existing container the classifier suggested, once it has waited INBOX_DAYS. At most MAX_MOVES a night, oldest first. Returns how many proposals it stored. */
 async function runMoves(workspaceId: string, now: number): Promise<number> {
-  const target = sql<string>`json_extract(${notes.suggestion}, '$.containerId')`;
-  const waiting = await db()
-    .select({ id: notes.id, version: notes.version, createdAt: notes.createdAt, containerId: containers.id, containerName: containers.name, containerVersion: containers.version })
+  const candidates = await db()
+    .select({ id: notes.id, version: notes.version, createdAt: notes.createdAt, suggestion: notes.suggestion })
     .from(notes)
-    .innerJoin(containers, and(eq(containers.id, target), eq(containers.workspaceId, notes.workspaceId), eq(containers.status, "active")))
-    .where(
-      and(
-        eq(notes.workspaceId, workspaceId),
-        isNull(notes.deletedAt),
-        inboxNote,
-        lte(notes.createdAt, now - INBOX_DAYS * DAY),
-        sql`json_extract(${notes.suggestion}, '$.type') = 'existing'`,
-        notExists(
-          db()
-            .select({ one: sql`1` })
-            .from(dreamProposals)
-            .where(
-              and(
-                eq(dreamProposals.workspaceId, workspaceId),
-                sql`${dreamProposals.key} = 'move:' || ${notes.id} || ':' || ${containers.id}`,
-                sql`${dreamProposals.status} <> 'stale'`,
-              ),
-            ),
-        ),
-      ),
-    )
-    .orderBy(notes.createdAt, notes.id)
-    .limit(MAX_MOVES);
+    .where(and(eq(notes.workspaceId, workspaceId), isNull(notes.deletedAt), inboxNote, lte(notes.createdAt, now - INBOX_DAYS * DAY)))
+    .orderBy(notes.createdAt, notes.id);
+  const suggestedIds = [
+    ...new Set(
+      candidates.flatMap((note) => (note.suggestion?.type === "existing" ? [note.suggestion.containerId] : [])),
+    ),
+  ];
+  if (suggestedIds.length === 0) return 0;
+  const [targets, known] = await Promise.all([
+    db()
+      .select({ id: containers.id, name: containers.name, version: containers.version })
+      .from(containers)
+      .where(and(eq(containers.workspaceId, workspaceId), eq(containers.status, "active"))),
+    dreamKeys(workspaceId),
+  ]);
+  const targetById = new Map(targets.map((target) => [target.id, target]));
+  const waiting = candidates
+    .flatMap((note) => {
+      if (note.suggestion?.type !== "existing") return [];
+      const container = targetById.get(note.suggestion.containerId);
+      if (!container) return [];
+      const key = `move:${note.id}:${container.id}`;
+      if (known.has(key)) return [];
+      return [{ note, container, key }];
+    })
+    .slice(0, MAX_MOVES);
   let created = 0;
-  for (const note of waiting) {
+  for (const { note, container, key } of waiting) {
     if (queriesLeft() < QUERY_RESERVE) break;
     const stored = await insertDream({
       workspaceId,
-      key: `move:${note.id}:${note.containerId}`,
-      change: { kind: "move", noteId: note.id, containerId: note.containerId },
-      reason: `분류 제안대로 「${note.containerName}」 컨테이너로 옮기자고 제안해요. 인박스에서 오래 기다렸어요.`,
-      basis: { [note.id]: note.version, [note.containerId]: note.containerVersion },
+      key,
+      change: { kind: "move", noteId: note.id, containerId: container.id },
+      reason: `분류 제안대로 「${container.name}」 컨테이너로 옮기자고 제안해요. 인박스에서 오래 기다렸어요.`,
+      basis: { [note.id]: note.version, [container.id]: container.version },
     });
     if (stored) created++;
   }

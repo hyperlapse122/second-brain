@@ -37,6 +37,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
         working-directory: .
       - run: pnpm typecheck
+      - run: pnpm db:check
       - run: pnpm test
       - run: pnpm exec cf build
 
