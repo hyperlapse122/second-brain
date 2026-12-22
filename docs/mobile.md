@@ -76,6 +76,12 @@ the app or its background task runs.
 
 A permanent failure, such as a file the server cannot read, stays under 보내기 대기 with 다시 시도 and 지우기.
 
+## Workaround to remove
+
+`apps/mobile/modules/ios-workarounds` fixes a React Native deadlock that froze the app while iPhone Duo unfolded: a
+search field leaves an observer behind that makes text measurement wait for the main thread. Delete the module once
+the React Native version in use includes [react-native#60891](https://github.com/react/react-native/pull/60891).
+
 ## Checks
 
 `pnpm --filter @h82/brain-mobile typecheck` and `pnpm --filter @h82/brain-mobile test`. CI runs both in the
