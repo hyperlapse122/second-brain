@@ -1,7 +1,7 @@
 import { apiError, noteDetail, workspaceList } from "@h82/brain-api";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { signedOAuthQuery } from "../../lib/auth-client.ts";
-import { workspaces } from "../db/schema.ts";
+import { notes, workspaces } from "../db/schema.ts";
 import { testDb } from "../db/test-sqlite.ts";
 
 const ORIGIN = "https://brain.example";
@@ -29,6 +29,7 @@ state.db = database.db;
 
 beforeAll(async () => {
   await database.db.insert(workspaces).values({ id: "ws_work", slug: "work", name: "Work" });
+  await database.db.insert(notes).values({ id: "n_kept", workspaceId: "ws_personal", content: "kept", suggestion: { type: "new", container: { kind: "area", name: "Home", description: "", outcome: "" } } });
 });
 
 interface SignIn {
@@ -113,10 +114,16 @@ describe("REST with an OAuth access token from the app's sign-in", () => {
   it("is read-only when the grant or the token's scope is", async () => {
     for (const signedIn of [await signIn({ write: false }), await signIn({ scope: "memory:read offline_access" })]) {
       expect(workspaceList.parse((await call(signedIn.token, "/workspaces")).body).canWrite).toBe(false);
-      const refused = await capture(signedIn.token, { content: "no" });
-      expect(refused.status).toBe(403);
-      expect(apiError.parse(refused.body).error.code).toBe("forbidden");
+      const writes = [capture(signedIn.token, { content: "no" })];
+      for (const action of ["resolve", "accept-suggestion", "move", "trash", "restore"]) {
+        writes.push(call(signedIn.token, `/notes/n_kept/${action}`, { method: "POST", body: JSON.stringify({ action: "done", container: null }) }));
+      }
+      for (const refused of await Promise.all(writes)) {
+        expect(refused.status).toBe(403);
+        expect(apiError.parse(refused.body).error.code).toBe("forbidden");
+      }
     }
+    expect(noteDetail.parse((await call((await signIn()).token, "/notes/n_kept")).body).note).toMatchObject({ container: null, done: null, trashed: false });
   });
 
   it("refuses a token without memory:read", async () => {

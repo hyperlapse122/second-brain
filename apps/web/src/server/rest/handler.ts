@@ -1,3 +1,4 @@
+import { moveRequest, resolveRequest } from "@h82/brain-api";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { NOTE_KINDS, NOTE_STATUSES } from "../db/schema.ts";
@@ -5,7 +6,8 @@ import { listAccessibleWorkspaces, type Access } from "../domain/access.ts";
 import { brief } from "../domain/brief.ts";
 import { requireIsoDate } from "../domain/dates.ts";
 import { DomainError, httpStatus, invalid, tooLarge } from "../domain/errors.ts";
-import { captureNote, getNoteDetail, pageNotes } from "../domain/notes.ts";
+import type { Note } from "../db/schema.ts";
+import { acceptSuggestion, captureNote, getNoteDetail, moveNote, pageNotes, restoreNote, transitionNote, trashNote } from "../domain/notes.ts";
 import { listContainers } from "../domain/organize.ts";
 import { recall } from "../domain/recall.ts";
 import { resolveToken, TOKEN_PREFIX } from "../domain/tokens.ts";
@@ -184,6 +186,22 @@ async function showBrief({ access, query }: Call): Promise<Response> {
   return json({ ok: true, ...(await briefView(await brief(access, query.get("workspace") ?? undefined))) });
 }
 
+type NoteAction = (access: Access, id: string, request: Request) => Promise<Note>;
+
+const NOTE_ACTIONS: Record<string, NoteAction> = {
+  resolve: async (access, id, request) => transitionNote(access, id, resolveRequest.parse(await readJson(request)).action),
+  "accept-suggestion": (access, id) => acceptSuggestion(access, id),
+  move: async (access, id, request) => moveNote(access, id, moveRequest.parse(await readJson(request))),
+  trash: (access, id) => trashNote(access, id),
+  restore: (access, id) => restoreNote(access, id),
+};
+
+async function changeNote({ request, access, args }: Call): Promise<Response> {
+  const note = await NOTE_ACTIONS[args[1]!]!(access, args[0]!, request);
+  const [row] = await noteRowViews([note]);
+  return json({ ok: true, note: row });
+}
+
 const ROUTES: Route[] = [
   ["POST", /^\/capture$/, captureText],
   ["GET", /^\/workspaces$/, listWorkspaces],
@@ -192,6 +210,7 @@ const ROUTES: Route[] = [
   ["GET", /^\/recall$/, searchNotes],
   ["GET", /^\/notes$/, listNotePage],
   ["GET", /^\/notes\/([^/]+)$/, showNote],
+  ["POST", new RegExp(`^/notes/([^/]+)/(${Object.keys(NOTE_ACTIONS).join("|")})$`), changeNote],
 ];
 
 async function route(request: Request, access: Access): Promise<Response> {

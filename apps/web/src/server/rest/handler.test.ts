@@ -1,4 +1,4 @@
-import { apiError, briefResult, containerList, noteDetail, notePage, recallResult, workspaceList } from "@h82/brain-api";
+import { apiError, briefResult, containerList, noteDetail, notePage, noteRow, recallResult, workspaceList } from "@h82/brain-api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
 import { containers, notes, workspaces } from "../db/schema.ts";
@@ -16,6 +16,7 @@ vi.mock("../domain/vectors.ts", () => ({ deleteNoteVectors: async () => {}, sear
 const { handleRest } = await import("./handler.ts");
 const { ownerAccess } = await import("../domain/access.ts");
 const { createToken } = await import("../domain/tokens.ts");
+const { noteHistory } = await import("../domain/history.ts");
 
 const owner = ownerAccess("web");
 let db: ReturnType<typeof testDb>["db"];
@@ -151,5 +152,85 @@ describe("GET /notes/:id, /brief, and /recall", () => {
     await refused(post("/nothing"), 405, "method_not_allowed");
     await refused(post("/brief"), 405, "method_not_allowed");
     await refused(call("/capture"), 405, "method_not_allowed");
+  });
+});
+
+/** What every route that changes a note answers. */
+async function changed(path: string, body?: unknown, as?: string) {
+  const { status, body: answer } = await post(path, body, as);
+  expect(status, JSON.stringify(answer)).toBe(200);
+  return noteRow.parse(answer.note);
+}
+
+const inbox = async () => (await read(notePage, "/notes?container=inbox")).notes;
+const events = async (noteId: string) => (await noteHistory(owner, noteId)).events.map((e) => e.action).sort();
+
+describe("POST /notes/:id/resolve", () => {
+  it("checks a task done and reopens it", async () => {
+    await seed("n_task", { kind: "task", dueAt: Date.now() - 1000 });
+
+    expect((await changed("/notes/n_task/resolve", { action: "done" })).done).not.toBeNull();
+    expect((await read(briefResult, "/brief")).overdue).toEqual([]);
+    expect((await changed("/notes/n_task/resolve", { action: "reopen" })).done).toBeNull();
+    await refused(post("/notes/n_task/resolve", { action: "deprecate" }), 400, "invalid");
+  });
+});
+
+describe("inbox triage", () => {
+  it("files a note into the container the classifier suggested", async () => {
+    await seedContainer("c_move", { name: "Move" });
+    await seed("n_note", { suggestion: { type: "existing", containerId: "c_move" } });
+    expect((await inbox())[0]!.suggested).toEqual({ id: "c_move", name: "Move" });
+
+    expect(await changed("/notes/n_note/accept-suggestion")).toMatchObject({ container: "Move", suggested: null });
+    expect(await inbox()).toEqual([]);
+    await refused(post("/notes/n_note/accept-suggestion"), 400, "invalid");
+  });
+
+  it("creates the suggested container when it does not exist yet", async () => {
+    await seed("n_note", { suggestion: { type: "new", container: { kind: "resource", name: "Recipes", description: "Food", outcome: "" } } });
+    expect((await inbox())[0]!.suggested).toEqual({ new: true, kind: "resource", name: "Recipes" });
+
+    expect(await changed("/notes/n_note/accept-suggestion")).toMatchObject({ container: "Recipes", suggested: null });
+    expect((await read(containerList, "/containers")).containers).toMatchObject([{ name: "Recipes", kind: "resource", noteCount: 1 }]);
+  });
+
+  it("moves a note to another container and workspace, and back to the inbox", async () => {
+    await seedContainer("c_move", { name: "Move" });
+    await seedContainer("c_work", { name: "Roadmap", workspaceId: "ws_work" });
+    await seed("n_note");
+
+    expect(await changed("/notes/n_note/move", { container: "c_move" })).toMatchObject({ workspace: "personal", container: "Move" });
+    expect(await changed("/notes/n_note/move", { workspace: "work", container: "c_work" })).toMatchObject({ workspace: "work", container: "Roadmap" });
+    expect(await changed("/notes/n_note/move", { container: null })).toMatchObject({ workspace: "work", container: null });
+    await refused(post("/notes/n_note/move", { container: "c_move" }), 404, "not_found");
+    await refused(post("/notes/n_note/move", {}), 400, "invalid");
+  });
+
+  it("trashes and restores a note, and a repeat changes nothing", async () => {
+    await seed("n_note");
+
+    for (let attempt = 0; attempt < 2; attempt++) await changed("/notes/n_note/trash");
+    expect(await inbox()).toEqual([]);
+    expect((await read(noteDetail, "/notes/n_note")).note.trashed).toBe(true);
+    for (let attempt = 0; attempt < 2; attempt++) await changed("/notes/n_note/restore");
+    expect((await inbox()).map((n) => n.id)).toEqual(["n_note"]);
+    expect(await events("n_note")).toEqual(["restored", "trashed"]);
+  });
+
+  it("refuses a note or a move target outside the token's workspaces", async () => {
+    await seedContainer("c_work", { name: "Roadmap", workspaceId: "ws_work" });
+    await seed("n_private", { suggestion: { type: "new", container: { kind: "area", name: "Home", description: "", outcome: "" } } });
+    await seed("n_work", { workspaceId: "ws_work" });
+
+    for (const action of ["accept-suggestion", "trash", "restore"]) await refused(post(`/notes/n_private/${action}`, undefined, workToken), 403, "forbidden");
+    await refused(post("/notes/n_private/resolve", { action: "done" }, workToken), 403, "forbidden");
+    await refused(post("/notes/n_private/move", { workspace: "work", container: null }, workToken), 403, "forbidden");
+    await refused(post("/notes/n_work/move", { workspace: "personal", container: null }, workToken), 403, "forbidden");
+    expect((await inbox()).map((n) => [n.id, n.workspace]).sort()).toEqual([
+      ["n_private", "personal"],
+      ["n_work", "work"],
+    ]);
+    expect((await read(containerList, "/containers")).containers.map((c) => c.name)).toEqual(["Roadmap"]);
   });
 });
