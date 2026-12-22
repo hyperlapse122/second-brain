@@ -1,18 +1,16 @@
 import { captureOnce, fileCaptureMeta, MAX_CAPTURE_FILE_BYTES, moveRequest, resolveRequest, type CaptureOnce, type FileCaptureMeta } from "@h82/brain-api";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
-import { NOTE_KINDS, NOTE_STATUSES } from "../db/schema.ts";
+import { NOTE_KINDS, NOTE_STATUSES, type Note } from "../db/schema.ts";
 import { listAccessibleWorkspaces, type Access } from "../domain/access.ts";
 import { brief } from "../domain/brief.ts";
 import { requireIsoDate } from "../domain/dates.ts";
-import { captureFile } from "../domain/file-capture.ts";
 import { DomainError, httpStatus, invalid, tooLarge } from "../domain/errors.ts";
-import type { Note } from "../db/schema.ts";
+import { captureFile } from "../domain/file-capture.ts";
 import { acceptSuggestion, captureNoteOnce, getNoteDetail, moveNote, pageNotes, restoreNote, transitionNote, trashNote } from "../domain/notes.ts";
 import { listContainers } from "../domain/organize.ts";
 import { recall } from "../domain/recall.ts";
 import { resolveToken, TOKEN_PREFIX } from "../domain/tokens.ts";
-import { readCapped } from "../lib/read-capped.ts";
 import { briefView, iso, noteDetailView, noteRowViews, recallHitViews } from "../views.ts";
 
 const MAX_BODY_BYTES = 512 * 1024;
@@ -87,7 +85,12 @@ async function authenticate(request: Request): Promise<Access | Response> {
 
 export async function handleRest(request: Request): Promise<Response> {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
+  const response = await answer(request);
+  await discardBody(request);
+  return response;
+}
 
+async function answer(request: Request): Promise<Response> {
   try {
     const access = await authenticate(request);
     return access instanceof Response ? access : await route(request, access);
@@ -123,8 +126,29 @@ async function readJson(request: Request): Promise<unknown> {
   return parseJson(text, "Body");
 }
 
+/** The body, or null when it is over `max`. An oversized one is still read to its end, for the reason `discardBody` gives. */
+async function readUpTo(request: Request, max: number): Promise<ArrayBuffer | null> {
+  const declaredOver = Number(request.headers.get("content-length")) > max;
+  let size = 0;
+  const kept = request.body?.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        size += chunk.byteLength;
+        if (!declaredOver && size <= max) controller.enqueue(chunk);
+      },
+    }),
+  );
+  const bytes = await new Response(kept).arrayBuffer();
+  return declaredOver || size > max ? null : bytes;
+}
+
+/** A client still sending when the answer arrives can see a broken connection in place of the status, a 401 included. */
+async function discardBody(request: Request): Promise<void> {
+  if (request.body && !request.bodyUsed) await request.body.pipeTo(new WritableStream()).catch(() => {});
+}
+
 async function readUpload(request: Request): Promise<{ file: File; meta: FileCaptureMeta }> {
-  const bytes = await readCapped(new Response(request.body, { headers: request.headers }), MAX_UPLOAD_BYTES);
+  const bytes = await readUpTo(request, MAX_UPLOAD_BYTES);
   if (!bytes) throw tooLarge("Body is too large");
   let form: FormData;
   try {

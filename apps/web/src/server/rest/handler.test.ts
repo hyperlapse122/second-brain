@@ -394,6 +394,28 @@ describe("POST /capture/file", () => {
     expect((await uploaded(undefined, [big(MAX_CAPTURE_FILE_BYTES)])).status).toBe(201);
   });
 
+  it("reads a refused upload to its end, so the client gets the status and not a broken connection", async () => {
+    for (const [status, as, chunks] of [
+      [401, "sb_expired", 3],
+      [413, token, 12],
+    ] as const) {
+      let sent = 0;
+      let finished = false;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (sent++ < chunks) controller.enqueue(new Uint8Array(1_000_000));
+          else {
+            finished = true;
+            controller.close();
+          }
+        },
+      });
+      const init = { method: "POST", body, duplex: "half", as, headers: { "Content-Type": "multipart/form-data; boundary=b" } };
+      expect((await call("/capture/file", init as RequestInit)).status).toBe(status);
+      expect(finished, `status ${status}`).toBe(true);
+    }
+  });
+
   it("refuses anything but one file beside a meta object", async () => {
     await refused(upload({}, []), 400, "invalid");
     await refused(upload({}, [file(), file()]), 400, "invalid");
