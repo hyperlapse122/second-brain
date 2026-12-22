@@ -47,8 +47,12 @@ connection. The app registers itself as an OAuth client named after the platform
 dashboard like any other connection. Only `https` addresses work, except `localhost` and `10.0.2.2` in a
 development build.
 
-Tokens are kept in the Keychain or the Android Keystore. Notes read once stay on the device for 7 days, so they
-open offline; signing out deletes them. Android backups and device transfer are turned off.
+Tokens are kept in the Keychain or the Android Keystore of this device only: a new phone signs in again. Notes read
+once stay on the device for 7 days, so they open offline; signing out, or into another server, deletes them. Android
+backups and device transfer are turned off.
+
+If the app is suspended before the answer to a token refresh arrives and runs again more than five minutes later, the
+server takes its next refresh for a stolen token and you have to sign in again.
 
 ## Sharing into the app
 
@@ -60,9 +64,12 @@ settings, without a form to fill in, and you stay in the app you were in. Tidy i
 - A file may be 10 MB at most, and one share 10 files or images.
 - Photos are sent as JPEG, at most 2048 pixels on the long side.
 - The server keeps the text it reads out of a file, not the file.
-- Signed out, the item is kept on the device and sent after you sign in.
+- Signed out, the item is kept on the device and sent to the server you sign in to next.
+- When the chosen workspace is archived or deleted, settings show it as 사용할 수 없음 and shares go to the default
+  workspace.
 
-An item is written to the device before anything is sent, and sending it twice makes one note.
+An item is written to the device before anything is sent, and sending it twice makes one note. It is sent only to the
+server you were signed in to when you shared it.
 
 On iOS the share extension sends with the app's current access token and never renews it. When the token has
 expired, or there is no network, the item waits until the app runs again: when you open it, or when iOS runs its
@@ -72,9 +79,21 @@ The extension hands the system at most 10 MB of files from one share, because th
 files at once. The app sends the rest, one at a time, the next time it runs.
 
 On Android the app sends in the background right after saving. Without a network the item waits for the next time
-the app or its background task runs.
+the app or its background task runs. You can leave the share screen while a slow file is still being copied. Android
+stops that copy about a minute after you left, and 보내기 대기 then says so.
 
-A permanent failure, such as a file the server cannot read, stays under 보내기 대기 with 다시 시도 and 지우기.
+## What waits on the device
+
+보내기 대기, on the 오늘 tab and in settings, lists everything recorded on this device that the server does not have
+yet. Open an item to read it, copy its text, send it now, or delete it. The sign-in screen lists the same items.
+
+- An item for another server names that server and waits until you sign in there.
+- Without a network the app tries again within minutes, and whenever you open it.
+- When the server answers that it cannot take an item now, the app waits longer each time, from a minute to eight
+  hours. After ten such answers, more than a day later, the item stops and waits for 다시 시도.
+- A permanent failure, such as a file the server cannot read, stops at once. When the server refuses the item's
+  workspace, you can send it to the default workspace instead.
+- A share that could not be saved whole or taken into the app is listed too. The app tries again each time it opens.
 
 ## Workarounds to remove
 
