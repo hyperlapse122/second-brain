@@ -30,9 +30,9 @@ class ShareReceiverActivity : Activity() {
     main.postDelayed(::showProgress, PROGRESS_AFTER_MS)
   }
 
-  override fun onStop() {
-    super.onStop()
-    // The owner went elsewhere, where a result shown here is not seen. The service reports it instead.
+  override fun onPause() {
+    super.onPause()
+    // The owner is going elsewhere, where a result shown here is not seen. The service reports it instead.
     if (stopWatching != null) finish()
   }
 
