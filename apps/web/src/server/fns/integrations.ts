@@ -16,7 +16,7 @@ export const createIntegrationFn = createServerFn({ method: "POST" })
       name: z.string().trim().max(80),
       workspace: z.string().min(1),
       container: z.string().nullable().optional(),
-      // Empty for a source that signs in through OAuth (Microsoft 365, Google).
+      // Empty for a source that signs in through OAuth (Microsoft 365, Google, GitHub).
       secret: z.string().max(4000).default(""),
       config: z.record(z.string(), z.unknown()).default({}),
     }),

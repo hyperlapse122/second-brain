@@ -16,3 +16,7 @@ owner_email       = "you@example.com"
 # google_client_secret       = "GOCSPX-..."
 # google_agent_client_id     = "...apps.googleusercontent.com"
 # google_agent_client_secret = "GOCSPX-..."
+
+# GitHub App for the GitHub sync (see README, "GitHub App"). Prefer a gitignored github.auto.tfvars.
+# github_app_client_id     = "Iv23..."
+# github_app_client_secret = "..."

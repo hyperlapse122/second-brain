@@ -10,6 +10,7 @@ import type { SettingsKey } from "@/server/integrations/settings-table";
 import { needsSignin } from "@/shared/enums";
 import { ChatSettings } from "./chat-settings";
 import { DriveSettings } from "./drive-settings";
+import { GithubSettings } from "./github-settings";
 import { MailSettings } from "./mail-settings";
 import { PROVIDERS } from "./providers";
 
@@ -19,6 +20,7 @@ type Item = Awaited<ReturnType<typeof listIntegrationsFn>>[number];
 const PANELS: { [K in SettingsKey]: (item: Item, value: NonNullable<Item[K]>) => ReactNode } = {
   mail: (item, mail) => <MailSettings item={{ id: item.id, name: item.name, mail }} />,
   drive: (item, drive) => <DriveSettings item={{ id: item.id, drive }} />,
+  github: (item, github) => <GithubSettings item={{ id: item.id, github }} />,
   chat: (item, chat) => <ChatSettings item={{ id: item.id, name: item.name, chat }} />,
 };
 

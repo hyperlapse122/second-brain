@@ -4,6 +4,9 @@ import { toBase64Url } from "../lib/crypto.ts";
 import type { PatchSecret } from "./secret.ts";
 import { timeoutSignal } from "./types.ts";
 
+/** Names this app to a provider. GitHub refuses a request without one, and a Worker sends none by itself. */
+export const USER_AGENT = "second-brain";
+
 /** Thrown when the owner has to sign in again: no login yet, or the provider refused to refresh it. */
 export class SigninRequiredError extends Error {
   constructor(message: string) {
@@ -63,7 +66,8 @@ export interface TokenEndpoint {
 export async function postTokenForm(endpoint: TokenEndpoint, form: Record<string, string>, fetchImpl: typeof fetch = fetch): Promise<TokenResponse> {
   const response = await fetchImpl(endpoint.url, {
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
+    // GitHub answers a token request with a form unless JSON is asked for.
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json", "user-agent": USER_AGENT },
     body: new URLSearchParams(form),
     signal: AbortSignal.timeout(20_000),
   }).catch((error: unknown) => {
@@ -155,7 +159,7 @@ export interface LoginProvider {
   /** Names the provider in messages: "Google". */
   name: string;
   /** The `config` key that holds the signed-in account. */
-  accountKey: "upn" | "email";
+  accountKey: "upn" | "email" | "login";
   /** What the tokens' `scope` stands for when the token endpoint's reply omits it. */
   scopeIfUnstated: string;
   authorizeUrl(input: { row: Integration; redirectUri: string; state: string; challenge: string; loginHint?: string }): string;
@@ -169,7 +173,7 @@ export interface LoginProvider {
 
 /** Reads the signed-in account's profile with a fresh access token. */
 export async function readProfile<T>(url: string, accessToken: string): Promise<T> {
-  const response = await fetch(url, { headers: { authorization: `Bearer ${accessToken}` }, signal: timeoutSignal() });
+  const response = await fetch(url, { headers: { authorization: `Bearer ${accessToken}`, "user-agent": USER_AGENT }, signal: timeoutSignal() });
   if (!response.ok) throw new Error(`Reading the signed-in account failed (${response.status})`);
   return (await response.json()) as T;
 }

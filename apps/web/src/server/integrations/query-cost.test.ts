@@ -13,7 +13,7 @@ import { MAX_ITEMS_PER_RUN, type Provider, type SyncContext } from "./types.ts";
  * enrichment lands after the run, so it is added from the outcome; `domain/enrich-cost.test.ts` holds its cost.
  */
 const state = vi.hoisted(() => ({ db: undefined as unknown, server: undefined as undefined | ((command: string) => unknown) }));
-vi.mock("cloudflare:workers", () => ({ env: { ENCRYPTION_KEY: "k" }, waitUntil: () => undefined }));
+vi.mock("cloudflare:workers", () => ({ env: { ENCRYPTION_KEY: "k", GH_APP_CLIENT_ID: "cid", GH_APP_CLIENT_SECRET: "cs" }, waitUntil: () => undefined }));
 vi.mock("cloudflare:sockets", () => ({
   connect: () => ({ readable: { getReader: () => ({ read: async () => ({ done: true }) }) }, writable: { getWriter: () => ({ write: async () => undefined }) }, opened: Promise.resolve(), close: async () => undefined }),
 }));
@@ -43,6 +43,7 @@ const { provider: ical } = await import("./ical.ts");
 const { provider: imap } = await import("./imap.ts");
 const { provider: m365 } = await import("./m365.ts");
 const { provider: google } = await import("./google.ts");
+const { provider: github } = await import("./github.ts");
 const { Mirror } = await import("./mirror.ts");
 
 const NOW = Date.parse("2026-12-10T00:00:00Z");
@@ -245,9 +246,36 @@ describe("m365", () => {
   });
 });
 
+describe("github", () => {
+  it("a run that reads every page, updates ten notes, and finds ten items gone stays within maxQueries", async () => {
+    const { integration, mirror } = await row("github");
+    const updatedAt = (i: number) => new Date(NOW - 5 * DAY + i * 1000).toISOString().replace(".000", "");
+    const issue = (i: number) => ({ __typename: "Issue", id: `I${i}`, number: i, title: "t", url: "https://github.com/o/r/issues/1", body: "b", createdAt: updatedAt(0), updatedAt: updatedAt(i), author: { __typename: "User", login: "a" }, repository: { id: "R", nameWithOwner: "o/r" }, labels: { nodes: [] }, assignees: { nodes: [] }, issueState: "OPEN", issueReason: null, comments: { nodes: [] } });
+    const bots = (i: number) => ({ ...issue(i), author: { __typename: "Bot", login: "b" } });
+    await seed(mirror, [...Array.from({ length: 10 }, (_, i) => ({ externalId: `gone-${i}`, locator: { repo: "R" } })), ...Array.from({ length: 10 }, (_, i) => ({ externalId: `I${75 + i}`, locator: { repo: "R" } }))]);
+    let page = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: unknown, init?: RequestInit) => {
+        const { variables } = JSON.parse(String(init?.body)) as { variables: { query?: string; repos?: string[] } };
+        if (!variables.query) return Response.json({ data: { items: [], repos: variables.repos!.map((id) => ({ id })) } });
+        const from = 25 * page++;
+        return Response.json({ data: { search: { pageInfo: { hasNextPage: true, endCursor: "c" }, nodes: Array.from({ length: 25 }, (_, i) => (from < 75 ? bots(from + i) : issue(from + i))) } } });
+      }),
+    );
+    const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: NOW + 365 * DAY, scope: "" } });
+
+    const { outcome, spent } = await worst(github, { integration, secret, config: {}, cursor: {}, mirror });
+
+    expect(page).toBe(4);
+    expect(outcome).toMatchObject({ updated: MAX_ITEMS_PER_RUN, removed: 10 });
+    expect(spent).toBeLessThanOrEqual(github.maxQueries);
+  });
+});
+
 describe("the declared worst cases", () => {
   it("add up as derived in query-cost.ts and the provider comments, MIP session and per-part token refreshes included", () => {
     expect(MAIL_QUERIES).toBe(312);
-    expect({ google: google.maxQueries, ical: ical.maxQueries, notion: notion.maxQueries, imap: imap.maxQueries, m365: m365.maxQueries }).toEqual({ google: 291, ical: 211, notion: 211, imap: 312, m365: 745 });
+    expect({ github: github.maxQueries, google: google.maxQueries, ical: ical.maxQueries, notion: notion.maxQueries, imap: imap.maxQueries, m365: m365.maxQueries }).toEqual({ github: 240, google: 291, ical: 211, notion: 211, imap: 312, m365: 745 });
   });
 });

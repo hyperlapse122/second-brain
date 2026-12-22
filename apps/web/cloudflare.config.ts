@@ -44,6 +44,8 @@ export default defineConfig({
       GOOGLE_CLIENT_SECRET: bindings.secret(),
       GOOGLE_AGENT_CLIENT_ID: bindings.secret(),
       GOOGLE_AGENT_CLIENT_SECRET: bindings.secret(),
+      GH_APP_CLIENT_ID: bindings.secret(),
+      GH_APP_CLIENT_SECRET: bindings.secret(),
     },
     exports: {
       MipDecryptor: exports.durableObject({ storage: "sqlite", container: mip }),

@@ -64,6 +64,8 @@ jobs:
           GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
           GOOGLE_AGENT_CLIENT_ID: ${{ secrets.GOOGLE_AGENT_CLIENT_ID }}
           GOOGLE_AGENT_CLIENT_SECRET: ${{ secrets.GOOGLE_AGENT_CLIENT_SECRET }}
+          GH_APP_CLIENT_ID: ${{ secrets.GH_APP_CLIENT_ID }}
+          GH_APP_CLIENT_SECRET: ${{ secrets.GH_APP_CLIENT_SECRET }}
         run: |
           umask 077
           secrets_file="$RUNNER_TEMP/worker-secrets.json"
@@ -73,5 +75,6 @@ jobs:
                   VAPID_PRIVATE_KEY: env.VAPID_PRIVATE_KEY,
                   GOOGLE_CLIENT_ID: env.GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET: env.GOOGLE_CLIENT_SECRET,
                   GOOGLE_AGENT_CLIENT_ID: env.GOOGLE_AGENT_CLIENT_ID,
-                  GOOGLE_AGENT_CLIENT_SECRET: env.GOOGLE_AGENT_CLIENT_SECRET}' > "$secrets_file"
+                  GOOGLE_AGENT_CLIENT_SECRET: env.GOOGLE_AGENT_CLIENT_SECRET,
+                  GH_APP_CLIENT_ID: env.GH_APP_CLIENT_ID, GH_APP_CLIENT_SECRET: env.GH_APP_CLIENT_SECRET}' > "$secrets_file"
           pnpm exec cf deploy --prebuilt --secrets-file "$secrets_file" --message "$GITHUB_SHA"
