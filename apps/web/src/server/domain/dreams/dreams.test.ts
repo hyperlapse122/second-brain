@@ -42,6 +42,7 @@ const { listDreams, resolveDream } = await import("./proposals.ts");
 const { undoNote } = await import("../history.ts");
 const { brief } = await import("../brief.ts");
 const { updateContainer } = await import("../organize.ts");
+const { linkNotes } = await import("../links.ts");
 const { MAX_RETAG_NOTES } = await import("./kinds.ts");
 
 const owner = ownerAccess("web");
@@ -66,6 +67,15 @@ const addLink = (sourceId: string, targetId: string, over: Partial<typeof links.
 
 const noteOf = (id: string) => db().select().from(notes).where(eq(notes.id, id)).get() as Promise<Note>;
 const proposals = () => db().select().from(dreamProposals);
+
+/** A retag waiting for the owner, as one whose automatic apply failed is. */
+async function waitingRetag(from: string[], to: string, over: Partial<typeof dreamProposals.$inferInsert> = {}) {
+  const [row] = await db()
+    .insert(dreamProposals)
+    .values({ id: `dr_${from.join("_")}`, workspaceId: "ws_1", key: `retag:${from.join(",")}|${to}`, change: { kind: "retag", from, to }, reason: "", ...over })
+    .returning();
+  return row!;
+}
 
 const distinct = { verdict: "distinct", newer: null, reason: "다른 이야기예요", merged: null } as const;
 const duplicate = { verdict: "duplicate", newer: null, reason: "같은 내용이에요", merged: { title: "합친 노트", content: "합친 내용", tags: ["Merged", "x"] } } as const;
@@ -174,7 +184,7 @@ describe("pair candidates", () => {
     await chain(3);
     vi.mocked(chat).mockResolvedValue(duplicate);
 
-    expect(await runDreams()).toEqual({ created: 1, judged: 1, failed: 0, more: false });
+    expect(await runDreams()).toEqual({ created: 1, applied: 0, judged: 1, failed: 0, more: false });
     expect((await proposals())[0]!.key).toBe("pair:n1:n2");
     expect((await runDreams()).judged).toBe(0);
 
@@ -336,12 +346,12 @@ describe("a round someone asked for", () => {
   const touched = async () => [...new Set((await proposals()).map((p) => p.workspaceId))].sort();
 
   it("looks only in the workspace asked for", async () => {
-    expect(await runDreamRound(owner, "v")).toEqual({ created: 2, judged: 1, failed: 0, more: false });
+    expect(await runDreamRound(owner, "v")).toEqual({ created: 1, applied: 1, judged: 1, failed: 0, more: false });
     expect(await touched()).toEqual(["ws_2"]);
   });
 
   it("looks in every active workspace when none is named", async () => {
-    expect((await runDreamRound(owner)).created).toBe(4);
+    expect(await runDreamRound(owner)).toMatchObject({ created: 2, applied: 2 });
     expect(await touched()).toEqual(["ws_1", "ws_2"]);
   });
 
@@ -442,21 +452,39 @@ describe("retag", () => {
   const tagged = async (tags: string[][]) => {
     for (const [i, t] of tags.entries()) await addNote(`t${i}`, { tags: t });
   };
+  const tags = async () => (await db().select({ tags: notes.tags }).from(notes).orderBy(notes.createdAt, notes.id)).flatMap((n) => n.tags);
+  const spellings = async () => [...new Set(await tags())].sort();
+  const only = async () => {
+    const rows = await proposals();
+    expect(rows).toHaveLength(1);
+    return rows[0]!;
+  };
 
-  it("proposes the most used spelling, ties going to the shortest", async () => {
+  it("unifies to the most used spelling without approval, ties going to the shortest, and keeps the record", async () => {
     await tagged([["meeting-notes"], ["meeting_notes"], ["meeting_notes"], ["meetingnotes"], ["ab-c"], ["abc"], ["a_bc"]]);
 
-    expect(await runDreams()).toMatchObject({ created: 2 });
-    const changes = (await proposals()).map((p) => p.change);
-    expect(changes).toContainEqual({ kind: "retag", from: ["meeting-notes", "meetingnotes"], to: "meeting_notes" });
-    expect(changes).toContainEqual({ kind: "retag", from: ["a_bc", "ab-c"], to: "abc" });
+    expect(await runDreams()).toMatchObject({ created: 0, applied: 2 });
+    expect(await spellings()).toEqual(["abc", "meeting_notes"]);
+    const rows = await proposals();
+    expect(rows.map((p) => p.status)).toEqual(["applied", "applied"]);
+    expect(rows.map((p) => p.change)).toContainEqual({ kind: "retag", from: ["meeting-notes", "meetingnotes"], to: "meeting_notes" });
+    expect(await runDreams()).toMatchObject({ created: 0, applied: 0 });
+  });
+
+  it("writes as the client that asked for the round, and is refused for a read-only one", async () => {
+    await tagged([["x-y"], ["xy"], ["xy"]]);
+    await expect(runDreamRound({ ...owner, canWrite: false })).rejects.toThrow("read-only");
+    expect(await spellings()).toEqual(["x-y", "xy"]);
+
+    expect(await runDreamRound(ownerAccess("mcp", "agent"))).toMatchObject({ applied: 1 });
+    expect((await db().select().from(events).where(eq(events.noteId, "t0"))).map((e) => e.actor)).toEqual(["mcp:agent"]);
   });
 
   it("leaves unique spellings and trashed notes alone", async () => {
     await tagged([["alpha"], ["beta"], ["gamma"]]);
     await addNote("gone", { tags: ["al-pha"], deletedAt: 1 });
 
-    expect(await runDreams()).toMatchObject({ created: 0, judged: 0 });
+    expect(await runDreams()).toMatchObject({ created: 0, applied: 0, judged: 0 });
   });
 
   it("leaves out notes a sync owns, which reset their tags", async () => {
@@ -464,50 +492,151 @@ describe("retag", () => {
     await addNote("m2", { tags: ["ab"], source: "m365" });
     await addNote("m3", { tags: ["ab"] });
 
-    expect(await runDreams()).toMatchObject({ created: 0, judged: 0 });
+    expect(await runDreams()).toMatchObject({ created: 0, applied: 0 });
   });
 
-  it("proposes a spelling again after its proposal went stale", async () => {
+  it("keeps the spelling it chose before when another becomes the most used", async () => {
+    await tagged([["even g2"], ["even g2"], ["even-g2"]]);
+    await runDreams();
+    expect(await spellings()).toEqual(["even g2"]);
+
+    for (let i = 10; i < 16; i++) await addNote(`t${i}`, { tags: ["even-g2"] });
+    expect((await runDreams()).applied).toBe(1);
+    expect(await spellings()).toEqual(["even g2"]);
+  });
+
+  it("follows the latest of two opposite unifications", async () => {
+    await waitingRetag(["even-g2"], "even g2", { status: "applied", applied: {}, resolvedAt: 1_000 });
+    await waitingRetag(["even g2"], "even-g2", { status: "applied", applied: {}, resolvedAt: 2_000 });
+    await tagged([["even g2"], ["even g2"], ["even-g2"]]);
+
+    await runDreams();
+    expect(await spellings()).toEqual(["even-g2"]);
+  });
+
+  it("never unifies a tag again once the owner reverted it, whichever spelling leads and whatever new spelling appears", async () => {
     await tagged([["x-y"], ["xy"], ["xy"]]);
     await runDreams();
-    const [stale] = await proposals();
-    await db().update(notes).set({ tags: ["xy"] });
-    await expect(resolveDream(owner, stale!.id, "apply")).rejects.toThrow("stale");
-    await db().update(notes).set({ tags: ["x-y"] }).where(eq(notes.id, "t0"));
+    await resolveDream(owner, (await only()).id, "revert");
+    expect(await tags()).toEqual(["x-y", "xy", "xy"]);
 
-    expect((await runDreams()).created).toBe(1);
-    expect(await proposals()).toMatchObject([{ status: "pending", applied: null, resolvedAt: null }]);
-    expect((await proposals())[0]?.id).not.toBe(stale!.id);
+    expect(await runDreams()).toMatchObject({ created: 0, applied: 0 });
+    for (let i = 10; i < 14; i++) await addNote(`t${i}`, { tags: ["x-y"] });
+    expect(await runDreams()).toMatchObject({ created: 0, applied: 0 });
+    await addNote("t20", { tags: ["x_y"] });
+    expect(await runDreams()).toMatchObject({ created: 0, applied: 0 });
+    expect(await spellings()).toEqual(["x-y", "x_y", "xy"]);
+    expect((await only()).status).toBe("reverted");
   });
 
-  it("stops proposing when the night's query budget runs low and finishes the next night", async () => {
-    const groups = 600;
-    const rows = Array.from({ length: groups * 2 }, (_, i) => ({
-      id: `g${i}`,
-      workspaceId: "ws_1",
-      title: "t",
-      content: "c",
-      tags: [i % 2 === 0 ? `g${i / 2}-x` : `g${(i - 1) / 2}x`],
-      createdAt: 1,
-      updatedAt: 1,
-    }));
-    for (let i = 0; i < rows.length; i += 200) await db().insert(notes).values(rows.slice(i, i + 200));
+  it("never unifies a tag whose proposal the owner dismissed", async () => {
+    const row = await waitingRetag(["x-y"], "xy");
+    await resolveDream(owner, row.id, "dismiss");
+    await tagged([["x-y"], ["x-y"], ["xy"]]);
 
-    const spent = await withQueryBudget(async () => {
-      await runDreams();
-      return queriesSpent();
-    });
-    const first = (await proposals()).length;
-    expect(spent).toBeLessThan(D1_QUERY_LIMIT);
-    expect(first).toBeGreaterThan(0);
-    expect(first).toBeLessThan(groups);
+    expect(await runDreams()).toMatchObject({ created: 0, applied: 0 });
+    expect(await spellings()).toEqual(["x-y", "xy"]);
+  });
+
+  it("applies a proposal that was already waiting, under its own id", async () => {
+    const row = await waitingRetag(["x-y"], "xy");
+    await tagged([["x-y"], ["xy"], ["xy"]]);
+
+    expect((await runDreams()).applied).toBe(1);
+    expect(await only()).toMatchObject({ id: row.id, status: "applied" });
+  });
+
+  it("drops a waiting proposal that no longer fits and applies the one that does", async () => {
+    const row = await waitingRetag(["xy"], "x-y");
+    await tagged([["x-y"], ["xy"], ["xy"]]);
 
     await runDreams();
-    expect(await proposals()).toHaveLength(groups);
-    const quiet = await withQueryBudget(async () => {
-      await runDreams();
-      return queriesSpent();
+    expect(await spellings()).toEqual(["xy"]);
+    expect((await proposals()).find((p) => p.id === row.id)?.status).toBe("stale");
+  });
+
+  it("leaves a unification that fails waiting, goes on with the rest, and applies it in the next run", async () => {
+    await tagged([["x-y"], ["xy"], ["xy"], ["a-b"], ["ab"], ["ab"]]);
+    hooks.failWrite = (id) => id === "t0";
+    expect((await runDreams()).applied).toBe(1);
+    expect(await spellings()).toEqual(["ab", "x-y", "xy"]);
+
+    hooks.failWrite = undefined;
+    expect((await runDreams()).applied).toBe(1);
+    expect(await spellings()).toEqual(["ab", "xy"]);
+  });
+
+  it("keeps a waiting merge applicable, and its merged tags unified, after rewriting tags of its notes", async () => {
+    await addNote("n1", { tags: ["merged"] });
+    await addNote("n2", { tags: ["b"] });
+    await addLink("n1", "n2");
+    vi.mocked(chat).mockResolvedValue({ ...duplicate, merged: { ...duplicate.merged, tags: ["mer-ged", "x"] } });
+    await runDreams();
+    const merge = (await proposals())[0]!;
+
+    await db().update(notes).set({ tags: ["mer-ged"], version: 2 }).where(eq(notes.id, "n1"));
+    await db().update(dreamProposals).set({ basis: { n1: 2, n2: 1 } });
+    await addNote("n3", { tags: ["merged"] });
+    await addNote("n4", { tags: ["merged"] });
+    expect((await runDreams()).applied).toBe(1);
+
+    expect((await resolveDream(owner, merge.id, "apply")).status).toBe("applied");
+    expect((await noteOf("n1")).tags).toEqual(["merged", "x"]);
+  });
+
+  it("still makes a waiting proposal stale when the owner edited its note before the tags were rewritten", async () => {
+    await addNote("n1", { tags: ["x-y"] });
+    await addNote("n2");
+    const [merge] = await db()
+      .insert(dreamProposals)
+      .values({ id: "dr_m", workspaceId: "ws_1", key: "pair:n1:n2", change: { kind: "supersede", newerId: "n2", olderId: "n1" }, reason: "", basis: { n1: 1, n2: 1 } })
+      .returning();
+    await db().update(notes).set({ content: "my edit", version: 2 }).where(eq(notes.id, "n1"));
+    await addNote("n3", { tags: ["xy"] });
+    await addNote("n4", { tags: ["xy"] });
+
+    expect((await runDreams()).applied).toBe(1);
+    await expect(resolveDream(owner, merge!.id, "apply")).rejects.toThrow("stale");
+  });
+
+  it("does not have a pair judged again only because its tags were unified or that was reverted", async () => {
+    await chain(2);
+    vi.mocked(chat).mockResolvedValue(distinct);
+    await runDreams();
+    await waitingRetag(["x-y"], "xy");
+    await db().update(notes).set({ tags: ["x-y"] }).where(eq(notes.id, "n1"));
+    await addNote("n3", { tags: ["xy"] });
+    await addNote("n4", { tags: ["xy"] });
+
+    expect(await runDreams()).toMatchObject({ applied: 1, judged: 0 });
+    await resolveDream(owner, "dr_x-y", "revert");
+    expect((await noteOf("n1")).tags).toEqual(["x-y"]);
+    expect(await runDreams()).toMatchObject({ applied: 0, judged: 0 });
+  });
+
+  it("stops within the query limit, says more is left, and finishes over further rounds", async () => {
+    const groups = 150;
+    const rows = Array.from({ length: groups * 4 }, (_, i) => {
+      const group = Math.floor(i / 4);
+      return { id: `g${i}`, workspaceId: "ws_1", title: "t", content: "c", tags: [i % 4 === 3 ? `g${group}x` : `g${group}-x`], createdAt: 1, updatedAt: 1 };
     });
+    for (let i = 0; i < rows.length; i += 200) await db().insert(notes).values(rows.slice(i, i + 200));
+
+    let applied = 0;
+    let rounds = 0;
+    for (let more = true; more; rounds++) {
+      const round = await withQueryBudget(async () => {
+        const run = await runDreams(ROUND);
+        expect(queriesSpent()).toBeLessThan(D1_QUERY_LIMIT);
+        return run;
+      });
+      applied += round.applied;
+      more = round.more;
+    }
+    expect(rounds).toBeGreaterThan(1);
+    expect(applied).toBe(groups);
+    expect(await spellings()).toHaveLength(groups);
+    const quiet = await withQueryBudget(async () => (await runDreams(), queriesSpent()));
     expect(quiet).toBeLessThan(12);
   });
 
@@ -516,45 +645,30 @@ describe("retag", () => {
   it("skips a group that would rewrite more than 100 notes", async () => {
     await tagged([...copies(60, ["ab"]), ...copies(60, ["a-b"]), ...copies(60, ["a_b"]), ["fine"], ["fi-ne"]]);
 
-    await runDreams();
-    expect((await proposals()).map((p) => p.change)).toEqual([{ kind: "retag", from: ["fi-ne"], to: "fine" }]);
+    expect((await runDreams()).applied).toBe(1);
+    expect((await only()).change).toEqual({ kind: "retag", from: ["fi-ne"], to: "fine" });
   });
 
-  it("proposes a group that rewrites exactly 100 notes", async () => {
+  it("rewrites exactly 100 notes in one round, within the query limit", async () => {
     await tagged([...copies(50, ["ab"]), ...copies(50, ["a-b"]), ...copies(50, ["a_b"])]);
 
-    await runDreams();
-    expect(await proposals()).toHaveLength(1);
+    const spent = await withQueryBudget(async () => {
+      expect((await runDreamRound(owner)).applied).toBe(1);
+      return queriesSpent();
+    });
+    expect(spent).toBeLessThan(D1_QUERY_LIMIT);
+    expect(await spellings()).toEqual(["ab"]);
   });
 
-  it("proposes a spelling again when it came back after its proposal was applied, and keeps the applied one", async () => {
+  it("unifies a spelling that comes back under a new record, and keeps the earlier one", async () => {
     await tagged([["x-y"], ["xy"], ["xy"]]);
     await runDreams();
-    await resolveDream(owner, (await proposals())[0]!.id, "apply");
-    expect((await runDreams()).created).toBe(0);
-
     await addNote("t9", { tags: ["x-y"] });
-    expect((await runDreams()).created).toBe(1);
-    expect((await runDreams()).created).toBe(0);
+    expect((await runDreams()).applied).toBe(1);
     expect((await proposals()).map((p) => [p.key, p.status])).toEqual([
       ["retag:x-y|xy", "applied"],
-      ["retag:x-y|xy#2", "pending"],
+      ["retag:x-y|xy#2", "applied"],
     ]);
-
-    await resolveDream(owner, (await proposals())[1]!.id, "dismiss");
-    expect((await runDreams()).created).toBe(0);
-  });
-
-  it("is idempotent, and a dismissed proposal is not proposed again", async () => {
-    await tagged([["x-y"], ["xy"], ["xy"]]);
-
-    expect((await runDreams()).created).toBe(1);
-    expect((await runDreams()).created).toBe(0);
-    expect(await proposals()).toHaveLength(1);
-
-    await resolveDream(owner, (await proposals())[0]!.id, "dismiss");
-    expect((await runDreams()).created).toBe(0);
-    expect((await proposals())[0]?.status).toBe("dismissed");
   });
 });
 
@@ -613,6 +727,80 @@ describe("applying and reverting", () => {
       expect(await noteOf("n1")).toMatchObject({ title: "title n1", content: "content n1", tags: ["a"] });
       expect((await noteOf("n2")).deletedAt).toBeNull();
       expect(await db().select().from(links).where(eq(links.type, "supersedes"))).toEqual([]);
+    });
+
+    const linksOf = async (id: string) =>
+      (await db().select().from(links).where(eq(links.provenance, "explicit")))
+        .filter((l) => (l.sourceId === id || l.targetId === id) && l.type !== "supersedes")
+        .map((l) => `${l.sourceId} ${l.type} ${l.targetId} ${l.note}`.trim())
+        .sort();
+
+    it("carries the owner's links of the trashed note, so they outlive the trash, and takes them back on revert", async () => {
+      await addNote("n3");
+      await addNote("n4");
+      const mine = { provenance: "explicit", weight: 1 } as const;
+      await addLink("n2", "n3", { ...mine, type: "part_of", note: "why" });
+      await addLink("n4", "n2", { ...mine, type: "follows" });
+      await addLink("n2", "n1", { ...mine, type: "relates_to" });
+      await addLink("n1", "n3", { ...mine, type: "relates_to", note: "own" });
+      await addLink("n2", "n3", { ...mine, type: "relates_to", note: "other" });
+      const before = await db().select().from(links);
+      const row = await propose(duplicate);
+
+      await resolveDream(owner, row.id, "apply");
+      expect(await linksOf("n1")).toEqual(["n1 part_of n3 why", "n1 relates_to n3 own", "n2 relates_to n1", "n4 follows n1"]);
+
+      await resolveDream(owner, row.id, "revert");
+      expect(await db().select().from(links)).toEqual(before);
+    });
+
+    it("turns a similarity link of the kept note into the owner's link it carries", async () => {
+      await addNote("n3", { source: "m365" });
+      await addLink("n1", "n3", { type: "relates_to", weight: 0.8 });
+      await addLink("n2", "n3", { type: "relates_to", provenance: "explicit", weight: 1, note: "why" });
+      await resolveDream(owner, (await propose(duplicate)).id, "apply");
+
+      expect(await linksOf("n1")).toEqual(["n1 relates_to n3 why"]);
+    });
+
+    it("on revert leaves a carried link the owner has since written again", async () => {
+      await addNote("n3");
+      await addLink("n2", "n3", { type: "relates_to", provenance: "explicit", weight: 1 });
+      const row = await propose(duplicate);
+      await resolveDream(owner, row.id, "apply");
+      await linkNotes(owner, "n1", "n3", "relates_to", "mine now");
+
+      await resolveDream(owner, row.id, "revert");
+      expect(await linksOf("n1")).toEqual(["n1 relates_to n3 mine now"]);
+    });
+
+    it("pins the kept note when the trashed one was pinned, and unpins it on revert", async () => {
+      await db().update(notes).set({ pinned: true }).where(eq(notes.id, "n2"));
+      const row = await propose(duplicate);
+      await resolveDream(owner, row.id, "apply");
+      expect((await noteOf("n1")).pinned).toBe(true);
+
+      await resolveDream(owner, row.id, "revert");
+      expect((await noteOf("n1")).pinned).toBe(false);
+      expect((await noteOf("n2")).pinned).toBe(true);
+    });
+
+    it("keeps a kept note's own pin through apply and revert", async () => {
+      await db().update(notes).set({ pinned: true }).where(eq(notes.id, "n1"));
+      const row = await propose(duplicate);
+      await resolveDream(owner, row.id, "apply");
+      await resolveDream(owner, row.id, "revert");
+      expect((await noteOf("n1")).pinned).toBe(true);
+    });
+
+    it("adds the trashed note's link to the proposed text only when the model left it out", async () => {
+      const url = "https://example.com/a";
+      await db().update(notes).set({ externalUrl: url }).where(eq(notes.id, "n2"));
+      expect((await propose(duplicate)).change).toMatchObject({ content: `합친 내용\n\n${url}` });
+
+      await db().delete(dreamProposals);
+      await db().delete(dreamPairs);
+      expect((await propose({ ...duplicate, merged: { ...duplicate.merged, content: `출처 ${url} 참고` } })).change).toMatchObject({ content: `출처 ${url} 참고` });
     });
 
     it("refuses to revert once the kept note was edited, and changes nothing", async () => {
@@ -765,7 +953,7 @@ describe("applying and reverting", () => {
       await addNote("t4", { tags: ["x_y", "xy"] });
     });
 
-    const retagRow = async () => (await runDreams(), (await proposals())[0]!);
+    const retagRow = () => waitingRetag(["x-y", "x_y"], "xy");
 
     it("rewrites the tags of every note that holds a variant, and reverts", async () => {
       const row = await retagRow();
@@ -1102,8 +1290,7 @@ describe("claims", () => {
     await addNote("t2", { tags: ["xy"] });
     await addNote("t3", { tags: ["x-y"] });
     await addNote("t4", { tags: ["x_y"] });
-    await runDreams();
-    return (await proposals())[0]!;
+    return waitingRetag(["x-y", "x_y"], "xy");
   }
 
   const supersedesLinks = () => db().select().from(links).where(eq(links.type, "supersedes"));
@@ -1452,6 +1639,8 @@ describe("the queue", () => {
     await addLink("n1", "n2");
     vi.mocked(chat).mockResolvedValue(duplicate);
     await runDreams();
+    await waitingRetag(["x-y"], "xy");
+    await db().update(notes).set({ tags: ["x-y"] }).where(eq(notes.id, "n2"));
 
     const views = await listDreams(owner, { status: "pending" });
     const byKind = Object.fromEntries(views.map((v) => [v.change.kind, v]));
