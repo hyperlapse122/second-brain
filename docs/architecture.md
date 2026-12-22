@@ -251,9 +251,16 @@ Building a Second Brain method:
       A GitHub row is due only while the connection is `active`, and the dashboard and `list_integrations` show it as
       `signin` otherwise. Disconnecting deletes the connection; rows and notes stay.
     - **Scope.** `config.scope` is `involvement` (`mine`: what the account opened, is assigned to, was mentioned or
-      asked for a review in, or commented on; or `all`) and `repos`, a list of `owner` or `owner/name`. `all` needs at
-      least one of them. A changed scope, another signed-in account, or repositories added to the app's installations
+      asked for a review in, or commented on; or `all`) and `repos`, a list of `owner` (that whole owner) or
+      `owner/name`. A row has to name at least one, because one sign-in reaches every owner and a row without one would
+      collect what belongs in another workspace. The signed-in account is an owner like an organization, and two
+      workspaces may pick the same owner. A row stored without an owner fails before any request until one is picked;
+      its notes stay. A changed scope, another signed-in account, or repositories added to the app's installations
       starts over from 14 days back; notes already made stay.
+    - **Owners.** The dashboard and `list_github_owners` ask GitHub each time for the signed-in account, the accounts
+      the app is installed on (`/user/installations`), and the organizations (`/user/orgs`). GitHub's answer to the
+      last for a GitHub App's token is not certain, so a 403 or 404 there leaves the installations alone. An owner
+      without an installation shows public repositories only.
     - **Reading.** Two GraphQL searches, one for issues and pull requests and one for discussions, each with its own mark
       in the cursor. A mark moves through time in windows of at most 100 items, and passes a window only when one run read
       all of it and wrote what changed. It never follows the items' own `updatedAt`, because the search index can order an item by a
