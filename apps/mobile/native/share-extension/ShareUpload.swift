@@ -1,22 +1,17 @@
 import Foundation
 
-/// Sends the queued items with a background session, which the system finishes after the extension is gone. Nothing
-/// here is checked: the app sends every queued item again, and the server answers a known key with the same note.
+/// The queue remains authoritative. A retry with the same key returns the same note.
 enum ShareUpload {
-  static func start(_ items: [(item: SharedItem, file: URL?)], config: ShareConfig) {
-    guard config.tokenIsFresh, let container = ShareQueue.container, let origin = URL(string: config.origin) else { return }
+  static func start(
+    _ items: [(item: SharedItem, file: URL?)], destination: ShareDestination, store: SharedSession, expectedId: UUID
+  ) async {
+    guard let container = ShareQueue.container, let origin = URL(string: destination.origin) else { return }
     let folder = container.appendingPathComponent("share-upload", isDirectory: true)
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
-    let configuration = URLSessionConfiguration.background(withIdentifier: "dev.h82.secondbrain.share.\(UUID().uuidString)")
-    configuration.httpMaximumConnectionsPerHost = 1
-    configuration.sharedContainerIdentifier = appGroup
-    configuration.sessionSendsLaunchEvents = false
-    let session = URLSession(configuration: configuration)
-
-    // These uploads run together, and the server cannot hold several large files at once. So together they carry at
-    // most one file's limit; the rest wait for the app, which sends one at a time.
+    // Limit the work done inside the share sheet. The app sends the rest later.
     var budget = maxFileBytes
+    var uploads: [(URLRequest, URL)] = []
     for (item, file) in items {
       if let size = item.file?.size {
         if size > budget { continue }
@@ -25,7 +20,7 @@ enum ShareUpload {
       let body = folder.appendingPathComponent(item.key)
       let contentType: String
       var meta: [String: Any] = ["source": "ios-share", "once": ["key": item.key, "at": item.at]]
-      meta["workspace"] = config.workspace
+      meta["workspace"] = destination.workspace
       meta["content"] = item.content
       meta["title"] = item.title
       do {
@@ -44,11 +39,28 @@ enum ShareUpload {
       }
       var request = URLRequest(url: origin.appendingPathComponent(item.file == nil ? "api/v1/capture" : "api/v1/capture/file"))
       request.httpMethod = "POST"
-      request.setValue("Bearer \(config.accessToken)", forHTTPHeaderField: "Authorization")
       request.setValue(contentType, forHTTPHeaderField: "Content-Type")
-      session.uploadTask(with: request, fromFile: body).resume()
+      uploads.append((request, body))
     }
-    session.finishTasksAndInvalidate()
+    guard !uploads.isEmpty else { return }
+
+    let deadline = ProcessInfo.processInfo.systemUptime + 3
+    for (var request, body) in uploads {
+      do {
+        try await store.withUploadToken(expectedId: expectedId) { token in
+          let remaining = deadline - ProcessInfo.processInfo.systemUptime
+          guard remaining > 0 else { return }
+          let configuration = URLSessionConfiguration.ephemeral
+          configuration.timeoutIntervalForResource = remaining
+          let client = URLSession(configuration: configuration)
+          defer { client.invalidateAndCancel() }
+          request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+          _ = try await client.upload(for: request, fromFile: body)
+        }
+      } catch {
+        return
+      }
+    }
   }
 
   /// The file is copied through in pieces, never whole in memory.

@@ -93,7 +93,7 @@ export const settingsPatchShape = Object.fromEntries(SETTINGS_BLOCKS.map(([key, 
 export function splitConfig(provider: string, config: Record<string, unknown>): { plain: Record<string, unknown>; views: SettingsViews } {
   const owned = new Set(SETTINGS_BLOCKS.map(([, block]) => block.configKey));
   return {
-    plain: Object.fromEntries(Object.entries(config).filter(([key]) => !owned.has(key))),
+    plain: Object.fromEntries(Object.entries(config).filter(([key]) => !owned.has(key) && key !== "loginGeneration")),
     views: Object.fromEntries(SETTINGS_BLOCKS.map(([key, block]) => [key, block.applies(provider) ? block.read(config) : null])) as SettingsViews,
   };
 }

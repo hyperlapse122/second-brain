@@ -15,7 +15,7 @@ import { usePaneInsets } from "./insets";
 import { Markdown } from "./markdown";
 import { moveNoteScreen, suggestionLabel, titleOf } from "./note-item";
 import { openExternal } from "./open-link";
-import { Row } from "./row";
+import { DetailRow } from "./detail-row";
 import { Empty, Failed, Loading } from "./status";
 import { Txt } from "./text";
 import { useTheme } from "./theme";
@@ -137,9 +137,9 @@ function Body({ detail, openNote }: { detail: NoteDetail; openNote: (id: string)
           <Heading>출처</Heading>
           <View style={styles.rows}>
             {source.type === "none" ? (
-              <Row icon="external" title={note.url} titleLines={2} />
+              <DetailRow icon="external" title={note.url} titleLines={2} />
             ) : (
-              <Row
+              <DetailRow
                 icon="external"
                 title={note.url}
                 titleLines={2}
@@ -157,7 +157,7 @@ function Body({ detail, openNote }: { detail: NoteDetail; openNote: (id: string)
           <Heading>연결된 노트</Heading>
           <View style={styles.rows}>
             {links.map((link) => (
-              <Row
+              <DetailRow
                 key={`${link.direction}-${link.id}`}
                 icon="link"
                 title={link.title || "제목 없음"}

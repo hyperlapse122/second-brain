@@ -78,21 +78,26 @@ final class ShareViewController: UIViewController {
     var signedIn = false
   }
 
-  /// Off the main thread: the items are on disk, and their upload handed to the system, before anything is shown.
+  /// Queue the items before any network request.
   private static func save(_ inputs: [NSExtensionItem]) async -> Outcome {
-    let config = ShareConfig.load()
+    let store = try? SharedSession.live()
+    let state = try? store?.read()
+    let destination = state == nil ? (try? SessionKeychain.legacyDestination.read(ShareDestination.self)) : state?.destination
     let read = await ShareReader.read(inputs)
-    var outcome = Outcome(errors: read.errors, signedIn: config != nil)
+    var outcome = Outcome(errors: read.errors, signedIn: destination != nil)
     var queued: [(item: SharedItem, file: URL?)] = []
     for item in read.items {
       do {
-        queued.append((item, try ShareQueue.write(item, config: config)))
+        queued.append((item, try ShareQueue.write(item, destination: destination)))
       } catch {
         outcome.errors.append(.storage)
       }
     }
     outcome.saved = queued.count
-    if let config, !queued.isEmpty { ShareUpload.start(queued, config: config) }
+    if let store, let state, let destination, !queued.isEmpty,
+       let fresh = try? await store.fresh(marginMs: 30_000, expectedId: state.id) {
+      await ShareUpload.start(queued, destination: destination, store: store, expectedId: fresh.id)
+    }
     return outcome
   }
 
@@ -115,7 +120,7 @@ final class ShareViewController: UIViewController {
     var lines: [String] = []
     if outcome.saved > 0 {
       let count = outcome.saved > 1 ? "\(outcome.saved)개를 " : ""
-      lines.append(outcome.signedIn ? "인박스에 \(count)저장했어요" : "\(count)저장했어요. 앱에서 로그인하면 보내요")
+      lines.append(outcome.signedIn ? "기기에 \(count)저장했어요" : "\(count)저장했어요. 앱에서 로그인하면 보내요")
     }
     if outcome.errors.contains(.tooLarge) { lines.append("10MB보다 큰 파일은 저장하지 못했어요") }
     if outcome.errors.contains(.unsupported) { lines.append("읽을 수 없는 형식은 저장하지 못했어요") }

@@ -10,7 +10,7 @@ const database = vi.hoisted(() => ({ current: undefined as unknown }));
 vi.mock("cloudflare:workers", () => ({ env: { ENCRYPTION_KEY: "test-key", GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "csecret" }, waitUntil: () => undefined }));
 vi.mock("../db/client.ts", () => ({ db: () => database.current }));
 
-const { syncIntegration, updateIntegration } = await import("./service.ts");
+const { syncIntegration, updateIntegration, setIntegrationPaused } = await import("./service.ts");
 const { finishLogin, startIntegrationLogin } = await import("./integration-login.ts");
 
 const access = ownerAccess("web");
@@ -158,6 +158,48 @@ describe("a sync that overlaps a sign-in", () => {
     const row = (await rowOf("int_1"))!;
     expect(row.cursor).toEqual({});
     expect(row).toMatchObject({ status: "active", lastError: null, lastSyncedAt: null, config: { upn: "b@example.com" } });
+  });
+
+  it.each([true, false])("keeps a pause change during a successful sync (%s)", async (paused) => {
+    await signedIn("m365");
+    if (!paused) await setIntegrationPaused(access, "int_1", true);
+    answers({ during: () => setIntegrationPaused(access, "int_1", paused) });
+    await syncIntegration(access, "int_1");
+    expect((await rowOf("int_1"))?.status).toBe(paused ? "paused" : "active");
+  });
+
+  it("keeps a renewed login after the old sync fails", async () => {
+    await signedIn("m365");
+    answers({ during: () => signIn("a"), listing: 500 });
+    await syncIntegration(access, "int_1");
+    expect(await rowOf("int_1")).toMatchObject({ status: "active", lastError: null });
+  });
+
+  it("keeps a new M365 login when different parts refresh and reject the old login", async () => {
+    await signedIn("m365");
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let loggedIn = false;
+    let refreshes = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input));
+      const form = new URLSearchParams(String(init?.body));
+      if (form.get("code")) return Response.json({ access_token: "access-a", refresh_token: "refresh-a", expires_in: 3600, scope: GRAPH_SCOPES });
+      if (url.pathname.endsWith("/me")) return Response.json({ userPrincipalName: "a@example.com" });
+      if (form.get("grant_type") === "refresh_token") {
+        if (++refreshes === 1) return Response.json({ access_token: "access-rotated", refresh_token: "refresh-rotated", expires_in: 3600, scope: GRAPH_SCOPES });
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      }
+      if (!loggedIn) {
+        loggedIn = true;
+        await signIn("a");
+      }
+      return Response.json({ error: { code: "InvalidAuthenticationToken", message: "expired" } }, { status: 401 });
+    });
+    await syncIntegration(access, "int_1");
+    expect(refreshes).toBeGreaterThanOrEqual(2);
+    const row = (await rowOf("int_1"))!;
+    expect(row).toMatchObject({ status: "active", lastError: null });
+    expect(parseOAuthSecret(await decryptString("test-key", row.secretEnc)).tokens?.refreshToken).toBe("refresh-a");
   });
 
   it("saves its position when the same account signed in again", async () => {

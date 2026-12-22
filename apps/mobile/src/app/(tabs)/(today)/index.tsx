@@ -9,7 +9,7 @@ import { ListDetail, type ListProps } from "../../../ui/list-detail";
 import { NoteItem } from "../../../ui/note-item";
 import { useWaitingRows, type WaitingRow } from "../../../ui/outbox-row";
 import { Row } from "../../../ui/row";
-import { StaleNotice } from "../../../ui/stale";
+import { staleMessage } from "../../../ui/stale";
 import { Empty, Failed, Loading } from "../../../ui/status";
 
 type Item = { type: "note"; note: NoteRow } | ({ type: "waiting" } & WaitingRow) | { type: "inbox"; count: number };
@@ -40,7 +40,7 @@ function TodayList({ onOpen, selected }: ListProps) {
     <GroupedList
       sections={sections}
       keyExtractor={(row) => (row.type === "note" ? row.note.id : row.type === "waiting" ? row.key : "inbox")}
-      header={brief.isError ? <StaleNotice error={brief.error} /> : null}
+      header={brief.isError ? staleMessage(brief.error) : null}
       onRefresh={() => Promise.all([sync(), brief.refetch()])}
       renderRow={(row) => {
         if (row.type === "waiting") return row.render();

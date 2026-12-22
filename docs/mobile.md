@@ -111,8 +111,9 @@ Tokens are kept in the Keychain or the Android Keystore of this device only: a n
 once stay on the device for 7 days, so they open offline; signing out, or into another server, deletes them. Android
 backups and device transfer are turned off.
 
-If the app is suspended before the answer to a token refresh arrives and runs again more than five minutes later, the
-server takes its next refresh for a stolen token and you have to sign in again.
+If a process stops after the server rotates a token and before the device saves the reply, a retry within five
+minutes can recover the tokens. After that, the server requires you to sign in again. Items waiting to be sent stay
+on the device.
 
 ## Sharing into the app
 
@@ -131,12 +132,18 @@ settings, without a form to fill in, and you stay in the app you were in. Tidy i
 An item is written to the device before anything is sent, and sending it twice makes one note. It is sent only to the
 server you were signed in to when you shared it.
 
-On iOS the share extension sends with the app's current access token and never renews it. When the token has
-expired, or there is no network, the item waits until the app runs again: when you open it, or when iOS runs its
-background task. iOS decides when that is, so a share can wait until you next open the app.
+On iOS, the app and share extension use one device-only Keychain session in their App Group. Open the app once
+after upgrading to move an existing sign-in to the shared session. The extension first saves the item, then renews
+the session if its access token has less than 30 seconds left. The app and extension use the same file lock and read
+the Keychain again after taking it, so they cannot spend the same refresh token at the same time.
 
-The extension hands the system at most 10 MB of files from one share, because the server cannot take several large
-files at once. The app sends the rest, one at a time, the next time it runs.
+The extension allows up to five seconds for lock acquisition and refresh together, with up to three seconds for the
+refresh request. If the network, Keychain, or lock is unavailable, the item waits for the app to open or for its
+iOS background task to run. The extension gives uploads three seconds in total. It holds the session lock during each
+request, so logout waits for the active request and prevents the next one. No upload is scheduled with iOS
+after the sheet closes. The app retries unfinished transfers using the same note keys.
+
+The extension tries up to 10 MB of files per share. The app sends the rest the next time it runs.
 
 On Android the app sends in the background right after saving. Without a network the item waits for the next time
 the app or its background task runs. You can leave the share screen while a slow file is still being copied. Android
@@ -171,4 +178,5 @@ launch. Delete it once `expo-background-task` ships the rule ([expo#52414](https
 ## Checks
 
 `pnpm --filter @h82/brain-mobile typecheck` and `pnpm --filter @h82/brain-mobile test`. CI runs both in the
-`mobile` job, which does not hold up a deploy.
+`mobile` job, which does not hold up a deploy. On a Mac, `sh apps/mobile/scripts/test-ios-session.sh` exercises
+concurrent refresh from two processes, offline and refused refreshes, and a share overtaken by a new sign-in.
