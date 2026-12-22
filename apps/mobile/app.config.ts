@@ -4,6 +4,11 @@ import type { ExpoConfig } from "expo/config";
 const appleTeamId = process.env["APPLE_TEAM_ID"];
 
 const ID = "dev.h82.secondbrain";
+// A TestFlight build takes the owner's iOS id and a build number from the environment. An unset Actions secret is an
+// empty string, so both fall back on anything empty.
+const IOS_ID = process.env["IOS_BUNDLE_ID"] || ID;
+const buildNumber = process.env["IOS_BUILD_NUMBER"];
+const APP_GROUP = `group.${IOS_ID}`;
 const INK = "#2b2824";
 
 const config: ExpoConfig = {
@@ -15,10 +20,13 @@ const config: ExpoConfig = {
   // Never locked: iPhone Duo and large Android screens turn freely.
   orientation: "default",
   ios: {
-    bundleIdentifier: ID,
+    bundleIdentifier: IOS_ID,
+    ...(buildNumber ? { buildNumber } : {}),
+    // Only HTTPS and the PKCE hash, so App Store Connect asks no export compliance question of each build.
+    config: { usesNonExemptEncryption: false },
     ...(appleTeamId ? { appleTeamId } : {}),
     icon: { light: "./assets/icon.png", dark: "./assets/icon-dark.png", tinted: "./assets/icon-tinted.png" },
-    entitlements: { "com.apple.security.application-groups": [`group.${ID}`] },
+    entitlements: { "com.apple.security.application-groups": [APP_GROUP] },
     // What the system's sign-in prompt calls the app.
     infoPlist: { CFBundleName: "Second Brain" },
   },
@@ -52,6 +60,7 @@ const config: ExpoConfig = {
     "./plugins/with-android-dialog",
   ],
   experiments: { typedRoutes: true, reactCompiler: true },
+  extra: { appGroup: APP_GROUP },
 };
 
 export default config;
