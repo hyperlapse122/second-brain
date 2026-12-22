@@ -37,14 +37,15 @@ enum ShareQueue {
   static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) }
 
   /// Built under a name the importer skips and renamed into place, so an item is there whole or not at all.
-  static func write(_ item: SharedItem, workspace: String?) throws -> URL? {
+  static func write(_ item: SharedItem, config: ShareConfig?) throws -> URL? {
     guard let container else { throw ShareError.storage }
     let files = FileManager.default
     let queue = container.appendingPathComponent("share-queue", isDirectory: true)
     let building = queue.appendingPathComponent(".tmp-\(item.key)", isDirectory: true)
     let done = queue.appendingPathComponent(item.key, isDirectory: true)
     var record: [String: Any] = ["v": 1, "key": item.key, "at": item.at, "source": "ios-share", "kind": item.file == nil ? "text" : "file"]
-    record["workspace"] = workspace
+    record["origin"] = config?.origin
+    record["workspace"] = config?.workspace
     record["content"] = item.content
     record["title"] = item.title
     record["url"] = item.url

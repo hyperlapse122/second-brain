@@ -1,18 +1,22 @@
 import { apiError, briefResult, captureResult, containerList, notePage, noteDetail, noteRow, recallResult, workspaceList, type CaptureOnce } from "@h82/brain-api";
 import { z } from "zod";
-import { ApiError, failureFromResponse, toApiError } from "../core/api-error";
+import { ApiError, failureFromResponse, SIGNED_OUT, toApiError } from "../core/api-error";
 import { send, type Request } from "./http";
 import { sessions } from "./session";
 
-/** A request as the owner. A 401 renews the token once: the server may have revoked it before it expired. */
 /** A session that cannot be read now, as on a locked device, is worth another try rather than a lost capture. */
 const freshSession = (rejected?: string) =>
   sessions.fresh(rejected === undefined ? {} : { rejected }).catch((error: unknown) => {
     throw toApiError(error);
   });
 
-async function request<S extends z.ZodType>(schema: S, path: string, init: Request = {}): Promise<z.output<S>> {
+/**
+ * A request as the owner. A 401 renews the token once: the server may have revoked it before it expired. With `origin`
+ * it goes to that server or, when the session is for another one by now, nowhere.
+ */
+async function request<S extends z.ZodType>(schema: S, path: string, { origin, ...init }: Request & { origin?: string } = {}): Promise<z.output<S>> {
   let session = await freshSession();
+  if (origin !== undefined && session.origin !== origin) throw new ApiError({ status: 401, code: SIGNED_OUT, message: "Signed in to another server" });
   const run = () => send(`${session.origin}/api/v1${path}`, { ...init, headers: { ...init.headers, Accept: "application/json", Authorization: `Bearer ${session.tokens.accessToken}` } });
   let response = await run();
   if (response.status === 401) {
@@ -54,9 +58,9 @@ export const api = {
   trash: (id: string) => change(id, "trash"),
   restore: (id: string) => change(id, "restore"),
 
-  capture: (body: { content: string; title?: string | undefined; url?: string | undefined; workspace?: string | undefined; source: string; once: CaptureOnce }) =>
-    request(captureResult, "/capture", post(body)),
+  capture: (origin: string, body: { content: string; title?: string | undefined; url?: string | undefined; workspace?: string | undefined; source: string; once: CaptureOnce }) =>
+    request(captureResult, "/capture", { ...post(body), origin }),
 
-  captureFile: (upload: { body: Uint8Array<ArrayBuffer>; contentType: string }) =>
-    request(captureResult, "/capture/file", { method: "POST", headers: { "Content-Type": upload.contentType }, body: upload.body, timeoutMs: 180_000 }),
+  captureFile: (origin: string, upload: { body: Uint8Array<ArrayBuffer>; contentType: string }) =>
+    request(captureResult, "/capture/file", { method: "POST", headers: { "Content-Type": upload.contentType }, body: upload.body, timeoutMs: 180_000, origin }),
 };

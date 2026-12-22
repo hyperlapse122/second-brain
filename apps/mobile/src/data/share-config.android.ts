@@ -7,5 +7,5 @@ export type { ShareConfig };
 export async function writeShareConfig(config: ShareConfig | null): Promise<void> {
   const file = new File(Paths.document, "share-config.json");
   if (!file.exists) file.create();
-  file.write(JSON.stringify({ signedIn: config !== null, workspace: config?.workspace ?? null }));
+  file.write(JSON.stringify({ origin: config?.origin ?? null, workspace: config?.workspace ?? null }));
 }

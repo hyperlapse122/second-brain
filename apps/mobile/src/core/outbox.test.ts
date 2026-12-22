@@ -2,9 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api-error";
 import { backoffMs, createSender, MAX_REFUSALS, transition, type OutboxItem, type SenderDeps } from "./outbox";
 
+const HOME = "https://home.example";
+const OTHER = "https://other.example";
+
 const item = (key: string, state: OutboxItem["state"] = { kind: "queued" }): OutboxItem => ({
   key,
   at: "2026-01-01T00:00:00.000Z",
+  origin: HOME,
   workspace: null,
   source: "mobile",
   body: { type: "text", content: key },
@@ -13,6 +17,9 @@ const item = (key: string, state: OutboxItem["state"] = { kind: "queued" }): Out
   refusals: 0,
   notBefore: 0,
 });
+
+/** As a share target writes one while signed out. */
+const unclaimed = (key: string): OutboxItem => ({ ...item(key), origin: null, source: "ios-share" });
 
 describe("transition", () => {
   it("removes only an item that was being sent", () => {
@@ -49,11 +56,12 @@ describe("transition", () => {
   });
 });
 
-function setup(items: OutboxItem[], send: SenderDeps["send"], signedIn = true) {
+function setup(items: OutboxItem[], send: SenderDeps["send"], signedInTo: string | null = HOME) {
   const store = new Map(items.map((i) => [i.key, i]));
   const sent = vi.fn(send);
   const scheduled: number[] = [];
   const clock = { now: 1_000_000 };
+  const session = { origin: signedInTo, shareWorkspace: null as string | null };
   /** What was still waiting each time the lists were told to read again. */
   const refreshed: string[][] = [];
   const drain = createSender({
@@ -66,11 +74,11 @@ function setup(items: OutboxItem[], send: SenderDeps["send"], signedIn = true) {
     },
     send: sent,
     sent: () => refreshed.push([...store.keys()]),
-    signedIn: async () => signedIn,
+    destination: async () => (session.origin === null ? null : { origin: session.origin, shareWorkspace: session.shareWorkspace }),
     schedule: (ms) => scheduled.push(ms),
     now: () => clock.now,
   });
-  return { store, sent, scheduled, refreshed, clock, drain };
+  return { store, sent, scheduled, refreshed, clock, session, drain };
 }
 
 const HOUR = 3_600_000;
@@ -186,10 +194,42 @@ describe("sender", () => {
   });
 
   it("leaves items alone while signed out", async () => {
-    const { store, sent, drain } = setup([item("a")], async () => {}, false);
+    const { store, sent, drain } = setup([item("a")], async () => {}, null);
     await drain();
     expect(sent).not.toHaveBeenCalled();
     expect(store.get("a")?.state).toEqual({ kind: "queued" });
+  });
+
+  it("sends an item only to the server it was recorded for", async () => {
+    const { store, sent, scheduled, session, drain } = setup([item("a"), { ...item("b"), origin: OTHER }], async () => {});
+    await drain();
+    expect(sent.mock.calls.map(([i, origin]) => [i.key, origin])).toEqual([["a", HOME]]);
+    expect(store.get("b")).toEqual({ ...item("b"), origin: OTHER });
+    expect(scheduled).toEqual([]);
+    session.origin = OTHER;
+    await drain();
+    expect(sent.mock.calls.map(([i, origin]) => [i.key, origin])).toEqual([["a", HOME], ["b", OTHER]]);
+  });
+
+  it("gives a share made while signed out to the next server and the workspace chosen there", async () => {
+    const { sent, session, drain } = setup([unclaimed("a")], async () => {}, null);
+    await drain();
+    expect(sent).not.toHaveBeenCalled();
+    Object.assign(session, { origin: OTHER, shareWorkspace: "work" });
+    await drain();
+    expect(sent.mock.calls).toMatchObject([[{ key: "a", workspace: "work" }, OTHER]]);
+  });
+
+  it("keeps a share with the server it was given to, even when it could not be sent there", async () => {
+    const { store, sent, session, drain } = setup([unclaimed("a"), unclaimed("b")], async () => {
+      throw offline();
+    });
+    await drain();
+    session.origin = OTHER;
+    sent.mockClear();
+    await drain();
+    expect(sent).not.toHaveBeenCalled();
+    expect([...store.values()].map((i) => i.origin)).toEqual([HOME, HOME]);
   });
 
   it("releases the item when the session ends mid-send", async () => {

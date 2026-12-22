@@ -29,26 +29,28 @@ class ShareException(val problem: ShareProblem) : Exception()
 
 /** The queue the app imports, `filesDir/share-queue/<key>/item.json` beside the shared file as `file` (`src/core/share-queue.ts`). */
 class ShareStore(private val context: Context) {
-  class Config(val signedIn: Boolean, val workspace: String?)
+  /** The server signed in to, or null signed out, and the workspace chosen there for shares. */
+  class Config(val origin: String?, val workspace: String?)
 
   /** Written by the app (`src/data/share-config.android.ts`). Nothing in it is secret. */
   fun config(): Config =
     try {
       val json = JSONObject(File(context.filesDir, "share-config.json").readText())
-      Config(json.optBoolean("signedIn"), if (json.isNull("workspace")) null else json.optString("workspace").ifEmpty { null })
+      fun text(name: String) = if (json.isNull(name)) null else json.optString(name).ifEmpty { null }
+      Config(text("origin"), text("workspace"))
     } catch (error: Exception) {
-      Config(false, null)
+      Config(null, null)
     }
 
-  fun saveText(content: String, title: String?, url: String?, workspace: String?) {
-    write(workspace) { record, _ ->
+  fun saveText(content: String, title: String?, url: String?, config: Config) {
+    write(config) { record, _ ->
       record.put("kind", "text").put("content", content)
       title?.let { record.put("title", it) }
       url?.let { record.put("url", it) }
     }
   }
 
-  fun saveFile(uri: Uri, intentType: String?, content: String?, workspace: String?) {
+  fun saveFile(uri: Uri, intentType: String?, content: String?, config: Config) {
     // Only what another app serves. A file path, or our own provider, would let a caller have us send our own data.
     // Android also takes `user@authority`, which names the same provider.
     val authority = uri.authority.orEmpty().substringAfterLast('@')
@@ -57,7 +59,7 @@ class ShareStore(private val context: Context) {
     val shown = displayName(uri)
     val picture = type.startsWith("image/") && type != "image/gif" && type != "image/svg+xml"
     val name = if (picture) "${baseName(shown)}.jpg" else routableName(shown, type)
-    write(workspace) { record, target ->
+    write(config) { record, target ->
       if (picture) writeJpeg(uri, target) else copy(uri, target)
       if (target.length() > MAX_FILE_BYTES) throw ShareException(ShareProblem.TOO_LARGE)
       record.put("kind", "file")
@@ -67,14 +69,15 @@ class ShareStore(private val context: Context) {
   }
 
   /** Built under a name the importer skips and renamed into place, so an item is there whole or not at all. */
-  private fun write(workspace: String?, fill: (JSONObject, File) -> Unit) {
+  private fun write(config: Config, fill: (JSONObject, File) -> Unit) {
     val key = UUID.randomUUID().toString()
     val queue = File(context.filesDir, "share-queue")
     val building = File(queue, ".tmp-$key")
     try {
       if (!building.mkdirs()) throw IOException("Cannot create the queue")
       val record = JSONObject().put("v", 1).put("key", key).put("at", now()).put("source", "android-share")
-      workspace?.let { record.put("workspace", it) }
+      config.origin?.let { record.put("origin", it) }
+      config.workspace?.let { record.put("workspace", it) }
       fill(record, File(building, "file"))
       FileOutputStream(File(building, "item.json")).use {
         it.write(record.toString().toByteArray())

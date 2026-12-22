@@ -47,7 +47,7 @@ class ShareReceiverActivity : Activity() {
     if (streams.isEmpty()) {
       if (content.isNotEmpty()) {
         try {
-          store.saveText(content, title, url, config.workspace)
+          store.saveText(content, title, url, config)
           saved = 1
         } catch (error: Exception) {
           problems += ShareProblem.UNREADABLE
@@ -56,7 +56,7 @@ class ShareReceiverActivity : Activity() {
     } else {
       streams.take(MAX_ITEMS).forEachIndexed { index, uri ->
         try {
-          store.saveFile(uri, intent.type, content.takeIf { index == 0 && it.isNotEmpty() }, config.workspace)
+          store.saveFile(uri, intent.type, content.takeIf { index == 0 && it.isNotEmpty() }, config)
           saved += 1
         } catch (error: ShareException) {
           problems += error.problem
@@ -67,7 +67,7 @@ class ShareReceiverActivity : Activity() {
         }
       }
     }
-    return Outcome(saved, problems, config.signedIn)
+    return Outcome(saved, problems, config.origin != null)
   }
 
   private fun streams(intent: Intent): List<Uri> {

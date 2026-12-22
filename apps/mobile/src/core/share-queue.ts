@@ -11,6 +11,8 @@ const queueItem = z.object({
   v: z.literal(1),
   key: z.uuid(),
   at: z.iso.datetime(),
+  /** The server signed in to when it was shared. */
+  origin: z.string().nullish(),
   workspace: z.string().nullish(),
   source: z.string().max(40),
   content: z.string().nullish(),
@@ -31,8 +33,8 @@ export const MAX_URL_CHARS = 2000;
 export function outboxItemFromQueue(record: unknown): OutboxItem | null {
   const parsed = queueItem.safeParse(record);
   if (!parsed.success) return null;
-  const { key, at, workspace, source, content, title, url, file } = parsed.data;
-  const base = { key, at, workspace: workspace || null, source, state: { kind: "queued" as const }, attempts: 0, refusals: 0, notBefore: 0 };
+  const { key, at, origin, workspace, source, content, title, url, file } = parsed.data;
+  const base = { key, at, origin: origin || null, workspace: workspace || null, source, state: { kind: "queued" as const }, attempts: 0, refusals: 0, notBefore: 0 };
   if (file) {
     return {
       ...base,

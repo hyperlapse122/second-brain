@@ -1,13 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { outboxItemFromQueue } from "./share-queue";
 
-const base = { v: 1, key: "0b6c2a9e-3f1d-4c8a-9b21-5e7d0f4a6c33", at: "2026-12-22T01:02:03.004Z", workspace: "personal", source: "ios-share" };
+const base = { v: 1, key: "0b6c2a9e-3f1d-4c8a-9b21-5e7d0f4a6c33", at: "2026-12-22T01:02:03.004Z", origin: "https://a.example", workspace: "personal", source: "ios-share" };
 
 describe("outboxItemFromQueue", () => {
   it("turns a shared link into a queued text item with the same key and time", () => {
     expect(outboxItemFromQueue({ ...base, kind: "text", content: "제목\nhttps://a.example", title: "제목", url: "https://a.example" })).toEqual({
       key: base.key,
       at: base.at,
+      origin: "https://a.example",
       workspace: "personal",
       source: "ios-share",
       state: { kind: "queued" },
@@ -19,8 +20,8 @@ describe("outboxItemFromQueue", () => {
   });
 
   it("keeps a shared file's name and the words shared with it", () => {
-    const item = outboxItemFromQueue({ ...base, workspace: null, content: "내일까지", file: { name: "[공지] 일정.pdf", mimeType: "application/pdf", size: 12 } });
-    expect(item?.workspace).toBeNull();
+    const item = outboxItemFromQueue({ ...base, origin: null, workspace: null, content: "내일까지", file: { name: "[공지] 일정.pdf", mimeType: "application/pdf", size: 12 } });
+    expect(item).toMatchObject({ origin: null, workspace: null });
     expect(item?.body).toMatchObject({ type: "file", name: "[공지] 일정.pdf", size: 12, content: "내일까지" });
   });
 

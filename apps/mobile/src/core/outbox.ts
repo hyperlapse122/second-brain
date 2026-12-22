@@ -12,6 +12,8 @@ export interface OutboxItem {
   key: string;
   /** When the owner captured it, ISO 8601. */
   at: string;
+  /** The server it was recorded for, the only one it is sent to. Null when recorded signed out. */
+  origin: string | null;
   /** Workspace slug, or null for the grant's default. */
   workspace: string | null;
   source: string;
@@ -65,6 +67,16 @@ export function transition(item: OutboxItem, event: OutboxEvent): OutboxItem | n
   }
 }
 
+/** The server signed in to, and the workspace chosen there for shares. */
+export interface Destination {
+  origin: string;
+  shareWorkspace: string | null;
+}
+
+/** An item recorded signed out belongs to the next server signed in to, and a share to the workspace chosen there. */
+export const claim = (item: OutboxItem, { origin, shareWorkspace }: Destination): OutboxItem =>
+  item.origin === null ? { ...item, origin, workspace: item.workspace ?? (item.source.endsWith("-share") ? shareWorkspace : null) } : item;
+
 /** Waiting to be sent, now or after a delay. A permanent failure waits for the owner. */
 export const isEligible = (item: OutboxItem): boolean => item.state.kind === "queued" || (item.state.kind === "failed" && item.state.retryable);
 
@@ -79,13 +91,15 @@ export const refusalBackoffMs = (refusals: number): number => Math.min(60_000 * 
 
 export interface SenderDeps {
   list(): Promise<OutboxItem[]>;
-  /** Writes the state of an item that still exists. A deleted item stays deleted. */
+  /** Writes what changes of an item that still exists. A deleted item stays deleted. */
   put(item: OutboxItem): Promise<void>;
   remove(item: OutboxItem): Promise<void>;
-  send(item: OutboxItem): Promise<void>;
+  /** Must fail with `signed_out` when the session is no longer for `origin`. */
+  send(item: OutboxItem, origin: string): Promise<void>;
   /** An item is on the server and gone from here: the lists that show it are out of date. */
   sent(): void;
-  signedIn(): Promise<boolean>;
+  /** Null while signed out. */
+  destination(): Promise<Destination | null>;
   /** Runs `run` once after `ms`, replacing the run scheduled before. */
   schedule(ms: number, run: () => void): void;
   now(): number;
@@ -98,15 +112,21 @@ export function createSender(deps: SenderDeps): () => Promise<void> {
 
   async function pass(): Promise<void> {
     const tried = new Set<string>();
+    const listFor = async (destination: Destination) => {
+      for (const item of await deps.list()) if (item.origin === null) await deps.put(claim(item, destination));
+      return (await deps.list()).filter((item) => item.origin === destination.origin);
+    };
+    let destination: Destination | null;
     for (;;) {
-      if (!(await deps.signedIn())) return;
-      const [item] = (await deps.list()).filter((candidate) => !tried.has(candidate.key) && isEligible(candidate) && candidate.notBefore <= deps.now()).sort(inTurn);
+      destination = await deps.destination();
+      if (!destination) return;
+      const [item] = (await listFor(destination)).filter((candidate) => !tried.has(candidate.key) && isEligible(candidate) && candidate.notBefore <= deps.now()).sort(inTurn);
       if (!item) break;
       tried.add(item.key);
       const sending = transition(item, { type: "send" })!;
       await deps.put(sending);
       try {
-        await deps.send(sending);
+        await deps.send(sending, destination.origin);
       } catch (error) {
         const failure = toApiError(error);
         if (isSignedOut(failure)) {
@@ -128,7 +148,7 @@ export function createSender(deps: SenderDeps): () => Promise<void> {
       await deps.remove(sending);
       deps.sent();
     }
-    const waiting = (await deps.list()).filter((item) => item.state.kind === "failed" && item.state.retryable);
+    const waiting = (await listFor(destination)).filter((item) => item.state.kind === "failed" && item.state.retryable);
     const waits = waiting.map((item) => (item.notBefore > 0 ? Math.max(item.notBefore - deps.now(), 0) : backoffMs(item.attempts)));
     if (waits.length > 0) deps.schedule(Math.min(...waits), () => void drain());
   }

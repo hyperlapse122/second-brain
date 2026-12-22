@@ -2,6 +2,7 @@ import { router, Stack } from "expo-router";
 import type { ReactNode } from "react";
 import { Alert, Platform } from "react-native";
 import type { OutboxItem } from "../core/outbox";
+import { serverName } from "../core/outbox-status";
 import { outboxStore } from "../data/outbox";
 import { prefsStore, setPrefs } from "../data/prefs";
 import { useCanWrite, useFilter } from "../data/query";
@@ -30,7 +31,7 @@ export default function Settings() {
   const origin = session.status === "signedIn" ? session.origin : "";
 
   const sections: Section<Item>[] = [
-    { key: "account", title: "계정", data: [{ key: "server", render: () => <Row title="서버" subtitle={origin.replace(/^https:\/\//, "")} /> }] },
+    { key: "account", title: "계정", data: [{ key: "server", render: () => <Row title="서버" subtitle={serverName(origin)} /> }] },
     {
       key: "view",
       title: "보기",

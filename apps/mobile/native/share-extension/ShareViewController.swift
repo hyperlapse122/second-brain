@@ -83,7 +83,7 @@ final class ShareViewController: UIViewController {
     var queued: [(item: SharedItem, file: URL?)] = []
     for item in read.items {
       do {
-        queued.append((item, try ShareQueue.write(item, workspace: config?.workspace)))
+        queued.append((item, try ShareQueue.write(item, config: config)))
       } catch {
         outcome.errors.append(.storage)
       }
