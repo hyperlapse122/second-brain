@@ -17,13 +17,20 @@ export interface OutboxItem {
   source: string;
   body: OutboxBody;
   state: OutboxState;
+  /** Failed sends, which set the delay before the next one. */
   attempts: number;
+  /** Failures the server answered with "try again". Some repeat forever, as a file it cannot convert. */
+  refusals: number;
 }
+
+/** After this many the item waits for the owner, who can still retry or delete it. */
+export const MAX_REFUSALS = 10;
 
 export type OutboxEvent =
   | { type: "send" }
   | { type: "sent" }
-  | { type: "failed"; message: string; retryable: boolean }
+  /** `answered` is true for a server error: being offline, 408, and 429 never count against the item. */
+  | { type: "failed"; message: string; retryable: boolean; answered: boolean }
   /** The send stopped for a reason that is not the item's: it waits again. */
   | { type: "released" }
   | { type: "retry" }
@@ -32,20 +39,24 @@ export type OutboxEvent =
 
 /** The one table of state changes. Null removes the item. An event a state does not take leaves the item as it is. */
 export function transition(item: OutboxItem, event: OutboxEvent): OutboxItem | null {
-  const to = (state: OutboxState, attempts = item.attempts): OutboxItem => ({ ...item, state, attempts });
+  const to = (state: OutboxState, counts: Partial<Pick<OutboxItem, "attempts" | "refusals">> = {}): OutboxItem => ({ ...item, state, ...counts });
   const { kind } = item.state;
   switch (event.type) {
     case "send":
       return isEligible(item) ? to({ kind: "sending" }) : item;
     case "sent":
       return kind === "sending" ? null : item;
-    case "failed":
-      return kind === "sending" ? to({ kind: "failed", message: event.message, retryable: event.retryable }, item.attempts + 1) : item;
+    case "failed": {
+      if (kind !== "sending") return item;
+      const refusals = item.refusals + (event.answered ? 1 : 0);
+      const retryable = event.retryable && refusals < MAX_REFUSALS;
+      return to({ kind: "failed", message: event.message, retryable }, { attempts: item.attempts + 1, refusals });
+    }
     case "released":
     case "launched":
       return kind === "sending" ? to({ kind: "queued" }) : item;
     case "retry":
-      return kind === "failed" ? to({ kind: "queued" }, 0) : item;
+      return kind === "failed" ? to({ kind: "queued" }, { attempts: 0, refusals: 0 }) : item;
   }
 }
 
@@ -93,7 +104,8 @@ export function createSender(deps: SenderDeps): () => Promise<void> {
         const local = !(error instanceof ApiError);
         const retryable = !local && isRetryable(failure);
         const message = local ? "기기에 저장해 둔 내용을 읽지 못했어요." : userMessage(failure);
-        await deps.put(transition(sending, { type: "failed", message, retryable })!);
+        const answered = retryable && failure.status !== null && failure.status >= 500;
+        await deps.put(transition(sending, { type: "failed", message, retryable, answered })!);
         // With no answer at all, the other items would fail the same way.
         if (failure.status === null && retryable) break;
       }

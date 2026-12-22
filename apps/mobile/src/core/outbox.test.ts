@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api-error";
-import { backoffMs, createSender, transition, type OutboxItem, type SenderDeps } from "./outbox";
+import { backoffMs, createSender, MAX_REFUSALS, transition, type OutboxItem, type SenderDeps } from "./outbox";
 
 const item = (key: string, state: OutboxItem["state"] = { kind: "queued" }): OutboxItem => ({
   key,
@@ -10,6 +10,7 @@ const item = (key: string, state: OutboxItem["state"] = { kind: "queued" }): Out
   body: { type: "text", content: key },
   state,
   attempts: 0,
+  refusals: 0,
 });
 
 describe("transition", () => {
@@ -26,6 +27,20 @@ describe("transition", () => {
     const failed = item("a", { kind: "failed", message: "no", retryable: false });
     expect(transition(failed, { type: "send" })).toEqual(failed);
     expect(transition({ ...failed, attempts: 3 }, { type: "retry" })).toMatchObject({ state: { kind: "queued" }, attempts: 0 });
+  });
+
+  it("stops retrying an item the server keeps failing on, but never one that is only offline", () => {
+    const fail = (current: OutboxItem, answered: boolean) =>
+      transition(transition(current, { type: "send" })!, { type: "failed", message: "503", retryable: true, answered })!;
+    let refused = item("a");
+    let offlineItem = item("b");
+    for (let i = 0; i < MAX_REFUSALS; i += 1) {
+      refused = fail(refused, true);
+      offlineItem = fail(offlineItem, false);
+    }
+    expect(refused.state).toMatchObject({ kind: "failed", retryable: false });
+    expect(offlineItem.state).toMatchObject({ kind: "failed", retryable: true });
+    expect(transition(refused, { type: "retry" })).toMatchObject({ attempts: 0, refusals: 0, state: { kind: "queued" } });
   });
 
   it("waits longer after each failure, up to five minutes", () => {
