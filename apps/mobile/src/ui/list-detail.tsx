@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { StyleSheet, useWindowDimensions, View } from "react-native";
+import { AboveKeyboard } from "./above-keyboard";
 import { PaneEdges } from "./insets";
 import { useHandover, useOpenNote, useSelection, useWide } from "./layout";
 import { NotePane } from "./note-view";
@@ -34,7 +35,14 @@ export function ListDetail({ children }: { children: (list: ListProps) => ReactN
       </View>
       <View style={[styles.detail, { borderLeftColor: theme.separator }]}>
         <PaneEdges value={RIGHT}>
-          {selected ? <NotePane key={selected} id={selected} openNote={onOpen} /> : <Empty icon="note" title="노트를 선택하세요" />}
+          {selected ? (
+            <NotePane key={selected} id={selected} openNote={onOpen} />
+          ) : (
+            // The search field and keyboard cover both panes.
+            <AboveKeyboard style={styles.fill}>
+              <Empty icon="note" title="노트를 선택하세요" />
+            </AboveKeyboard>
+          )}
         </PaneEdges>
       </View>
     </View>
@@ -44,4 +52,5 @@ export function ListDetail({ children }: { children: (list: ListProps) => ReactN
 const styles = StyleSheet.create({
   row: { flex: 1, flexDirection: "row" },
   detail: { flex: 1, borderLeftWidth: StyleSheet.hairlineWidth },
+  fill: { flex: 1 },
 });

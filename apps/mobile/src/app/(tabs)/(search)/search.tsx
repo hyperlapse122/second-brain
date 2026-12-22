@@ -1,7 +1,8 @@
 import { Stack } from "expo-router";
 import { useEffect, useState } from "react";
-import { KeyboardAvoidingView, StyleSheet } from "react-native";
+import { StyleSheet } from "react-native";
 import { useFilter, useRecall } from "../../../data/query";
+import { AboveKeyboard } from "../../../ui/above-keyboard";
 import { GroupedList } from "../../../ui/grouped";
 import { ListHeader } from "../../../ui/header";
 import { ListDetail, type ListProps } from "../../../ui/list-detail";
@@ -18,18 +19,11 @@ function useDebounced(value: string, ms: number): string {
   return late;
 }
 
-/** Centres a full-screen state in what the keyboard leaves free. */
-const AboveKeyboard = ({ children }: { children: React.ReactNode }) => (
-  <KeyboardAvoidingView behavior="padding" style={styles.fill}>
-    {children}
-  </KeyboardAvoidingView>
-);
-
 function Results({ query, onOpen, selected }: ListProps & { query: string }) {
   const recall = useRecall(query, useFilter());
   if (!query || !recall.data || recall.data.hits.length === 0) {
     return (
-      <AboveKeyboard>
+      <AboveKeyboard style={styles.fill}>
         {!query ? (
           <Empty icon="search" title="노트를 찾아보세요" message="낱말이나 문장으로 물어볼 수 있어요." />
         ) : recall.data ? (

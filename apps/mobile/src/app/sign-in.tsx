@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { ActivityIndicator, Platform, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { toApiError, userMessage } from "../core/api-error";
 import { parseServerOrigin } from "../core/origin";
 import { signIn } from "../data/auth";
@@ -7,6 +7,7 @@ import { ALLOW_LOCAL_HTTP, DEFAULT_ORIGIN } from "../data/config";
 import { outboxStore } from "../data/outbox";
 import { prefsStore } from "../data/prefs";
 import { useStore } from "../data/store";
+import { AboveKeyboard } from "../ui/above-keyboard";
 import { Button } from "../ui/button";
 import { usePaneInsets } from "../ui/insets";
 import { Txt, typography } from "../ui/text";
@@ -37,7 +38,7 @@ export default function SignIn() {
   };
 
   return (
-    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: theme.background }} behavior="padding">
+    <AboveKeyboard style={{ flex: 1, backgroundColor: theme.background }}>
       <ScrollView
         contentContainerStyle={[styles.content, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24, paddingLeft: insets.left + 24, paddingRight: insets.right + 24 }]}
         keyboardShouldPersistTaps="handled"
@@ -75,7 +76,7 @@ export default function SignIn() {
           <Button label="로그인" onPress={() => void submit()} disabled={busy} />
         </View>
       </ScrollView>
-    </KeyboardAvoidingView>
+    </AboveKeyboard>
   );
 }
 
