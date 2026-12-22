@@ -1,5 +1,6 @@
 import type { BlockNode, InlineNode, ListItemNode } from "@tanstack/markdown";
 import { parseMarkdown } from "@tanstack/markdown/parser";
+import { useState } from "react";
 import { Platform, ScrollView, StyleSheet, Text, View } from "react-native";
 import { linkCitations, linkTarget } from "../core/links";
 import { openExternal } from "./open-link";
@@ -13,6 +14,7 @@ interface Context {
 }
 
 const mono = Platform.OS === "ios" ? "Menlo" : "monospace";
+const MIN_COLUMN = 110;
 
 function inline(nodes: InlineNode[], context: Context): React.ReactNode[] {
   return nodes.map((node, index) => {
@@ -81,6 +83,27 @@ const marker = (item: ListItemNode, ordered: boolean, number: number) => {
   return ordered ? `${number}.` : "•";
 };
 
+/** Shares the width between the columns, and scrolls sideways once they would get too narrow to read. */
+function Table({ node, context }: { node: Extract<BlockNode, { type: "table" }>; context: Context }) {
+  const [available, setAvailable] = useState(0);
+  const width = Math.max(MIN_COLUMN, Math.floor((available - 2 * StyleSheet.hairlineWidth) / node.header.length));
+  return (
+    <ScrollView horizontal onLayout={(event) => setAvailable(event.nativeEvent.layout.width)}>
+      <View style={[styles.table, { borderColor: context.theme.separator }]}>
+        {[node.header, ...node.rows].map((cells, row) => (
+          <View key={row} style={[styles.tableRow, row > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: context.theme.separator }]}>
+            {cells.map((cell, column) => (
+              <Txt key={column} variant="callout" selectable style={[styles.cell, { width }, row === 0 && styles.strong, { textAlign: node.align[column] ?? "left" }]}>
+                {inline(cell.children, context)}
+              </Txt>
+            ))}
+          </View>
+        ))}
+      </View>
+    </ScrollView>
+  );
+}
+
 function block(node: BlockNode, key: number, context: Context): React.ReactNode {
   const { theme } = context;
   switch (node.type) {
@@ -124,21 +147,7 @@ function block(node: BlockNode, key: number, context: Context): React.ReactNode 
         </View>
       );
     case "table":
-      return (
-        <ScrollView key={key} horizontal>
-          <View style={[styles.table, { borderColor: theme.separator }]}>
-            {[node.header, ...node.rows].map((cells, row) => (
-              <View key={row} style={[styles.tableRow, row > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.separator }]}>
-                {cells.map((cell, column) => (
-                  <Txt key={column} variant="callout" selectable style={[styles.cell, row === 0 && styles.strong, { textAlign: node.align[column] ?? "left" }]}>
-                    {inline(cell.children, context)}
-                  </Txt>
-                ))}
-              </View>
-            ))}
-          </View>
-        </ScrollView>
-      );
+      return <Table key={key} node={node} context={context} />;
     case "footnotes":
       return (
         <View key={key} style={styles.list}>
@@ -193,6 +202,6 @@ const styles = StyleSheet.create({
   quote: { borderLeftWidth: 3, paddingLeft: 12, gap: 8 },
   table: { borderWidth: StyleSheet.hairlineWidth, borderRadius: 8 },
   tableRow: { flexDirection: "row" },
-  cell: { width: 140, paddingHorizontal: 10, paddingVertical: 8 },
+  cell: { paddingHorizontal: 10, paddingVertical: 8 },
   rule: { height: StyleSheet.hairlineWidth, marginVertical: 8 },
 });
