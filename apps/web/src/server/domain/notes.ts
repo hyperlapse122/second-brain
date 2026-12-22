@@ -452,14 +452,45 @@ export async function compileNoteFilter(access: Access, filter: NoteFilter): Pro
   return { workspaceIds, where: and(...where)!, ...(filter.tag ? { tag: filter.tag.toLowerCase() } : {}) };
 }
 
-export async function listNotes(access: Access, input: NoteFilter & { before?: number; limit?: number } = {}): Promise<Note[]> {
+export interface NoteCursor {
+  createdAt: number;
+  id: string;
+}
+
+export async function listNotes(access: Access, input: NoteFilter & { before?: number; after?: NoteCursor; limit?: number } = {}): Promise<Note[]> {
   const filter = await compileNoteFilter(access, input);
   if (!filter) return [];
-  const rows = await db()
+  const { after } = input;
+  const query = db()
     .select()
     .from(notes)
-    .where(input.before ? and(filter.where, lt(notes.createdAt, input.before)) : filter.where)
-    .orderBy(input.dueOnly ? notes.dueAt : desc(notes.createdAt));
-  const matched = filter.tag ? rows.filter((note) => note.tags.includes(filter.tag!)) : rows;
-  return matched.slice(0, Math.min(input.limit ?? 50, 500));
+    .where(
+      and(
+        filter.where,
+        input.before ? lt(notes.createdAt, input.before) : undefined,
+        after ? or(lt(notes.createdAt, after.createdAt), and(eq(notes.createdAt, after.createdAt), lt(notes.id, after.id))) : undefined,
+      ),
+    )
+    .orderBy(...(input.dueOnly ? [notes.dueAt] : [desc(notes.createdAt), desc(notes.id)]));
+  const limit = Math.min(input.limit ?? 50, 500);
+  // Tags are a JSON column matched here, so a tag filter has to read every row before it can cut the list.
+  if (!filter.tag) return query.limit(limit);
+  return (await query).filter((note) => note.tags.includes(filter.tag!)).slice(0, limit);
+}
+
+/** Newest first. The cursor names the last note handed out, so notes that share a millisecond are neither skipped nor repeated. */
+export async function pageNotes(
+  access: Access,
+  { cursor, limit, ...filter }: Omit<NoteFilter, "dueOnly"> & { cursor?: string | undefined; limit: number },
+): Promise<{ notes: Note[]; next: string | null }> {
+  const rows = await listNotes(access, { ...filter, ...(cursor ? { after: parseCursor(cursor) } : {}), limit: limit + 1 });
+  const page = rows.slice(0, limit);
+  const last = page.at(-1);
+  return { notes: page, next: rows.length > limit && last ? `${last.createdAt}:${last.id}` : null };
+}
+
+function parseCursor(cursor: string): NoteCursor {
+  const match = /^(\d+(?:\.\d+)?):(.+)$/.exec(cursor);
+  if (!match) throw invalid("Unknown cursor");
+  return { createdAt: Number(match[1]), id: match[2]! };
 }

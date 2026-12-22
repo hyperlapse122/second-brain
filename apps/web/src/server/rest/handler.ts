@@ -4,11 +4,12 @@ import { NOTE_KINDS, NOTE_STATUSES } from "../db/schema.ts";
 import { listAccessibleWorkspaces, type Access } from "../domain/access.ts";
 import { brief } from "../domain/brief.ts";
 import { requireIsoDate } from "../domain/dates.ts";
-import { DomainError, httpStatus, invalid } from "../domain/errors.ts";
-import { captureNote, getNoteDetail } from "../domain/notes.ts";
+import { DomainError, httpStatus, invalid, tooLarge } from "../domain/errors.ts";
+import { captureNote, getNoteDetail, pageNotes } from "../domain/notes.ts";
+import { listContainers } from "../domain/organize.ts";
 import { recall } from "../domain/recall.ts";
 import { resolveToken, TOKEN_PREFIX } from "../domain/tokens.ts";
-import { briefView, noteDetailView, recallHitViews } from "../views.ts";
+import { briefView, iso, noteDetailView, noteRowViews, recallHitViews } from "../views.ts";
 
 const MAX_BODY_BYTES = 512 * 1024;
 
@@ -45,6 +46,13 @@ const recallQuery = z.object({
   status: z.enum(NOTE_STATUSES).optional(),
   tag: z.string().optional(),
   trashed: z.enum(["true", "false"]).transform((v) => v === "true").optional(),
+});
+
+const noteListQuery = z.object({
+  workspace: z.string().optional(),
+  container: z.string().optional(),
+  kind: z.enum(NOTE_KINDS).optional(),
+  cursor: z.string().optional(),
 });
 
 const intParam = (value: string | null, fallback: number, max: number) => {
@@ -84,68 +92,117 @@ export async function handleRest(request: Request): Promise<Response> {
   }
 }
 
+interface Call {
+  request: Request;
+  access: Access;
+  query: URLSearchParams;
+  /** The path's captured segments, decoded. */
+  args: string[];
+}
+
+type Route = [method: "GET" | "POST", path: RegExp, handle: (call: Call) => Promise<Response>];
+
+async function readJson(request: Request): Promise<unknown> {
+  const text = await request.text();
+  if (text.length > MAX_BODY_BYTES) throw tooLarge("Body is too large");
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw invalid("Body must be JSON");
+  }
+}
+
+async function captureText({ request, access }: Call): Promise<Response> {
+  const body = captureBody.parse(await readJson(request));
+  const note = await captureNote(access, {
+    content: body.content,
+    title: body.title,
+    workspace: body.workspace,
+    container: body.container,
+    kind: body.kind,
+    tags: body.tags,
+    dueAt: body.due ? requireIsoDate(body.due) : undefined,
+    // "web" marks a dashboard capture, which ingest trusts with the owner's MCP servers; a token cannot claim it.
+    source: body.source && body.source !== "web" ? body.source : "api",
+    externalUrl: body.url ?? null,
+  });
+  return json({ ok: true, id: note.id }, 201);
+}
+
+async function listWorkspaces({ access }: Call): Promise<Response> {
+  const rows = await listAccessibleWorkspaces(access);
+  return json({
+    ok: true,
+    default: access.defaultWorkspaceId,
+    canWrite: access.canWrite,
+    workspaces: rows.map((w) => ({ id: w.id, slug: w.slug, name: w.name, kind: w.kind, color: w.color, status: w.status })),
+  });
+}
+
+async function listActiveContainers({ access, query }: Call): Promise<Response> {
+  const [rows, spaces] = await Promise.all([
+    listContainers(access, { workspace: query.get("workspace") ?? undefined, status: "active" }),
+    listAccessibleWorkspaces(access),
+  ]);
+  const slug = new Map(spaces.map((w) => [w.id, w.slug]));
+  return json({
+    ok: true,
+    containers: rows.map((c) => ({
+      id: c.id,
+      workspace: slug.get(c.workspaceId) ?? c.workspaceId,
+      kind: c.kind,
+      name: c.name,
+      description: c.description,
+      status: c.status,
+      deadline: iso(c.deadlineAt),
+      noteCount: c.noteCount,
+    })),
+  });
+}
+
+async function listNotePage({ access, query }: Call): Promise<Response> {
+  const filter = noteListQuery.parse(Object.fromEntries(query));
+  const page = await pageNotes(access, { ...filter, limit: intParam(query.get("limit"), 30, 100) });
+  return json({ ok: true, notes: await noteRowViews(page.notes), next: page.next });
+}
+
+async function showNote({ access, args }: Call): Promise<Response> {
+  const detail = await getNoteDetail(access, args[0]!);
+  const view = await noteDetailView(detail);
+  return json({ ok: true, ...view, note: { ...view.note, url: detail.note.externalUrl } });
+}
+
+async function searchNotes({ access, query }: Call): Promise<Response> {
+  const text = query.get("q")?.trim();
+  if (!text) throw invalid("Query parameter q is required");
+  const filter = recallQuery.parse(Object.fromEntries(query));
+  const result = await recall(access, { ...filter, query: text, limit: intParam(query.get("limit"), 8, 30) });
+  return json({ ok: true, semantic: result.semantic, hits: await recallHitViews(result) });
+}
+
+async function showBrief({ access, query }: Call): Promise<Response> {
+  return json({ ok: true, ...(await briefView(await brief(access, query.get("workspace") ?? undefined))) });
+}
+
+const ROUTES: Route[] = [
+  ["POST", /^\/capture$/, captureText],
+  ["GET", /^\/workspaces$/, listWorkspaces],
+  ["GET", /^\/containers$/, listActiveContainers],
+  ["GET", /^\/brief$/, showBrief],
+  ["GET", /^\/recall$/, searchNotes],
+  ["GET", /^\/notes$/, listNotePage],
+  ["GET", /^\/notes\/([^/]+)$/, showNote],
+];
+
 async function route(request: Request, access: Access): Promise<Response> {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api\/v1/, "").replace(/\/+$/, "") || "/";
-  const q = url.searchParams;
-  const only = (method: string) => request.method === method;
-
-  if (path === "/capture") {
-    if (!only("POST")) return fail(405, "method_not_allowed", "Use POST", { Allow: "POST" });
-    const text = await request.text();
-    if (text.length > MAX_BODY_BYTES) return fail(413, "too_large", "Body is too large");
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      throw invalid("Body must be JSON");
-    }
-    const body = captureBody.parse(parsed);
-    const note = await captureNote(access, {
-      content: body.content,
-      title: body.title,
-      workspace: body.workspace,
-      container: body.container,
-      kind: body.kind,
-      tags: body.tags,
-      dueAt: body.due ? requireIsoDate(body.due) : undefined,
-      // "web" marks a dashboard capture, which ingest trusts with the owner's MCP servers; a token cannot claim it.
-      source: body.source && body.source !== "web" ? body.source : "api",
-      externalUrl: body.url ?? null,
-    });
-    return json({ ok: true, id: note.id }, 201);
+  for (const [method, pattern, handle] of ROUTES) {
+    const match = pattern.exec(path);
+    if (!match) continue;
+    if (request.method !== method) return fail(405, "method_not_allowed", `Use ${method}`, { Allow: method });
+    return handle({ request, access, query: url.searchParams, args: match.slice(1).map(decodeURIComponent) });
   }
-
-  if (!only("GET")) return fail(405, "method_not_allowed", "Use GET", { Allow: "GET" });
-
-  if (path === "/recall") {
-    const query = q.get("q")?.trim();
-    if (!query) throw invalid("Query parameter q is required");
-    const filter = recallQuery.parse(Object.fromEntries(q));
-    const result = await recall(access, { ...filter, query, limit: intParam(q.get("limit"), 8, 30) });
-    return json({ ok: true, semantic: result.semantic, hits: await recallHitViews(result) });
-  }
-
-  if (path === "/brief") {
-    return json({ ok: true, ...(await briefView(await brief(access, q.get("workspace") ?? undefined))) });
-  }
-
-  if (path === "/workspaces") {
-    const rows = await listAccessibleWorkspaces(access);
-    return json({
-      ok: true,
-      default: access.defaultWorkspaceId,
-      canWrite: access.canWrite,
-      workspaces: rows.map((w) => ({ id: w.id, slug: w.slug, name: w.name, kind: w.kind, color: w.color, status: w.status })),
-    });
-  }
-
-  const noteMatch = /^\/notes\/([^/]+)$/.exec(path);
-  if (noteMatch) {
-    const detail = await getNoteDetail(access, decodeURIComponent(noteMatch[1]!));
-    const view = await noteDetailView(detail);
-    return json({ ok: true, ...view, note: { ...view.note, url: detail.note.externalUrl } });
-  }
-
+  if (request.method !== "GET") return fail(405, "method_not_allowed", "Use GET", { Allow: "GET" });
   return fail(404, "not_found", `No route for ${path}`);
 }
