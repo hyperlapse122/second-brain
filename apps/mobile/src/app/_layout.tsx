@@ -11,9 +11,6 @@ import { useStore } from "../data/store";
 import { Snackbar } from "../ui/snackbar";
 import { useTheme } from "../ui/theme";
 
-// A modal opened by a link still has the tabs under it.
-export const unstable_settings = { anchor: "(tabs)" };
-
 void SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {

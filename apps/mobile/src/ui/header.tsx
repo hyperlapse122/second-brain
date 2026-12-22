@@ -9,7 +9,7 @@ import { usePaneInsets } from "./insets";
 import { useSelection, useWide } from "./layout";
 import { moveNoteScreen, suggestionLabel } from "./note-item";
 import { shareNote } from "./note-view";
-import { Symbol } from "./symbol";
+import { SymbolIcon } from "./symbol";
 import { useTheme } from "./theme";
 
 /**
@@ -97,7 +97,7 @@ export function ComposeButton() {
         android_ripple={{ color: theme.ripple }}
         style={styles.fabPress}
       >
-        <Symbol name="add" size={24} />
+        <SymbolIcon name="add" size={24} />
       </Pressable>
     </View>
   );

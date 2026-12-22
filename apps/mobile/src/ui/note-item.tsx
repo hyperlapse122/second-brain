@@ -1,12 +1,12 @@
 import type { NoteRow } from "@h82/brain-api";
 import { Link, router } from "expo-router";
 import { Alert, Platform, Pressable, StyleSheet } from "react-native";
-import { formatDue, formatRelative, plainPreview } from "../core/format";
+import { bodyWithoutTitle, formatDue, formatRelative, plainPreview } from "../core/format";
 import { suggestionOf } from "../core/suggestion";
 import { acceptSuggestion, setDone, trashNote } from "../data/actions";
 import { useCanWrite } from "../data/query";
 import { Row } from "./row";
-import { Symbol } from "./symbol";
+import { SymbolIcon } from "./symbol";
 import { useTheme } from "./theme";
 
 export const titleOf = (note: Pick<NoteRow, "title" | "content">) => note.title || plainPreview(note.content).slice(0, 80) || "제목 없음";
@@ -15,15 +15,15 @@ export const suggestionLabel = (suggested: NonNullable<NoteRow["suggested"]>) =>
 
 export const moveNoteScreen = (id: string) => router.push({ pathname: "/move", params: { id } });
 
-function subtitleOf(note: NoteRow): string {
+/** When and where, then the suggestion. */
+function detailOf(note: NoteRow): string {
   const now = Date.now();
-  const preview = plainPreview(note.summary || note.content);
   const meta = [
     note.done ? "완료" : note.due ? `기한 ${formatDue(Date.parse(note.due), now)}` : formatRelative(Date.parse(note.updated), now),
     note.container ?? "인박스",
   ].join(" · ");
   const suggestion = suggestionOf(note);
-  return [preview === titleOf(note) ? "" : preview.slice(0, 120), meta, suggestion ? `제안: ${suggestionLabel(suggestion)}` : ""].filter(Boolean).join("\n");
+  return [meta, suggestion ? `제안: ${suggestionLabel(suggestion)}` : ""].filter(Boolean).join("\n");
 }
 
 function Checkbox({ note }: { note: NoteRow }) {
@@ -38,7 +38,7 @@ function Checkbox({ note }: { note: NoteRow }) {
       android_ripple={{ color: theme.ripple, borderless: true, radius: 24 }}
       style={styles.checkbox}
     >
-      <Symbol name={done ? "taskDone" : "taskOpen"} size={24} color={done ? theme.accent : theme.secondary} />
+      <SymbolIcon name={done ? "taskDone" : "taskOpen"} size={24} color={done ? theme.accent : theme.secondary} />
     </Pressable>
   );
 }
@@ -51,9 +51,11 @@ export function NoteItem({ note, selected, onOpen }: { note: NoteRow; selected?:
   const canWrite = useCanWrite();
   const title = titleOf(note);
   const suggestion = suggestionOf(note);
+  const preview = plainPreview(note.summary || bodyWithoutTitle(note.content, title));
   const row = {
     title,
-    subtitle: subtitleOf(note),
+    subtitle: preview === title ? "" : preview.slice(0, 120),
+    detail: detailOf(note),
     titleLines: 2,
     selected,
     leading: note.kind === "task" && canWrite ? <Checkbox note={note} /> : undefined,

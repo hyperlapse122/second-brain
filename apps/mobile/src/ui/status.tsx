@@ -3,7 +3,7 @@ import { toApiError, userMessage } from "../core/api-error";
 import { Button } from "./button";
 import type { SymbolName } from "./icons";
 import { usePaneInsets } from "./insets";
-import { Symbol } from "./symbol";
+import { SymbolIcon } from "./symbol";
 import { Txt } from "./text";
 import { useTheme } from "./theme";
 
@@ -36,7 +36,7 @@ export function Empty({ icon = "empty", title, message, action }: { icon?: Symbo
   return (
     <Centered>
       <View style={styles.group}>
-        <Symbol name={icon} size={40} color={theme.tertiary} />
+        <SymbolIcon name={icon} size={40} color={theme.tertiary} />
         <Txt variant="headline" style={styles.center}>
           {title}
         </Txt>

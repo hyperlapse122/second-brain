@@ -27,5 +27,6 @@ export type Tone = "text" | "secondary" | "tertiary" | "accent" | "destructive";
 
 export function Txt({ variant = "body", tone = "text", style, ...props }: TextProps & { variant?: Variant; tone?: Tone }) {
   const theme: Theme = useTheme();
-  return <Text dynamicTypeRamp={ramp[variant]} {...props} style={[typography[variant], { color: theme[tone] }, style]} />;
+  // Korean wraps between words, not between the syllables of one.
+  return <Text dynamicTypeRamp={ramp[variant]} lineBreakStrategyIOS="hangul-word" {...props} style={[typography[variant], { color: theme[tone] }, style]} />;
 }
