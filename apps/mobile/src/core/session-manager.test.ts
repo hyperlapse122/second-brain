@@ -62,6 +62,14 @@ describe("session manager", () => {
     expect(state.stored?.tokens.refreshToken).toBe("r1");
   });
 
+  it("stays signed in when the server fails while refreshing", async () => {
+    const { manager, state } = setup(session(1, 0), async () => {
+      throw new ApiError({ status: 503, code: "unavailable", message: "busy" });
+    });
+    await expect(manager.fresh()).rejects.toMatchObject({ status: 503 });
+    expect(state.stored).toEqual(session(1, 0));
+  });
+
   it("goes on with the newest tokens when they cannot be stored, and stores them later", async () => {
     let n = 1;
     const { manager, state, refresh } = setup(session(1, 0), async () => tokens((n += 1)));
@@ -116,10 +124,9 @@ describe("session manager", () => {
 
   it("does not bring a signed-out session back when a slow refresh finishes", async () => {
     let finish: (value: Tokens) => void = () => {};
-    const { manager, state } = setup(session(1, 0), () => new Promise<Tokens>((resolve) => (finish = resolve)));
+    const { manager, state, refresh } = setup(session(1, 0), () => new Promise<Tokens>((resolve) => (finish = resolve)));
     const pending = manager.fresh();
-    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
     await manager.signOut();
     finish(tokens(2));
     await expect(pending).rejects.toMatchObject({ code: "signed_out" });

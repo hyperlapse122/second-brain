@@ -16,20 +16,21 @@ import { Row } from "../ui/row";
 import { Empty } from "../ui/status";
 import { Txt } from "../ui/text";
 
-const confirmRemove = (item: OutboxItem) =>
+const confirmRemove = (item: OutboxItem, onRemove: () => void) =>
   Alert.alert("이 항목을 지울까요?", "서버에 아직 저장되지 않았어요. 지우면 되돌릴 수 없어요.", [
     { text: "취소", style: "cancel" },
     {
       text: "지우기",
       style: "destructive",
       onPress: () => {
+        onRemove();
         router.back();
         remove(item.key);
       },
     },
   ]);
 
-function WaitingItem({ item }: { item: OutboxItem }) {
+function WaitingItem({ item, onRemove }: { item: OutboxItem; onRemove: () => void }) {
   const session = useStore(sessionStore);
   const signedInTo = session.status === "signedIn" ? session.origin : null;
   const [copied, setCopied] = useState(false);
@@ -49,7 +50,7 @@ function WaitingItem({ item }: { item: OutboxItem }) {
   if (state.kind === "failed" && state.workspaceRefused && isForServer(item, signedInTo)) {
     actions.push({ key: "default", render: () => <Row title="기본 워크스페이스로 보내기" tone="accent" onPress={() => retry(item.key, "retryInDefault")} /> });
   }
-  actions.push({ key: "remove", render: () => <Row title="지우기" tone="destructive" onPress={() => confirmRemove(item)} /> });
+  actions.push({ key: "remove", render: () => <Row title="지우기" tone="destructive" onPress={() => confirmRemove(item, onRemove)} /> });
 
   const sections: Section<WaitingRow>[] = [
     {
@@ -90,6 +91,7 @@ export default function Waiting() {
   const item = useStore(outboxStore).find((candidate) => candidate.key === id);
   const signedIn = useStore(sessionStore).status === "signedIn";
   const canGoBack = useCanGoBack();
+  const [removed, setRemoved] = useState(false);
   // A session that ends takes the screens below this one away, and with them the way out.
   useEffect(() => {
     if (!canGoBack) router.replace(signedIn ? "/" : "/sign-in");
@@ -104,7 +106,7 @@ export default function Waiting() {
           </Stack.Toolbar.Button>
         </Stack.Toolbar>
       ) : null}
-      {item ? <WaitingItem item={item} /> : <Empty icon="taskDone" title="보냈어요" message="이제 서버에 있어요." />}
+      {item ? <WaitingItem item={item} onRemove={() => setRemoved(true)} /> : removed ? null : <Empty icon="taskDone" title="보냈어요" message="이제 서버에 있어요." />}
     </>
   );
 }

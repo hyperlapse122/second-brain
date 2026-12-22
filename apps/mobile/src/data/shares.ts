@@ -52,6 +52,8 @@ export const importShares = oneAtATime(async () => {
 
 /** Gives up on an item that cannot be imported. */
 export function removeShare(name: string): void {
-  entry(name).delete();
+  const left = entry(name);
+  // An import may have taken it in while the owner was deciding.
+  if (left.exists) left.delete();
   importProblems.set(importProblems.get().filter((problem) => problem.name !== name));
 }
