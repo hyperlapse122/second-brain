@@ -45,6 +45,14 @@ const authPost = (path: string, body: BodyInit, headers: Record<string, string>)
   handleAuth(new Request(`${ORIGIN}/api/auth${path}`, { method: "POST", body, headers: { Origin: ORIGIN, ...headers } }));
 const asJson = { "Content-Type": "application/json" };
 
+/** One browser session for the file: password sign-in allows 10 tries in 15 minutes. */
+let browser: ReturnType<typeof signInBrowser> | undefined;
+async function signInBrowser() {
+  const session = await authPost("/sign-in/email", JSON.stringify(OWNER), asJson);
+  const { user } = (await session.json()) as { user: { id: string } };
+  return { cookie: session.headers.getSetCookie().map((c) => c.split(";")[0]).join("; "), user };
+}
+
 /** The app's sign-in, against the real provider: register, sign in, authorize with PKCE, consent, exchange the code. */
 async function signIn({ scope = "memory:read memory:write offline_access", workspaceIds = null, write = true, resource = `${ORIGIN}/mcp` }: SignIn = {}) {
   const registered = await authPost(
@@ -53,9 +61,7 @@ async function signIn({ scope = "memory:read memory:write offline_access", works
     asJson,
   );
   const { client_id: clientId } = (await registered.json()) as { client_id: string };
-  const session = await authPost("/sign-in/email", JSON.stringify(OWNER), asJson);
-  const cookie = session.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
-  const { user } = (await session.json()) as { user: { id: string } };
+  const { cookie, user } = await (browser ??= signInBrowser());
 
   const verifier = "v".repeat(64);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
@@ -176,6 +182,15 @@ describe("REST with an OAuth access token from the app's sign-in", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("ends the refresh token when the app signs out", async () => {
+    const { clientId, refreshToken } = await signIn();
+    const form = { "Content-Type": "application/x-www-form-urlencoded" };
+    const revoked = await authPost("/oauth2/revoke", new URLSearchParams({ token: refreshToken, token_type_hint: "refresh_token", client_id: clientId }), form);
+    expect(revoked.status).toBe(200);
+
+    expect(await refresh(clientId, refreshToken)).toMatchObject({ status: 400, body: { error: "invalid_grant" } });
   });
 
   it("answers 401 for a token it cannot verify for this server", async () => {
