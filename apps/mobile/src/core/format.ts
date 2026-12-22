@@ -62,3 +62,9 @@ export function plainPreview(text: string): string {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+/** A note's first line often repeats its title, which the screen already shows. */
+export function bodyWithoutTitle(content: string, title: string): string {
+  const [first = "", ...rest] = content.replace(/^\s+/, "").split("\n");
+  return first.replace(/^#{1,6}\s+/, "").trim() === title.trim() ? rest.join("\n").replace(/^\s+/, "") : content;
+}

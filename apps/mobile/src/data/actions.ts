@@ -37,5 +37,7 @@ export const moveNote = (note: Pick<NoteRow, "id">, to: { workspace?: string; co
 export const trashNote = (note: Pick<NoteRow, "id">) =>
   act(
     () => api.trash(note.id),
-    { message: "노트를 삭제했어요", undo: () => void act(() => api.restore(note.id), { message: "노트를 되돌렸어요" }) },
+    { message: "노트를 삭제했어요", undo: () => void restoreNote(note) },
   );
+
+export const restoreNote = (note: Pick<NoteRow, "id">) => act(() => api.restore(note.id), { message: "노트를 되돌렸어요" });

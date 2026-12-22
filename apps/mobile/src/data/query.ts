@@ -60,7 +60,7 @@ export const useNotes = (workspace: string | null, container: string | null) =>
     getNextPageParam: (page) => page.next,
   });
 
-export const useNote = (id: string) => useQuery({ queryKey: ["note", id], queryFn: ({ signal }) => api.note(id, signal) });
+export const useNote = (id: string, enabled = true) => useQuery({ queryKey: ["note", id], queryFn: ({ signal }) => api.note(id, signal), enabled });
 
 /** A query for words no longer typed is cancelled through its signal. */
 export const useRecall = (query: string, workspace: string | null) =>

@@ -1,3 +1,4 @@
+import { parseMarkdown } from "@tanstack/markdown/parser";
 import { describe, expect, it } from "vitest";
 import { linkCitations, linkTarget } from "./links";
 
@@ -28,5 +29,12 @@ describe("linkTarget", () => {
 
   it("ignores other schemes and relative paths", () => {
     expect(["javascript:alert(1)", "file:///etc/passwd", "dev.h82.secondbrain:/oauth", "/settings", "//evil.example"].map((href) => linkTarget(href, origin).type)).toEqual(["none", "none", "none", "none", "none"]);
+  });
+});
+
+describe("the parser and the links together", () => {
+  it("keeps a citation a link to the note", () => {
+    const [paragraph] = parseMarkdown(linkCitations(`근거 [${a}]`)).children;
+    expect(paragraph).toMatchObject({ type: "paragraph", children: [{ type: "text" }, { type: "link", href: `/notes/${a}` }] });
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDue, formatRelative, formatSize, plainPreview } from "./format";
+import { bodyWithoutTitle, formatDue, formatRelative, formatSize, plainPreview } from "./format";
 
 const at = (day: number, hour = 12, minute = 0) => new Date(2026, 11, day, hour, minute).getTime();
 
@@ -21,6 +21,11 @@ describe("dates", () => {
 describe("text", () => {
   it("strips Markdown marks and citations from a preview", () => {
     expect(plainPreview("## 제목\n- **굵게** [링크](https://a.example) [n_0123456789abcdefghijkl]")).toBe("제목 굵게 링크");
+  });
+
+  it("drops a first line that repeats the title", () => {
+    expect(bodyWithoutTitle("# 제목\n\n본문", "제목")).toBe("본문");
+    expect(bodyWithoutTitle("다른 첫 줄\n본문", "제목")).toBe("다른 첫 줄\n본문");
   });
 
   it("writes file sizes", () => {
