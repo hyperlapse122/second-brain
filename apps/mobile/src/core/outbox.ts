@@ -1,0 +1,122 @@
+import { ApiError, isRetryable, isSignedOut, toApiError, userMessage } from "./api-error";
+
+export type OutboxBody =
+  | { type: "text"; content: string; title?: string | undefined; url?: string | undefined }
+  /** `path` is relative to the outbox directory: an app's container moves between installs. */
+  | { type: "file"; path: string; name: string; mimeType: string; size: number; content?: string | undefined; title?: string | undefined };
+
+export type OutboxState = { kind: "queued" } | { kind: "sending" } | { kind: "failed"; message: string; retryable: boolean };
+
+export interface OutboxItem {
+  /** `once.key`: the server answers a second send of it with the note the first one made. */
+  key: string;
+  /** When the owner captured it, ISO 8601. */
+  at: string;
+  /** Workspace slug, or null for the grant's default. */
+  workspace: string | null;
+  source: string;
+  body: OutboxBody;
+  state: OutboxState;
+  attempts: number;
+}
+
+export type OutboxEvent =
+  | { type: "send" }
+  | { type: "sent" }
+  | { type: "failed"; message: string; retryable: boolean }
+  /** The send stopped for a reason that is not the item's: it waits again. */
+  | { type: "released" }
+  | { type: "retry" }
+  /** The app started. A `sending` item here means it died mid-send. */
+  | { type: "launched" };
+
+/** The one table of state changes. Null removes the item. An event a state does not take leaves the item as it is. */
+export function transition(item: OutboxItem, event: OutboxEvent): OutboxItem | null {
+  const to = (state: OutboxState, attempts = item.attempts): OutboxItem => ({ ...item, state, attempts });
+  const { kind } = item.state;
+  switch (event.type) {
+    case "send":
+      return isEligible(item) ? to({ kind: "sending" }) : item;
+    case "sent":
+      return kind === "sending" ? null : item;
+    case "failed":
+      return kind === "sending" ? to({ kind: "failed", message: event.message, retryable: event.retryable }, item.attempts + 1) : item;
+    case "released":
+    case "launched":
+      return kind === "sending" ? to({ kind: "queued" }) : item;
+    case "retry":
+      return kind === "failed" ? to({ kind: "queued" }, 0) : item;
+  }
+}
+
+/** Waiting to be sent, now or after a delay. A permanent failure waits for the owner. */
+export const isEligible = (item: OutboxItem): boolean => item.state.kind === "queued" || (item.state.kind === "failed" && item.state.retryable);
+
+export const backoffMs = (attempts: number): number => Math.min(2000 * 2 ** Math.max(attempts - 1, 0), 5 * 60_000);
+
+export interface SenderDeps {
+  /** Oldest first. */
+  list(): Promise<OutboxItem[]>;
+  /** Writes the state of an item that still exists. A deleted item stays deleted. */
+  put(item: OutboxItem): Promise<void>;
+  remove(item: OutboxItem): Promise<void>;
+  send(item: OutboxItem): Promise<void>;
+  signedIn(): Promise<boolean>;
+  /** Runs `run` once after `ms`, replacing the run scheduled before. */
+  schedule(ms: number, run: () => void): void;
+}
+
+/** Sends one item at a time. A call while a pass runs waits for that pass and the one more it asks for. */
+export function createSender(deps: SenderDeps): () => Promise<void> {
+  let running: Promise<void> | null = null;
+  let again = false;
+
+  async function pass(): Promise<void> {
+    const tried = new Set<string>();
+    for (;;) {
+      if (!(await deps.signedIn())) return;
+      const item = (await deps.list()).find((candidate) => !tried.has(candidate.key) && isEligible(candidate));
+      if (!item) break;
+      tried.add(item.key);
+      const sending = transition(item, { type: "send" })!;
+      await deps.put(sending);
+      try {
+        await deps.send(sending);
+        await deps.remove(sending);
+      } catch (error) {
+        const failure = toApiError(error);
+        if (isSignedOut(failure)) {
+          await deps.put(transition(sending, { type: "released" })!);
+          return;
+        }
+        // The API client throws only ApiError. Anything else is this device's (a file gone from disk) and is permanent.
+        const local = !(error instanceof ApiError);
+        const retryable = !local && isRetryable(failure);
+        const message = local ? "기기에 저장해 둔 내용을 읽지 못했어요." : userMessage(failure);
+        await deps.put(transition(sending, { type: "failed", message, retryable })!);
+        // With no answer at all, the other items would fail the same way.
+        if (failure.status === null && retryable) break;
+      }
+    }
+    const waiting = (await deps.list()).filter((item) => item.state.kind === "failed" && item.state.retryable);
+    if (waiting.length > 0) deps.schedule(backoffMs(Math.min(...waiting.map((item) => item.attempts))), () => void drain());
+  }
+
+  function drain(): Promise<void> {
+    if (running) {
+      again = true;
+      return running;
+    }
+    running = (async () => {
+      do {
+        again = false;
+        await pass();
+      } while (again);
+    })().finally(() => {
+      running = null;
+    });
+    return running;
+  }
+
+  return drain;
+}

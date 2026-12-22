@@ -1,0 +1,119 @@
+import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "./api-error";
+import { backoffMs, createSender, transition, type OutboxItem, type SenderDeps } from "./outbox";
+
+const item = (key: string, state: OutboxItem["state"] = { kind: "queued" }): OutboxItem => ({
+  key,
+  at: "2026-01-01T00:00:00.000Z",
+  workspace: null,
+  source: "mobile",
+  body: { type: "text", content: key },
+  state,
+  attempts: 0,
+});
+
+describe("transition", () => {
+  it("removes only an item that was being sent", () => {
+    expect(transition(item("a", { kind: "sending" }), { type: "sent" })).toBeNull();
+    expect(transition(item("a"), { type: "sent" })).toEqual(item("a"));
+  });
+
+  it("queues again what was being sent when the app died", () => {
+    expect(transition(item("a", { kind: "sending" }), { type: "launched" })?.state).toEqual({ kind: "queued" });
+  });
+
+  it("keeps a permanent failure until the owner asks for another try", () => {
+    const failed = item("a", { kind: "failed", message: "no", retryable: false });
+    expect(transition(failed, { type: "send" })).toEqual(failed);
+    expect(transition({ ...failed, attempts: 3 }, { type: "retry" })).toMatchObject({ state: { kind: "queued" }, attempts: 0 });
+  });
+
+  it("waits longer after each failure, up to five minutes", () => {
+    expect([1, 2, 3, 20].map(backoffMs)).toEqual([2000, 4000, 8000, 300_000]);
+  });
+});
+
+function setup(items: OutboxItem[], send: SenderDeps["send"], signedIn = true) {
+  const store = new Map(items.map((i) => [i.key, i]));
+  const sent = vi.fn(send);
+  const scheduled: number[] = [];
+  const drain = createSender({
+    list: async () => [...store.values()],
+    put: async (next) => {
+      if (store.has(next.key)) store.set(next.key, next);
+    },
+    remove: async (done) => {
+      store.delete(done.key);
+    },
+    send: sent,
+    signedIn: async () => signedIn,
+    schedule: (ms) => scheduled.push(ms),
+  });
+  return { store, sent, scheduled, drain };
+}
+
+const offline = () => new ApiError({ status: null, code: "network", message: "offline" });
+
+describe("sender", () => {
+  it("sends every waiting item once, even when asked twice", async () => {
+    const { store, sent, drain } = setup([item("a"), item("b")], async () => {});
+    await Promise.all([drain(), drain()]);
+    expect(sent.mock.calls.map(([i]) => i.key)).toEqual(["a", "b"]);
+    expect(store.size).toBe(0);
+  });
+
+  it("picks up an item added while it was sending", async () => {
+    const context = setup([item("a")], async (current) => {
+      if (current.key === "a") {
+        context.store.set("b", item("b"));
+        void context.drain();
+      }
+    });
+    await context.drain();
+    expect(context.store.size).toBe(0);
+  });
+
+  it("stops at the first item when offline and tries again later", async () => {
+    const { store, sent, scheduled, drain } = setup([item("a"), item("b")], async () => {
+      throw offline();
+    });
+    await drain();
+    expect(sent).toHaveBeenCalledTimes(1);
+    expect(store.get("a")).toMatchObject({ state: { kind: "failed", retryable: true }, attempts: 1 });
+    expect(store.get("b")?.state).toEqual({ kind: "queued" });
+    expect(scheduled).toEqual([2000]);
+  });
+
+  it("goes past a refused item and keeps it for the owner", async () => {
+    const { store, scheduled, drain } = setup([item("a"), item("b")], async (current) => {
+      if (current.key === "a") throw new ApiError({ status: 400, code: "bad_request", message: "no" });
+    });
+    await drain();
+    expect([...store.keys()]).toEqual(["a"]);
+    expect(store.get("a")?.state).toMatchObject({ kind: "failed", retryable: false });
+    expect(scheduled).toEqual([]);
+  });
+
+  it("treats an unreadable file as permanent", async () => {
+    const { store, drain } = setup([item("a")], async () => {
+      throw new Error("ENOENT");
+    });
+    await drain();
+    expect(store.get("a")?.state).toMatchObject({ kind: "failed", retryable: false });
+  });
+
+  it("leaves items alone while signed out", async () => {
+    const { store, sent, drain } = setup([item("a")], async () => {}, false);
+    await drain();
+    expect(sent).not.toHaveBeenCalled();
+    expect(store.get("a")?.state).toEqual({ kind: "queued" });
+  });
+
+  it("releases the item when the session ends mid-send", async () => {
+    const { store, drain } = setup([item("a")], async () => {
+      throw new ApiError({ status: 401, code: "signed_out", message: "Signed out" });
+    });
+    await drain();
+    expect(store.get("a")).toMatchObject({ state: { kind: "queued" }, attempts: 0 });
+  });
+});
