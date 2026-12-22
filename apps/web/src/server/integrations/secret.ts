@@ -57,17 +57,23 @@ export async function patchIntegrationSecret(id: string, change: (current: strin
   return (await swapSecret(cell, change, Object.keys(also).length > 0)).secret;
 }
 
-export async function patchAccountSecret(provider: AccountProvider, change: (current: string) => string | Promise<string>, also: Also = {}): Promise<PatchedSecret> {
-  const cell: SecretCell = {
-    async read() {
-      const row = await db().select({ secretEnc: accountConnections.secretEnc }).from(accountConnections).where(eq(accountConnections.provider, provider)).get();
-      if (!row) throw new Error("This account was disconnected");
-      return row.secretEnc;
-    },
-    async replace(expected, secretEnc) {
-      const match = and(eq(accountConnections.provider, provider), eq(accountConnections.secretEnc, expected));
-      return Boolean(await db().update(accountConnections).set({ secretEnc, ...also }).where(match).returning({ provider: accountConnections.provider }).get());
-    },
-  };
-  return swapSecret(cell, change, Object.keys(also).length > 0);
-}
+const accountCell = (provider: AccountProvider, also: Partial<typeof accountConnections.$inferInsert>): SecretCell => ({
+  async read() {
+    const row = await db().select({ secretEnc: accountConnections.secretEnc }).from(accountConnections).where(eq(accountConnections.provider, provider)).get();
+    if (!row) throw new Error("This account was disconnected");
+    return row.secretEnc;
+  },
+  async replace(expected, secretEnc) {
+    const match = and(eq(accountConnections.provider, provider), eq(accountConnections.secretEnc, expected));
+    return Boolean(await db().update(accountConnections).set({ secretEnc, ...also }).where(match).returning({ provider: accountConnections.provider }).get());
+  },
+});
+
+/** Writes the start of a sign-in, with the `oauthState` that finds it again. */
+export const patchAccountSecret = (provider: AccountProvider, change: (current: string) => string | Promise<string>, also: Required<Also>) => swapSecret(accountCell(provider, also), change, true);
+
+/**
+ * Saves tokens a refresh returned. They prove the sign-in works, so the write also takes back a `signin` that a
+ * concurrent run set when GitHub refused it the same refresh token and these tokens came later than it waited.
+ */
+export const rotateAccountSecret = (provider: AccountProvider, change: (current: string) => string | Promise<string>) => swapSecret(accountCell(provider, { status: "active", lastError: null }), change, false);

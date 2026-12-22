@@ -13,7 +13,7 @@ import { QUERIES } from "./query-cost.ts";
 import { dueIntegrations } from "./due.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
-import { patchAccountSecret, patchIntegrationSecret } from "./secret.ts";
+import { patchIntegrationSecret, rotateAccountSecret } from "./secret.ts";
 import { settingsWrites, splitConfig, type SettingsPatches, type SettingsViews } from "./settings-table.ts";
 import type { MailSource, SourceContext } from "./types.ts";
 import { ACCOUNT_PROVIDER_NAMES, needsSignin, usesAccountLogin, type AccountProvider } from "../../shared/enums.ts";
@@ -159,7 +159,7 @@ async function accountReach(row: Integration, provider: AccountProvider): Promis
     account: connection.account,
     config: row.config,
     async patchSecret(change) {
-      const patched = await patchAccountSecret(provider, change);
+      const patched = await rotateAccountSecret(provider, change);
       held = patched.secretEnc;
       return patched.secret;
     },

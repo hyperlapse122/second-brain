@@ -7,7 +7,7 @@ import { MAX_ITEMS_PER_RUN } from "./types.ts";
 export const QUERIES = {
   /** `runSync` around the provider: load the row, stamp the attempt, write the outcome or the error status. */
   run: 3,
-  /** `patchIntegrationSecret` or `patchAccountSecret` after a token refresh: up to 5 compare-and-swap attempts of a read and a write. */
+  /** `patchIntegrationSecret` or `rotateAccountSecret` after a token refresh: up to 5 compare-and-swap attempts of a read and a write. */
   secretRotation: 10,
   /** One `saveCursor`; `itemProgress` saves twice around each item. */
   cursorSave: 1,

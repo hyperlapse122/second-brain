@@ -20,13 +20,14 @@ const access = ownerAccess("web");
 const ORIGIN = "https://brain.example";
 
 /** GitHub as this account sees it: a code for tokens, the account's name, no installation, and nothing to find. */
-const github = { login: "octocat", refused: false, queries: [] as string[], unauthorized: undefined as undefined | (() => Promise<void>) };
+const github = { login: "octocat", refused: false, queries: [] as string[], unauthorized: undefined as undefined | (() => Promise<void>), refreshing: undefined as undefined | (() => Promise<unknown>) };
 
 async function answer(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input);
   if (url === "https://github.com/login/oauth/access_token") {
     const form = new URLSearchParams(String(init?.body));
     if (form.get("grant_type") === "refresh_token") {
+      await github.refreshing?.();
       return github.refused ? Response.json({ error: "bad_refresh_token" }) : Response.json({ access_token: "ghu_2", expires_in: 28800, refresh_token: "ghr_2" });
     }
     return form.get("client_id") === "gh-cid" && form.get("code") === "c" && form.get("code_verifier")
@@ -48,7 +49,7 @@ let store: ReturnType<typeof testDb>;
 const db = () => store.db;
 
 beforeEach(async () => {
-  Object.assign(github, { login: "octocat", refused: false, queries: [], unauthorized: undefined });
+  Object.assign(github, { login: "octocat", refused: false, queries: [], unauthorized: undefined, refreshing: undefined });
   vi.stubGlobal("fetch", vi.fn(answer));
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   store = testDb();
@@ -197,6 +198,19 @@ describe("a sign-in GitHub no longer accepts", () => {
 
     expect(await connection()).toMatchObject({ status: "active", lastError: null });
     expect(await tokens()).toMatchObject({ refreshToken: "ghr_1" });
+  });
+
+  it("takes the sign-in back when a slow refresh succeeds after another run gave up on it", async () => {
+    const work = await add("work");
+    await signIn();
+    await expire();
+    // The other run was refused the refresh token this one had used, and stopped waiting for the new tokens.
+    github.refreshing = () => db().update(accountConnections).set({ status: "signin", lastError: "bad_refresh_token" });
+
+    expect((await sync(work.id)).error).toBeUndefined();
+
+    expect(await connection()).toMatchObject({ status: "active", lastError: null });
+    expect(await tokens()).toMatchObject({ refreshToken: "ghr_2" });
   });
 });
 
