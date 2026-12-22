@@ -158,14 +158,14 @@ export function registerNoteTools({ access, tool }: ToolContext): void {
     {
       title: "List notes",
       description:
-        "List notes, newest first, with filters: container ('inbox' for unfiled notes, which also shows the classifier's suggestion so you can accept_suggestion: an existing container, or a new one marked `new: true` that accepting creates), kind, status, tag, due_only (open tasks, soonest first), and trashed (the trash, for restore). Use it to see what was captured lately, to triage the Inbox, or to list open tasks. For topic search use recall instead.",
+        "List notes, newest first, with filters: container ('inbox' for unfiled notes, which also shows the classifier's suggestion so you can accept_suggestion: an existing container, or a new one marked `new: true` that accepting creates), kind, status, tag, due_only (open tasks and coming calendar events, soonest first), and trashed (the trash, for restore). Use it to see what was captured lately, to triage the Inbox, or to list open tasks. For topic search use recall instead.",
       input: z.object({
         workspace,
         container,
         kind: kind.optional(),
         status: status.optional(),
         tag: z.string().optional(),
-        due_only: z.boolean().default(false).describe("Only open notes with a due date, soonest first."),
+        due_only: z.boolean().default(false).describe("Only open notes with a due date, soonest first. Calendar events that have started are left out."),
         trashed: z.boolean().default(false).describe("List notes in the trash instead of live notes."),
         limit: z.number().int().min(1).max(100).default(20),
       }),

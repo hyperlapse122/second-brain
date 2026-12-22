@@ -270,7 +270,7 @@ function NotesPage() {
                         {note.status !== "canonical" ? <span className="ml-1 opacity-70">· {NOTE_STATUS_LABEL[note.status]}</span> : null}
                       </div>
                       <div role="cell" className="hidden md:block">
-                        <DueChip dueAt={note.dueAt} doneAt={note.doneAt} />
+                        <DueChip note={note} />
                       </div>
                       <div role="cell" className="text-right text-xs text-muted-foreground tabular">
                         {formatRelative(note.updatedAt)}
