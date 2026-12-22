@@ -2,8 +2,8 @@ import { ApiError, isRetryable, isSignedOut, toApiError, userMessage } from "./a
 
 export type OutboxBody =
   | { type: "text"; content: string; title?: string | undefined; url?: string | undefined }
-  /** `path` is relative to the outbox directory: an app's container moves between installs. */
-  | { type: "file"; path: string; name: string; mimeType: string; size: number; content?: string | undefined; title?: string | undefined };
+  /** The file itself is in the outbox directory under the item's key. */
+  | { type: "file"; name: string; mimeType: string; size: number; content?: string | undefined; title?: string | undefined };
 
 export type OutboxState = { kind: "queued" } | { kind: "sending" } | { kind: "failed"; message: string; retryable: boolean };
 

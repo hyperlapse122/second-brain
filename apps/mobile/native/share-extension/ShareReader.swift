@@ -195,8 +195,8 @@ enum ShareReader {
   private static func attachment(_ url: URL, name: String, type: UTType?) throws -> SharedItem.Attachment {
     let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
     if size > maxFileBytes { throw ShareError.tooLarge }
-    // The name is a file name on disk: no separators, and short enough to write.
-    // Composed, as typed text is: file providers hand out Korean names decomposed.
+    // The name the server gets, cleaned as `src/core/file-name.ts` cleans it. Composed, as typed text is: file
+    // providers hand out Korean names decomposed.
     let clean = name.precomposedStringWithCanonicalMapping.components(separatedBy: CharacterSet(charactersIn: "/\\").union(.controlCharacters)).joined(separator: "_")
     var trimmed = String(clean.drop { $0 == "." }.suffix(80))
     // The server takes at most 255 UTF-16 units. Cutting from the front keeps the extension.

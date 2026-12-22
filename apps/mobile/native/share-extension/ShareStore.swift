@@ -32,7 +32,7 @@ struct ShareConfig: Decodable {
   }
 }
 
-/// The queue the app imports, `share-queue/<key>/item.json` beside `file/<name>` (`src/core/share-queue.ts`).
+/// The queue the app imports, `share-queue/<key>/item.json` beside the shared file as `file` (`src/core/share-queue.ts`).
 enum ShareQueue {
   static var container: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) }
 
@@ -49,9 +49,9 @@ enum ShareQueue {
     record["title"] = item.title
     record["url"] = item.url
     do {
-      try files.createDirectory(at: building.appendingPathComponent("file"), withIntermediateDirectories: true)
+      try files.createDirectory(at: building, withIntermediateDirectories: true)
       if let file = item.file {
-        try files.moveItem(at: file.url, to: building.appendingPathComponent("file").appendingPathComponent(file.name))
+        try files.moveItem(at: file.url, to: building.appendingPathComponent("file"))
         record["file"] = ["name": file.name, "mimeType": file.mimeType, "size": file.size] as [String: Any]
       }
       try JSONSerialization.data(withJSONObject: record).write(to: building.appendingPathComponent("item.json"), options: .atomic)
@@ -60,6 +60,6 @@ enum ShareQueue {
       try? files.removeItem(at: building)
       throw ShareError.storage
     }
-    return item.file.map { done.appendingPathComponent("file").appendingPathComponent($0.name) }
+    return item.file.map { _ in done.appendingPathComponent("file") }
   }
 }

@@ -27,7 +27,7 @@ enum class ShareProblem { TOO_LARGE, UNSUPPORTED, TOO_MANY, UNREADABLE }
 
 class ShareException(val problem: ShareProblem) : Exception()
 
-/** The queue the app imports, `filesDir/share-queue/<key>/item.json` beside `file/<name>` (`src/core/share-queue.ts`). */
+/** The queue the app imports, `filesDir/share-queue/<key>/item.json` beside the shared file as `file` (`src/core/share-queue.ts`). */
 class ShareStore(private val context: Context) {
   class Config(val signedIn: Boolean, val workspace: String?)
 
@@ -57,8 +57,7 @@ class ShareStore(private val context: Context) {
     val shown = displayName(uri)
     val picture = type.startsWith("image/") && type != "image/gif" && type != "image/svg+xml"
     val name = if (picture) "${baseName(shown)}.jpg" else routableName(shown, type)
-    write(workspace) { record, folder ->
-      val target = File(folder, name)
+    write(workspace) { record, target ->
       if (picture) writeJpeg(uri, target) else copy(uri, target)
       if (target.length() > MAX_FILE_BYTES) throw ShareException(ShareProblem.TOO_LARGE)
       record.put("kind", "file")
@@ -73,11 +72,10 @@ class ShareStore(private val context: Context) {
     val queue = File(context.filesDir, "share-queue")
     val building = File(queue, ".tmp-$key")
     try {
-      val folder = File(building, "file")
-      if (!folder.mkdirs()) throw IOException("Cannot create the queue")
+      if (!building.mkdirs()) throw IOException("Cannot create the queue")
       val record = JSONObject().put("v", 1).put("key", key).put("at", now()).put("source", "android-share")
       workspace?.let { record.put("workspace", it) }
-      fill(record, folder)
+      fill(record, File(building, "file"))
       FileOutputStream(File(building, "item.json")).use {
         it.write(record.toString().toByteArray())
         it.fd.sync()

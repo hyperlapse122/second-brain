@@ -17,21 +17,24 @@ describe("outboxItemFromQueue", () => {
     });
   });
 
-  it("points a file item at its place in the outbox", () => {
-    const item = outboxItemFromQueue({ ...base, workspace: null, kind: "file", file: { name: "회의 자료.pdf", mimeType: "application/pdf", size: 12 } });
+  it("keeps a shared file's name and the words shared with it", () => {
+    const item = outboxItemFromQueue({ ...base, workspace: null, content: "내일까지", file: { name: "[공지] 일정.pdf", mimeType: "application/pdf", size: 12 } });
     expect(item?.workspace).toBeNull();
-    expect(item?.body).toMatchObject({ type: "file", path: `${base.key}/회의 자료.pdf`, size: 12 });
+    expect(item?.body).toMatchObject({ type: "file", name: "[공지] 일정.pdf", size: 12, content: "내일까지" });
   });
 
   it("drops a URL the server would refuse and names a file the server can route", () => {
     const url = `https://a.example/${"x".repeat(2000)}`;
     expect(outboxItemFromQueue({ ...base, content: url, url })?.body).toMatchObject({ type: "text", url: undefined });
-    expect(outboxItemFromQueue({ ...base, file: { name: "scan", mimeType: "application/pdf", size: 1 } })?.body).toMatchObject({ name: "scan.pdf", path: `${base.key}/scan` });
+    expect(outboxItemFromQueue({ ...base, file: { name: "scan", mimeType: "application/pdf", size: 1 } })?.body).toMatchObject({ name: "scan.pdf" });
   });
 
-  it("refuses a record with nothing to send, a path for a name, or another version", () => {
+  it("takes a path in a name only as text", () => {
+    expect(outboxItemFromQueue({ ...base, file: { name: "../x.txt", mimeType: "text/plain", size: 1 } })?.body).toMatchObject({ name: "_x.txt" });
+  });
+
+  it("refuses a record with nothing to send, or another version", () => {
     expect(outboxItemFromQueue({ ...base, content: "   " })).toBeNull();
-    expect(outboxItemFromQueue({ ...base, file: { name: "../x", mimeType: "a/b", size: 1 } })).toBeNull();
     expect(outboxItemFromQueue({ ...base, v: 2, content: "x" })).toBeNull();
     expect(outboxItemFromQueue("junk")).toBeNull();
   });

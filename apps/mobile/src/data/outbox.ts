@@ -9,7 +9,11 @@ import { sessions } from "./session";
 import { createStore } from "./store";
 import { prefsStore } from "./prefs";
 
-export const outboxDirectory = new Directory(Paths.document, "outbox");
+const outboxDirectory = new Directory(Paths.document, "outbox");
+outboxDirectory.create({ intermediates: true, idempotent: true });
+
+/** Where an item's file is, whatever the file was called. */
+export const outboxFile = (key: string) => new File(outboxDirectory, key);
 
 interface Row {
   key: string;
@@ -64,8 +68,8 @@ export function insert(item: OutboxItem): void {
 
 export function remove(key: string): void {
   db.runSync("DELETE FROM outbox WHERE key = ?", key);
-  const files = new Directory(outboxDirectory, key);
-  if (files.exists) files.delete();
+  const file = outboxFile(key);
+  if (file.exists) file.delete();
   changed();
 }
 
@@ -81,7 +85,7 @@ async function sendItem({ key, at, workspace, source, body }: OutboxItem): Promi
     await api.capture({ content: body.content, title: body.title, url: body.url, workspace: target, source, once });
     return;
   }
-  const bytes = await new File(outboxDirectory, ...body.path.split("/")).bytes();
+  const bytes = await outboxFile(key).bytes();
   // The server takes the file's name from here: the part's name can arrive percent-encoded.
   const meta: FileCaptureMeta = { name: body.name, content: body.content, title: body.title, workspace: target, source, once };
   await api.captureFile(captureFileBody(JSON.stringify(meta), { name: body.name, mimeType: body.mimeType, bytes }, `----brain-${key}`));
