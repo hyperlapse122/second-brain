@@ -149,3 +149,80 @@ describe("signing in", () => {
     expect(await finishLogin(access, { state, code: "c" })).toBeNull();
   });
 });
+
+describe("sign-ins of one row that overlap", () => {
+  /** Google with one account per code: the code "a" signs in a@example.com with the refresh token "refresh-a". `redeeming` runs while a code is redeemed. */
+  function accounts(redeeming: (code: string) => Promise<void>) {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (new URL(String(input)).host === "openidconnect.googleapis.com") {
+        const token = new Headers(init?.headers).get("authorization")!.replace("Bearer access-", "");
+        return Response.json({ email: `${token}@example.com` });
+      }
+      const code = new URLSearchParams(String(init?.body)).get("code")!;
+      await redeeming(code);
+      if (code === "refused") return Response.json({ error: "invalid_request" }, { status: 400 });
+      return Response.json({ access_token: `access-${code}`, refresh_token: `refresh-${code}`, expires_in: 3600, scope: `openid email ${DRIVE}` });
+    });
+  }
+
+  /** Finishes the sign-in "a" while "b", started as "a" redeemed its code, finishes ahead of the query `at` that "a" makes after that. False when "a" makes fewer. */
+  async function finishInside(id: string, at: number): Promise<boolean> {
+    let second = "";
+    let queries = 0;
+    let inside = false;
+    accounts(async (code) => {
+      if (code !== "a") return;
+      second = await started(id);
+      store.hooks.beforeQuery = async () => {
+        if (queries++ !== at) return;
+        store.hooks.beforeQuery = undefined;
+        inside = true;
+        await finishLogin(access, { state: second, code: "b" });
+      };
+    });
+    await finishLogin(access, { state: await started(id), code: "a" });
+    store.hooks.beforeQuery = undefined;
+    return inside;
+  }
+
+  it("names the account whose tokens it stored, wherever the other callback finishes", async () => {
+    const seen: string[] = [];
+    for (let at = 0; ; at++) {
+      const id = await addRow({ id: `int_${at}`, status: "active", config: { sources: [{ kind: "shared" }], email: "b@example.com" }, cursor: { pageToken: "7" } });
+      if (!(await finishInside(id, at))) break;
+      const row = (await rowOf(id))!;
+      const stored = parseOAuthSecret(await decryptString(KEY, row.secretEnc)).tokens!.refreshToken;
+      seen.push(`${stored} as ${String(row.config.email)}, ${String(row.config.label)}`);
+      expect(row.config.sources).toEqual([{ kind: "shared" }]);
+    }
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.filter((s) => s !== "refresh-a as a@example.com, a@example.com" && s !== "refresh-b as b@example.com, b@example.com")).toEqual([]);
+  });
+
+  it("starts over from an empty cursor when the other callback changed the account first", async () => {
+    const id = await addRow({ status: "active", config: { email: "a@example.com" }, cursor: { pageToken: "a" } });
+    accounts(async (code) => {
+      if (code !== "a") return;
+      await finishLogin(access, { state: await started(id), code: "b" });
+      expect((await rowOf(id))!.cursor).toEqual({});
+      await db().update(integrations).set({ cursor: { pageToken: "b" } }).where(eq(integrations.id, id));
+    });
+
+    await finishLogin(access, { state: await started(id), code: "a" });
+
+    const row = (await rowOf(id))!;
+    expect(row.config.email).toBe("a@example.com");
+    expect(row.cursor).toEqual({});
+  });
+
+  it("leaves no error on a row that a newer sign-in put to work", async () => {
+    const id = await addRow();
+    accounts(async (code) => {
+      if (code === "refused") await finishLogin(access, { state: await started(id), code: "b" });
+    });
+
+    await expect(finishLogin(access, { state: await started(id), code: "refused" })).rejects.toThrow(/invalid_request/);
+
+    expect(await rowOf(id)).toMatchObject({ status: "active", lastError: null, config: { email: "b@example.com" } });
+  });
+});
