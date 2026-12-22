@@ -83,9 +83,18 @@ async function signIn({ scope = "memory:read memory:write offline_access", works
     new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier, ...(resource ? { resource } : {}) }),
     { "Content-Type": "application/x-www-form-urlencoded" },
   );
-  const { access_token: token } = (await exchanged.json()) as { access_token: string };
+  const { access_token: token, refresh_token: refreshToken } = (await exchanged.json()) as { access_token: string; refresh_token: string };
   expect(token).toEqual(expect.any(String));
-  return { token, clientId };
+  return { token, refreshToken, clientId };
+}
+
+async function refresh(clientId: string, refreshToken: string) {
+  const response = await authPost(
+    "/oauth2/token",
+    new URLSearchParams({ grant_type: "refresh_token", client_id: clientId, refresh_token: refreshToken, resource: `${ORIGIN}/mcp` }),
+    { "Content-Type": "application/x-www-form-urlencoded" },
+  );
+  return { status: response.status, body: (await response.json()) as { access_token: string; refresh_token: string; error?: string } };
 }
 
 async function call(token: string, path: string, init: RequestInit = {}) {
@@ -146,6 +155,27 @@ describe("REST with an OAuth access token from the app's sign-in", () => {
     const refused = await call(token, "/workspaces");
     expect(refused.status).toBe(401);
     expect(apiError.parse(refused.body).error.code).toBe("unauthorized");
+  });
+
+  it("gives a phone that lost the answer to a refresh the same tokens again, and only for five minutes", async () => {
+    const { clientId, refreshToken } = await signIn();
+    const lost = await refresh(clientId, refreshToken);
+    expect(lost.status).toBe(200);
+    expect(lost.body.refresh_token).not.toBe(refreshToken);
+
+    const start = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"], now: start + 4 * 60_000 });
+    try {
+      const again = await refresh(clientId, refreshToken);
+      expect(again).toMatchObject({ status: 200, body: { access_token: lost.body.access_token, refresh_token: lost.body.refresh_token } });
+      expect((await call(again.body.access_token, "/workspaces")).status).toBe(200);
+
+      vi.setSystemTime(start + 6 * 60_000);
+      expect(await refresh(clientId, refreshToken)).toMatchObject({ status: 400, body: { error: "invalid_grant" } });
+      expect(await refresh(clientId, again.body.refresh_token)).toMatchObject({ status: 400, body: { error: "invalid_grant" } });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("answers 401 for a token it cannot verify for this server", async () => {
