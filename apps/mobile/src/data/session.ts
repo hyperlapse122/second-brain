@@ -10,8 +10,8 @@ import { writeShareConfig } from "./share-config";
 import { createStore } from "./store";
 
 const KEY = "session";
-/** Readable by the background task while the device is locked. */
-const OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK };
+/** Readable by the background task while the device is locked, and never in a backup restored elsewhere. */
+const OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
 
 export const sessionStore = createStore<SessionState>({ status: "loading" });
 
