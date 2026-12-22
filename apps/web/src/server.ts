@@ -5,6 +5,7 @@ import { isAuthPath } from "./server/auth/constants.ts";
 export { MipDecryptor } from "./server/integrations/mail/mip-decryptor.ts";
 // The container's egress filter: MipDecryptor routes the container's outbound requests through it.
 export { ContainerProxy } from "@cloudflare/containers";
+export { ThinkAgentEntrypoint } from "./server/think-agent.ts";
 
 const start = createServerEntry({ fetch: (request, opts) => handler.fetch(request, opts) });
 
