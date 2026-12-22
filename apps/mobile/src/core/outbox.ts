@@ -1,4 +1,5 @@
 import { ApiError, isRetryable, isSignedOut, toApiError, userMessage } from "./api-error";
+import { oneAtATime } from "./one-at-a-time";
 
 export type OutboxBody =
   | { type: "text"; content: string; title?: string | undefined; url?: string | undefined }
@@ -105,11 +106,8 @@ export interface SenderDeps {
   now(): number;
 }
 
-/** Sends one item at a time. A call while a pass runs waits for that pass and the one more it asks for. */
+/** Sends one item at a time. */
 export function createSender(deps: SenderDeps): () => Promise<void> {
-  let running: Promise<void> | null = null;
-  let again = false;
-
   async function pass(): Promise<void> {
     const tried = new Set<string>();
     const listFor = async (destination: Destination) => {
@@ -153,21 +151,6 @@ export function createSender(deps: SenderDeps): () => Promise<void> {
     if (waits.length > 0) deps.schedule(Math.min(...waits), () => void drain());
   }
 
-  function drain(): Promise<void> {
-    if (running) {
-      again = true;
-      return running;
-    }
-    running = (async () => {
-      do {
-        again = false;
-        await pass();
-      } while (again);
-    })().finally(() => {
-      running = null;
-    });
-    return running;
-  }
-
+  const drain = oneAtATime(pass);
   return drain;
 }

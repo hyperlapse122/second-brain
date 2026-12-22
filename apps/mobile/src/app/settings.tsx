@@ -1,20 +1,15 @@
 import { router, Stack } from "expo-router";
-import type { ReactNode } from "react";
 import { Alert, Platform } from "react-native";
-import type { OutboxItem } from "../core/outbox";
 import { serverName } from "../core/outbox-status";
-import { outboxStore } from "../data/outbox";
 import { prefsStore, setPrefs } from "../data/prefs";
 import { useCanWrite, useFilter } from "../data/query";
 import { sessionStore, setShareWorkspace, signOut as signOutHere } from "../data/session";
 import { useStore } from "../data/store";
 import { GroupedList, type Section } from "../ui/grouped";
 import { barIcons } from "../ui/icons";
-import { OutboxRow } from "../ui/outbox-row";
+import { useWaitingRows, type WaitingRow } from "../ui/outbox-row";
 import { Row } from "../ui/row";
 import { WorkspacePicker } from "../ui/workspace-picker";
-
-type Item = { key: string; render: () => ReactNode };
 
 const signOut = () =>
   Alert.alert("로그아웃할까요?", "이 기기에 저장해 둔 읽기 자료를 지워요. 아직 보내지 못한 항목은 남아요.", [
@@ -27,10 +22,10 @@ export default function Settings() {
   const { shareWorkspace } = useStore(prefsStore);
   const filter = useFilter();
   const canWrite = useCanWrite();
-  const outbox = useStore(outboxStore);
+  const waiting = useWaitingRows();
   const origin = session.status === "signedIn" ? session.origin : "";
 
-  const sections: Section<Item>[] = [
+  const sections: Section<WaitingRow>[] = [
     { key: "account", title: "계정", data: [{ key: "server", render: () => <Row title="서버" subtitle={serverName(origin)} /> }] },
     {
       key: "view",
@@ -63,8 +58,8 @@ export default function Settings() {
     {
       key: "outbox",
       title: "보내기 대기",
-      data: outbox.length
-        ? outbox.map((item: OutboxItem) => ({ key: item.key, render: () => <OutboxRow item={item} /> }))
+      data: waiting.length
+        ? waiting
         : [{ key: "none", render: () => <Row title="대기 중인 항목이 없어요" tone="text" /> }],
     },
     { key: "sign-out", data: [{ key: "sign-out", render: () => <Row title="로그아웃" tone="destructive" onPress={signOut} /> }] },

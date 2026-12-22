@@ -1,8 +1,10 @@
 import { Directory, File, Paths } from "expo-file-system";
 import { Platform } from "react-native";
-import { outboxItemFromQueue } from "../core/share-queue";
+import { oneAtATime } from "../core/one-at-a-time";
+import { importShareQueue, type ImportProblem } from "../core/share-import";
 import { APP_GROUP } from "./config";
 import { insert, outboxFile } from "./outbox";
+import { createStore } from "./store";
 
 const DAY = 86_400_000;
 
@@ -14,53 +16,42 @@ const stale = (entry: Directory | File) => {
   return !!modified && Date.now() - modified > DAY;
 };
 
-async function importOne(entry: Directory): Promise<void> {
-  const record = new File(entry, "item.json");
-  if (!record.exists) return;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(await record.text());
-  } catch {
-    return;
-  }
-  const item = outboxItemFromQueue(parsed);
-  if (!item) return;
-  if (item.body.type === "file") await new File(entry, "file").copy(outboxFile(item.key), { overwrite: true });
-  insert(item);
-  entry.delete();
-}
+/** What was shared and is not in the outbox, as the last import left it. */
+export const importProblems = createStore<ImportProblem[]>([]);
 
-async function run(): Promise<void> {
+const entry = (name: string) => new Directory(root()!, "share-queue", name);
+
+/** Moves shared items into the outbox. */
+export const importShares = oneAtATime(async () => {
   const container = root();
   if (!container) return;
   const queue = new Directory(container, "share-queue");
   if (queue.exists) {
-    for (const entry of queue.list()) {
-      if (!(entry instanceof Directory)) continue;
-      // A name starting with a dot is still being written, or was abandoned half written.
-      if (entry.name.startsWith(".")) {
-        if (stale(entry)) entry.delete();
-        continue;
-      }
-      // One bad item must not hold back the others.
-      try {
-        await importOne(entry);
-      } catch {
-        // It stays in the queue for the next launch.
-      }
-    }
+    importProblems.set(
+      await importShareQueue({
+        entries: () =>
+          queue
+            .list()
+            .filter((found) => found instanceof Directory)
+            .map((found) => ({ name: found.name, abandoned: stale(found) })),
+        record: async (name) => JSON.parse(await new File(entry(name), "item.json").text()) as unknown,
+        keepFile: (name, item) => new File(entry(name), "file").copy(outboxFile(item.key), { overwrite: true }),
+        insert,
+        remove: (name) => entry(name).delete(),
+      }),
+    );
   }
-  // Request bodies the iOS extension wrote for its own background upload.
-  const uploads = new Directory(container, "share-upload");
-  if (uploads.exists) for (const entry of uploads.list()) if (stale(entry)) entry.delete();
-}
+  try {
+    // Request bodies the iOS extension wrote for its own background upload.
+    const uploads = new Directory(container, "share-upload");
+    if (uploads.exists) for (const body of uploads.list()) if (stale(body)) body.delete();
+  } catch {
+    // The next run clears them.
+  }
+});
 
-let running: Promise<void> | null = null;
-
-/** Moves shared items into the outbox. Safe to repeat: the row is committed before its queue entry is deleted. */
-export function importShares(): Promise<void> {
-  running ??= run().finally(() => {
-    running = null;
-  });
-  return running;
+/** Gives up on an item that cannot be imported. */
+export function removeShare(name: string): void {
+  entry(name).delete();
+  importProblems.set(importProblems.get().filter((problem) => problem.name !== name));
 }

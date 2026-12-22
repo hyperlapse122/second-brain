@@ -1,32 +1,29 @@
 import type { NoteRow } from "@h82/brain-api";
 import { router, Stack } from "expo-router";
-import type { OutboxItem } from "../../../core/outbox";
-import { outboxStore } from "../../../data/outbox";
 import { useBrief, useFilter } from "../../../data/query";
-import { useStore } from "../../../data/store";
 import { sync } from "../../../data/sync";
 import { GroupedList, type Section } from "../../../ui/grouped";
 import { ComposeButton, ListHeader } from "../../../ui/header";
 import { useWide } from "../../../ui/layout";
 import { ListDetail, type ListProps } from "../../../ui/list-detail";
 import { NoteItem } from "../../../ui/note-item";
-import { OutboxRow } from "../../../ui/outbox-row";
+import { useWaitingRows, type WaitingRow } from "../../../ui/outbox-row";
 import { Row } from "../../../ui/row";
 import { StaleNotice } from "../../../ui/stale";
 import { Empty, Failed, Loading } from "../../../ui/status";
 
-type Item = { type: "note"; note: NoteRow } | { type: "outbox"; item: OutboxItem } | { type: "inbox"; count: number };
+type Item = { type: "note"; note: NoteRow } | ({ type: "waiting" } & WaitingRow) | { type: "inbox"; count: number };
 
 const notes = (list: NoteRow[]): Item[] => list.map((note) => ({ type: "note", note }));
 
 function TodayList({ onOpen, selected }: ListProps) {
   const filter = useFilter();
   const brief = useBrief(filter);
-  const outbox = useStore(outboxStore);
+  const waiting = useWaitingRows();
   const data = brief.data;
 
   const sections: Section<Item>[] = [];
-  if (outbox.length > 0) sections.push({ key: "outbox", title: "보내기 대기", data: outbox.map((item) => ({ type: "outbox", item })) });
+  if (waiting.length > 0) sections.push({ key: "waiting", title: "보내기 대기", data: waiting.map((row) => ({ type: "waiting", ...row })) });
   if (data) {
     if (data.overdue.length > 0) sections.push({ key: "overdue", title: "지난 할 일", data: notes(data.overdue) });
     if (data.upcoming.length > 0) sections.push({ key: "upcoming", title: "다가오는 일정", data: notes(data.upcoming) });
@@ -42,11 +39,11 @@ function TodayList({ onOpen, selected }: ListProps) {
   return (
     <GroupedList
       sections={sections}
-      keyExtractor={(row) => (row.type === "note" ? row.note.id : row.type === "outbox" ? row.item.key : "inbox")}
+      keyExtractor={(row) => (row.type === "note" ? row.note.id : row.type === "waiting" ? row.key : "inbox")}
       header={brief.isError ? <StaleNotice error={brief.error} /> : null}
       onRefresh={() => Promise.all([sync(), brief.refetch()])}
       renderRow={(row) => {
-        if (row.type === "outbox") return <OutboxRow item={row.item} />;
+        if (row.type === "waiting") return row.render();
         if (row.type === "inbox") {
           return (
             <Row
