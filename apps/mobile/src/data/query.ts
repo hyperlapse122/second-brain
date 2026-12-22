@@ -2,8 +2,10 @@ import { createAsyncStoragePersister } from "@tanstack/query-async-storage-persi
 import { keepPreviousData, QueryClient, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import Storage from "expo-sqlite/kv-store";
 import { isRetryable, toApiError } from "../core/api-error";
+import { ownedPersister } from "../core/owned-persister";
 import { api } from "./api";
 import { prefsStore } from "./prefs";
+import { sessionStore } from "./session";
 import { useStore } from "./store";
 
 /** How long the last-read data stays on the device for reading offline. */
@@ -22,7 +24,10 @@ export const queryClient = new QueryClient({
   },
 });
 
-export const persister = createAsyncStoragePersister({ storage: Storage, key: "query-cache" });
+export const persister = ownedPersister(createAsyncStoragePersister({ storage: Storage, key: "query-cache" }), () => {
+  const session = sessionStore.get();
+  return session.status === "signedIn" ? session.origin : null;
+});
 
 export async function wipeCache(): Promise<void> {
   await queryClient.cancelQueries();
