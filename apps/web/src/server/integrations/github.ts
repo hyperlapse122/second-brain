@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { z } from "zod";
-import type { GithubScope } from "../../shared/github.ts";
+import { scopeCovers, type GithubScope } from "../../shared/github.ts";
 import { invalid } from "../domain/errors.ts";
 import { sha256Hex } from "../lib/crypto.ts";
 import { GithubClient, PAGE_SIZE, STREAMS, type GithubItem, type Stream } from "./github-api.ts";
@@ -117,6 +117,7 @@ async function readWindow(run: Run, stream: Stream, mark: Mark): Promise<{ mark:
  * Reads the notes checked longest ago again by id. This corrects what no search shows: an item that no longer involves
  * the account, a deleted comment, a deleted item. An item counts as gone, and its note is deprecated, only when GitHub
  * does not find it while its repository is in sight; anything else can be lost access, which says nothing about it.
+ * The notes of a repository the scope no longer covers stay as they are.
  */
 async function recheck(run: Run): Promise<void> {
   const refs = await run.ctx.mirror.stalest(RECHECKS_PER_RUN, run.ctx.now);
@@ -126,13 +127,15 @@ async function recheck(run: Run): Promise<void> {
   const [found, known] = await Promise.all([run.client.lookup({ items: ids, repos: [...new Set(refs.flatMap((ref) => repoOf(ref) ?? []))] }), run.ctx.mirror.versions(ids)]);
   for (const [i, ref] of refs.entries()) {
     const item = found.items[i] ?? "hidden";
-    if (typeof item === "object") {
+    const repo = typeof item === "object" ? item.repo.nameWithOwner : found.repos.get(repoOf(ref) ?? "");
+    const covered = repo !== undefined && scopeCovers(run.scope, repo);
+    if (covered && typeof item === "object") {
       // Unwritten news keeps its place in line, so the next run comes back to it first.
       if ((await writeNote(run, item, known.get(item.id))) === "deferred") continue;
       await run.ctx.mirror.recordPresence(ref.externalId, { state: "present", at: { locator: { repo: item.repo.id }, url: item.url } }, run.ctx.now);
       continue;
     }
-    const gone = item === "missing" && found.repos.has(repoOf(ref) ?? "");
+    const gone = covered && item === "missing";
     await run.ctx.mirror.recordPresence(ref.externalId, { state: gone ? "gone" : "unknown" }, run.ctx.now);
     if (gone) run.tally.removed++;
   }

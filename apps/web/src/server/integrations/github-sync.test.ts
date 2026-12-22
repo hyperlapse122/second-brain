@@ -41,7 +41,7 @@ async function github(url: unknown, init?: RequestInit): Promise<Response> {
   if (!v.query) {
     const items = v.items.map((id) => (world.hiddenRepos.has(REPO.id) || world.forbidden ? null : (world.items.find((i) => i.id === id) ?? null)));
     const errors = items.flatMap((item, i) => (item ? [] : [{ type: world.forbidden ? "FORBIDDEN" : "NOT_FOUND", message: "No such node", path: ["items", i] }]));
-    return Response.json({ data: { items, repos: v.repos.map((id) => (world.hiddenRepos.has(id) ? null : { id })) }, errors });
+    return Response.json({ data: { items, repos: v.repos.map((id) => (world.hiddenRepos.has(id) ? null : REPO)) }, errors });
   }
   if (world.errors.length) return Response.json({ data: { search: { issueCount: 1, discussionCount: 0, pageInfo: { hasNextPage: true, endCursor: "x" }, nodes: [null] } }, errors: world.errors });
   const [, from, to] = /updated:(\S+)\.\.(\S+)/.exec(v.query)!;
@@ -229,6 +229,32 @@ describe("keeping up", () => {
 it("asks GitHub nothing for a row that names no owner", async () => {
   await expect(run(NOW, { involvement: "mine", repos: [] })).rejects.toThrow(/조직이나 계정/);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+describe("notes of an owner that is no longer picked", () => {
+  const OTHER: GithubScope = { involvement: "mine", repos: ["acme", "octo/other"] };
+  beforeEach(async () => {
+    world.items = [issue("I1")];
+    await run();
+    world.unsearched.add("I1");
+  });
+
+  it("stop updating, and catch up when the owner is picked again", async () => {
+    world.items = [issue("I1", NOW, { issueState: "CLOSED" })];
+
+    expect((await run(NOW + HOUR, OTHER)).updated).toBe(0);
+    expect((await noteOf("I1"))!).toMatchObject({ status: "canonical", content: expect.stringContaining("OPEN") });
+
+    expect((await run(NOW + 2 * HOUR, { involvement: "mine", repos: ["Octo/Hello"] })).updated).toBe(1);
+    expect((await noteOf("I1"))!.content).toContain("CLOSED");
+  });
+
+  it("stay as they are when the item is deleted", async () => {
+    world.items = [];
+
+    expect((await run(NOW + HOUR, OTHER)).removed).toBe(0);
+    expect((await noteOf("I1"))!.status).toBe("canonical");
+  });
 });
 
 describe("items GitHub no longer shows", () => {

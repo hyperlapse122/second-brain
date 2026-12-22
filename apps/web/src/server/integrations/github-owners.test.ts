@@ -16,7 +16,7 @@ const access = ownerAccess("web");
 const installation = (login: string, type: string, over: Record<string, unknown> = {}) => ({ id: login.length, updated_at: "2026-12-01T00:00:00Z", repository_selection: "all", app_slug: "brain", account: { login, type }, ...over });
 
 /** What GitHub lists for the signed-in account, a page at a time. */
-const github = { installations: [] as unknown[], organizations: [] as { login: string }[], organizationsStatus: 200, installationsStatus: 200 };
+const github = { installations: [] as unknown[], organizations: [] as { login: string }[], organizationsStatus: 200, organizationsRefusal: { message: "no", headers: {} as Record<string, string> }, installationsStatus: 200 };
 
 async function answer(input: RequestInfo | URL): Promise<Response> {
   const url = new URL(String(input));
@@ -25,7 +25,7 @@ async function answer(input: RequestInfo | URL): Promise<Response> {
   if (url.pathname === "/user/installations") {
     return github.installationsStatus === 200 ? Response.json({ installations: page(github.installations) }) : Response.json({ message: "no" }, { status: github.installationsStatus });
   }
-  if (url.pathname === "/user/orgs") return github.organizationsStatus === 200 ? Response.json(page(github.organizations)) : Response.json({ message: "no" }, { status: github.organizationsStatus });
+  if (url.pathname === "/user/orgs") return github.organizationsStatus === 200 ? Response.json(page(github.organizations)) : Response.json({ message: github.organizationsRefusal.message }, { status: github.organizationsStatus, headers: github.organizationsRefusal.headers });
   return new Response("{}", { status: 404 });
 }
 
@@ -38,7 +38,7 @@ async function signedIn(expiresAt = 9e15) {
 }
 
 beforeEach(() => {
-  Object.assign(github, { installations: [], organizations: [], organizationsStatus: 200, installationsStatus: 200 });
+  Object.assign(github, { installations: [], organizations: [], organizationsStatus: 200, organizationsRefusal: { message: "no", headers: {} }, installationsStatus: 200 });
   vi.stubGlobal("fetch", vi.fn(answer));
   store = testDb();
   database.current = store.db;
@@ -90,6 +90,17 @@ describe("listGithubOwners", () => {
     const result = await listGithubOwners(access);
 
     expect(result.signedIn && result.owners.map((o) => o.login)).toEqual(["Octocat", "acme"]);
+  });
+
+  it.each([
+    ["the hourly limit", { message: "API rate limit exceeded for user ID 1.", headers: { "x-ratelimit-remaining": "0" } }],
+    ["a secondary limit", { message: "You have exceeded a secondary rate limit.", headers: {} }],
+    ["a limit that says when to come back", { message: "Slow down", headers: { "retry-after": "60" } }],
+  ])("says so when %s keeps the organizations out of the list", async (_limit, refusal) => {
+    await signedIn();
+    Object.assign(github, { organizationsStatus: 403, organizationsRefusal: refusal });
+
+    await expect(listGithubOwners(access)).rejects.toThrow(refusal.message);
   });
 
   it("does not pass off a failing organization list as an empty one", async () => {

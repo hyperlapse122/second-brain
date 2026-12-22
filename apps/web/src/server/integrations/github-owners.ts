@@ -27,7 +27,7 @@ function mergeOwners(account: string, installations: Installation[], organizatio
 
 /** GitHub may not answer a GitHub App's token about organizations; the installations still name the ones that matter. */
 function noOrganizations(error: unknown): string[] {
-  if (error instanceof GithubRefusal && (error.status === 403 || error.status === 404)) return [];
+  if (error instanceof GithubRefusal && !error.rateLimited && (error.status === 403 || error.status === 404)) return [];
   throw error;
 }
 

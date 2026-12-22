@@ -4,11 +4,11 @@ import { db } from "../db/client.ts";
 import { accountConnections, integrations, workspaces, type AccountConnection, type Integration } from "../db/schema.ts";
 import { assertFullAccess, type Access } from "../domain/access.ts";
 import { invalid, notFound } from "../domain/errors.ts";
-import { decryptString, encryptString, randomToken } from "../lib/crypto.ts";
+import { decryptString, randomToken } from "../lib/crypto.ts";
 import { ACCOUNT_PROVIDER_NAMES, needsSignin, usesAccountLogin, type AccountProvider, type SigninProvider } from "../../shared/enums.ts";
 import type { LoginSite } from "../../shared/oauth-landing.ts";
-import { parseOAuthSecret, pkceChallenge, serializeOAuthSecret, type LoginProvider, type RowLoginProvider, type StoredTokens } from "./oauth.ts";
-import { patchAccountSecret, patchIntegrationSecret } from "./secret.ts";
+import { parseOAuthSecret, pkceChallenge, serializeOAuthSecret, type LoginProvider, type RowLoginProvider } from "./oauth.ts";
+import { finishAccountSecret, isConnection, patchAccountSecret, patchIntegrationSecret } from "./secret.ts";
 
 /** Registered on each provider's OAuth app as a redirect URI, so this path must not change. */
 export const INTEGRATION_OAUTH_CALLBACK_PATH = "/api/integration-oauth/callback";
@@ -46,8 +46,11 @@ async function authorize(login: LoginProvider, input: { config: Record<string, u
   return { authorizationUrl, state, remember };
 }
 
-/** Redeems the code against the sign-in pending in `secretEnc`, and names the account. */
-async function redeem(login: LoginProvider, input: { config: Record<string, unknown>; secretEnc: string; code: string }): Promise<{ account: string; tokens: StoredTokens }> {
+/**
+ * Redeems the code against the sign-in pending in `secretEnc`. `settle` puts the tokens in the stored secret and keeps
+ * a sign-in the owner started meanwhile, whose callback still has to find its verifier.
+ */
+async function redeem(login: LoginProvider, input: { config: Record<string, unknown>; secretEnc: string; code: string }): Promise<{ account: string; settle: (current: string) => string }> {
   const pending = parseOAuthSecret(input.secretEnc ? await decryptString(env.ENCRYPTION_KEY, input.secretEnc) : "").pending;
   if (!pending) throw new Error("No sign-in is in progress");
   const issued = await login.redeem(input.config, { code: input.code, redirectUri: pending.redirectUri, verifier: pending.verifier });
@@ -56,7 +59,11 @@ async function redeem(login: LoginProvider, input: { config: Record<string, unkn
   const account = await login.identify(issued.access_token);
   if (!account) throw new Error(`${login.name} did not name the signed-in account`);
   const tokens = { refreshToken: issued.refresh_token, accessToken: issued.access_token, expiresAt: Date.now() + issued.expires_in * 1000, scope: issued.scope ?? login.scopeIfUnstated };
-  return { account, tokens };
+  const settle = (current: string) => {
+    const latest = parseOAuthSecret(current).pending;
+    return serializeOAuthSecret({ tokens, ...(latest && latest.verifier !== pending.verifier ? { pending: latest } : {}) });
+  };
+  return { account, settle };
 }
 
 /**
@@ -78,10 +85,10 @@ export async function startIntegrationLogin(access: Access, id: string, origin: 
 export async function startAccountLogin(access: Access, provider: AccountProvider, origin: string): Promise<{ authorizationUrl: string }> {
   assertManage(access);
   const login = await accountLogins[provider]();
-  await db().insert(accountConnections).values({ provider }).onConflictDoNothing();
-  const connection = await db().select({ account: accountConnections.account }).from(accountConnections).where(eq(accountConnections.provider, provider)).get();
-  const { authorizationUrl, state, remember } = await authorize(login, { config: {}, loginHint: connection?.account ?? undefined, origin });
-  await patchAccountSecret(provider, remember, { oauthState: state });
+  // An existing connection is written over with its own key, because only a written row is returned.
+  const connection = await db().insert(accountConnections).values({ provider }).onConflictDoUpdate({ target: accountConnections.provider, set: { provider } }).returning().get();
+  const { authorizationUrl, state, remember } = await authorize(login, { config: {}, loginHint: connection.account ?? undefined, origin });
+  await patchAccountSecret(connection, remember, { oauthState: state });
   return { authorizationUrl };
 }
 
@@ -122,8 +129,8 @@ async function finishRowLogin(row: Integration, code: string): Promise<{ name: s
   try {
     const login = await loginFor(row.provider);
     name = login.name;
-    const { account, tokens } = await redeem(login, { config: row.config, secretEnc: row.secretEnc, code });
-    await patchIntegrationSecret(row.id, () => serializeOAuthSecret({ tokens }));
+    const { account, settle } = await redeem(login, { config: row.config, secretEnc: row.secretEnc, code });
+    await patchIntegrationSecret(row.id, settle);
     const previous = accountOf(row, login);
     const current = await db().select({ config: integrations.config }).from(integrations).where(eq(integrations.id, row.id)).get();
     await db()
@@ -149,17 +156,15 @@ async function finishAccountLogin(connection: AccountConnection, code: string): 
   const name = ACCOUNT_PROVIDER_NAMES[provider];
   try {
     const login = await accountLogins[provider]();
-    const { account, tokens } = await redeem(login, { config: {}, secretEnc: connection.secretEnc, code });
-    const secretEnc = await encryptString(env.ENCRYPTION_KEY, serializeOAuthSecret({ tokens }));
-    await db().batch([
-      db().update(accountConnections).set({ account, secretEnc, status: "active", lastError: null }).where(eq(accountConnections.provider, provider)),
-      db()
-        .update(integrations)
-        .set({ status: "active", lastError: null })
-        .where(and(eq(integrations.provider, provider), eq(integrations.status, "signin"))),
-    ]);
+    const { account, settle } = await redeem(login, { config: {}, secretEnc: connection.secretEnc, code });
+    // First, so a crash in between leaves no row behind: until the connection is active, no row of the provider runs.
+    await db()
+      .update(integrations)
+      .set({ status: "active", lastError: null })
+      .where(and(eq(integrations.provider, provider), eq(integrations.status, "signin")));
+    await finishAccountSecret(connection, settle, account);
     return { name };
   } catch (error) {
-    return recordFailure(name, error, (lastError) => db().update(accountConnections).set({ lastError }).where(eq(accountConnections.provider, provider)));
+    return recordFailure(name, error, (lastError) => db().update(accountConnections).set({ lastError }).where(isConnection(connection)));
   }
 }

@@ -122,6 +122,23 @@ describe("signing in", () => {
     expect((await rowOf(id))!.lastError).toMatch(/does not sign in/);
   });
 
+  it("finishes a second sign-in that started while the first redeemed its code", async () => {
+    const id = await addRow();
+    google();
+    const answer = fetch;
+    let second = "";
+    const first = await started(id);
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      if (!second) second = await started(id);
+      return answer(input);
+    });
+
+    expect(await finishLogin(access, { state: first, code: "c" })).toEqual({ name: "Drive" });
+    expect(await finishLogin(access, { state: second, code: "c" })).toEqual({ name: "Drive" });
+
+    expect(await rowOf(id)).toMatchObject({ status: "active", lastError: null });
+  });
+
   it("finds no login for a state it did not issue, and redeems a code only once", async () => {
     const id = await addRow();
     google();

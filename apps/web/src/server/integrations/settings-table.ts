@@ -71,7 +71,7 @@ export const SETTINGS = {
     applies: hasGithubScope,
     read: (config) => githubConfigSchema.safeParse(config).data?.scope ?? EMPTY_GITHUB_SCOPE,
     patchSchema: githubScopeSchema,
-    patchHint: "github rows only: replaces the whole scope. involvement is mine (what the account opened, is assigned to, was mentioned or asked for a review in, or commented on) or all; repos is required and lists owners (an organization or a user, the signed-in account included) or owner/name repositories; list_github_owners shows the owners. Notes already made stay.",
+    patchHint: "github rows only: replaces the whole scope. involvement is mine (what the account opened, is assigned to, was mentioned or asked for a review in, or commented on) or all; repos is required and lists owners (an organization or a user, the signed-in account included) or owner/name repositories; list_github_owners shows the owners. Notes already made stay, and those outside the new scope stop updating.",
     apply: (_config, patch) => patch,
   }),
 };

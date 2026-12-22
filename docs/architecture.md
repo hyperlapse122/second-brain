@@ -250,17 +250,20 @@ Building a Second Brain method:
       holds no token. 설정 → 계정 starts, restarts, and disconnects it, and names the workspaces that read through it.
       A GitHub row is due only while the connection is `active`, and the dashboard and `list_integrations` show it as
       `signin` otherwise. Disconnecting deletes the connection; rows and notes stay.
+      A sync or a callback that was under way then writes nothing to a connection made after it, which differs in
+      `created_at`.
     - **Scope.** `config.scope` is `involvement` (`mine`: what the account opened, is assigned to, was mentioned or
       asked for a review in, or commented on; or `all`) and `repos`, a list of `owner` (that whole owner) or
       `owner/name`. A row has to name at least one, because one sign-in reaches every owner and a row without one would
       collect what belongs in another workspace. The signed-in account is an owner like an organization, and two
       workspaces may pick the same owner. A row stored without an owner fails before any request until one is picked;
       its notes stay. A changed scope, another signed-in account, or repositories added to the app's installations
-      starts over from 14 days back; notes already made stay.
+      starts over from 14 days back; notes already made stay (see Recheck).
     - **Owners.** The dashboard and `list_github_owners` ask GitHub each time for the signed-in account, the accounts
       the app is installed on (`/user/installations`), and the organizations (`/user/orgs`). GitHub's answer to the
-      last for a GitHub App's token is not certain, so a 403 or 404 there leaves the installations alone. An owner
-      without an installation shows public repositories only.
+      last for a GitHub App's token is not certain, so a 403 or 404 there leaves the installations alone, unless it is
+      a rate limit, which fails the list. An owner without an installation shows public repositories only. The dashboard
+      also takes an owner or `owner/name` that is not in the list, such as a public repository of another organization.
     - **Reading.** Two GraphQL searches, one for issues and pull requests and one for discussions, each with its own mark
       in the cursor. A mark moves through time in windows of at most 100 items, and passes a window only when one run read
       all of it and wrote what changed. It never follows the items' own `updatedAt`, because the search index can order an item by a
@@ -276,7 +279,8 @@ Building a Second Brain method:
     - **Recheck.** Each run reads the items of the 10 notes checked longest ago again by id, so a note stays current after
       its item stops involving the account, such as when a review request is withdrawn. An item GitHub no longer has
       deprecates its note, as with mail, but only while its repository is still visible; an uninstalled app or a lost
-      permission changes nothing.
+      permission changes nothing. A note whose repository `config.scope` no longer covers stays as it is, and catches up
+      when its owner or repository is picked again.
     - **Refresh.** A refresh token works once, and every workspace's run shares this one. A run whose refresh is
       refused reads the stored login up to 5 times, 2 seconds apart, and adopts the tokens another run stored. If none
       appear, the connection becomes `signin` with the reason, unless a sign-in finished meanwhile, and the run's row

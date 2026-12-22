@@ -37,6 +37,9 @@ export interface OwnerSelection {
 /** GitHub compares owner and repository names without case. */
 export const sameGithubName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
+/** Whether a scope names this `owner/name` repository, by itself or with its whole owner. */
+export const scopeCovers = ({ repos }: GithubScope, repo: string) => repos.some((ref) => sameGithubName(ref, ref.includes("/") ? repo : repo.split("/", 1)[0]!));
+
 /** The flat `repos` of a scope by owner, in the order each owner first appears. A whole owner covers any repository also named. */
 export function selectionFromRepos(repos: string[]): OwnerSelection[] {
   const owners: OwnerSelection[] = [];
@@ -46,7 +49,7 @@ export function selectionFromRepos(repos: string[]): OwnerSelection[] {
     let entry = owners.find((o) => sameGithubName(o.owner, owner));
     if (!entry) owners.push((entry = { owner, repos: [] }));
     if (ref === owner) whole.add(entry.owner);
-    else entry.repos.push(ref);
+    else if (!entry.repos.some((repo) => sameGithubName(repo, ref))) entry.repos.push(ref);
   }
   return owners.map((o) => (whole.has(o.owner) ? { owner: o.owner, repos: [] } : o));
 }
