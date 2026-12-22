@@ -43,7 +43,7 @@ enum ShareQueue {
     let queue = container.appendingPathComponent("share-queue", isDirectory: true)
     let building = queue.appendingPathComponent(".tmp-\(item.key)", isDirectory: true)
     let done = queue.appendingPathComponent(item.key, isDirectory: true)
-    var record: [String: Any] = ["v": 1, "key": item.key, "at": item.at, "source": "ios-share", "kind": item.file == nil ? "text" : "file"]
+    var record: [String: Any] = ["v": 1, "key": item.key, "at": item.at, "source": "ios-share"]
     record["origin"] = config?.origin
     record["workspace"] = config?.workspace
     record["content"] = item.content

@@ -5,7 +5,7 @@ const base = { v: 1, key: "0b6c2a9e-3f1d-4c8a-9b21-5e7d0f4a6c33", at: "2026-12-2
 
 describe("outboxItemFromQueue", () => {
   it("turns a shared link into a queued text item with the same key and time", () => {
-    expect(outboxItemFromQueue({ ...base, kind: "text", content: "제목\nhttps://a.example", title: "제목", url: "https://a.example" })).toEqual({
+    expect(outboxItemFromQueue({ ...base, content: "제목\nhttps://a.example", title: "제목", url: "https://a.example" })).toEqual({
       key: base.key,
       at: base.at,
       origin: "https://a.example",

@@ -133,7 +133,7 @@ enum ShareReader {
     }
   }
 
-  /// HEIC is not readable by the server, and a photo is far larger than its text needs: a JPEG of at most 2048 points
+  /// HEIC is not readable by the server, and a photo is far larger than its text needs: a JPEG of at most 2048 pixels
   /// a side. GIF and SVG are kept as they are.
   private static func picture(_ url: URL, name: String, type: UTType) throws -> SharedItem.Attachment {
     if type.conforms(to: .gif) || type.conforms(to: .svg) { return try copy(url, name: name, type: type) }

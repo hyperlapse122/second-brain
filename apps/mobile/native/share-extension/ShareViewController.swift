@@ -64,6 +64,7 @@ final class ShareViewController: UIViewController {
     super.viewDidAppear(animated)
     if started { return }
     started = true
+    DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.offerClose() }
     let inputs = extensionContext?.inputItems as? [NSExtensionItem] ?? []
     Task.detached(priority: .userInitiated) { [weak self] in
       let outcome = await Self.save(inputs)
@@ -95,8 +96,17 @@ final class ShareViewController: UIViewController {
     return outcome
   }
 
+  /// The app shared from can take forever to hand over a file, so there is a way out in the end.
+  private func offerClose() {
+    guard isModalInPresentation else { return }
+    message.text = "아직 저장하는 중이에요\n지금 닫으면 저장하지 못할 수 있어요"
+    closeButton.isHidden = false
+    UIAccessibility.post(notification: .layoutChanged, argument: message)
+  }
+
   private func show(_ outcome: Outcome) {
     isModalInPresentation = false
+    closeButton.isHidden = true
     spinner.stopAnimating()
     let failed = outcome.saved == 0 || !outcome.errors.isEmpty
     symbol.image = UIImage(systemName: failed ? "exclamationmark.triangle.fill" : "tray.and.arrow.down.fill")

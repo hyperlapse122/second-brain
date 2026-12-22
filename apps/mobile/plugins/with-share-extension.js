@@ -1,7 +1,7 @@
 // Adds the iOS share extension in `native/share-extension` as its own target, on every prebuild.
 const fs = require("node:fs");
 const path = require("node:path");
-const { withDangerousMod, withXcodeProject, IOSConfig } = require("expo/config-plugins");
+const { withDangerousMod, withXcodeProject } = require("expo/config-plugins");
 const plist = require("@expo/plist").default;
 
 const NAME = "ShareExtension";
@@ -97,7 +97,5 @@ const withTarget = (config) =>
   });
 
 module.exports = (config) => {
-  // The app reads the same Info.plist value the extension does.
-  config.ios.infoPlist = { ...config.ios.infoPlist, BrainAppGroup: appGroup(config) };
   return withTarget(withFiles(config));
 };
