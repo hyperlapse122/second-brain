@@ -1,0 +1,19 @@
+# pnpm
+/ai-core
+/ai-mcp
+/ai-persistence
+/custom-extensions
+/docs-features
+/getting-started
+/migrate-from-nextjs
+/migrate-from-react-router
+/migrate-v8-to-v9
+/octane-rendering
+/production-pipelines
+/react-rendering
+/react-router
+/react-start
+/render-markdown
+/router-query
+/table-state
+# pnpm end
