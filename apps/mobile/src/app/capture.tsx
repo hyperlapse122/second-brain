@@ -1,7 +1,7 @@
 import * as Haptics from "expo-haptics";
-import { router, Stack } from "expo-router";
-import { useState } from "react";
-import { ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { router, Stack, useNavigation, usePreventRemove } from "expo-router";
+import { useEffect, useState } from "react";
+import { Alert, ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { enqueueNote } from "../data/outbox";
 import { prefsStore, setPrefs } from "../data/prefs";
 import { usable } from "../data/session";
@@ -17,13 +17,26 @@ export default function Capture() {
   const insets = usePaneInsets();
   const { captureWorkspace } = useStore(prefsStore);
   const [content, setContent] = useState("");
+  const [saved, setSaved] = useState(false);
   const ready = content.trim().length > 0;
+  const navigation = useNavigation();
+
+  usePreventRemove(ready && !saved, ({ data }) =>
+    Alert.alert("쓰던 내용을 지울까요?", "아직 저장하지 않았어요.", [
+      { text: "계속 쓰기", style: "cancel" },
+      { text: "지우기", style: "destructive", onPress: () => navigation.dispatch(data.action) },
+    ]),
+  );
+  // After the render that lets the sheet go.
+  useEffect(() => {
+    if (saved) router.back();
+  }, [saved]);
 
   const save = () => {
     // Committed to the outbox before the sheet closes; sending happens on its own.
     enqueueNote({ content: content.trim(), workspace: usable(captureWorkspace) });
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    router.back();
+    setSaved(true);
   };
 
   return (
@@ -34,7 +47,7 @@ export default function Capture() {
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
       <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button icon={barIcons.done} variant="done" disabled={!ready} onPress={save}>
+        <Stack.Toolbar.Button icon={barIcons.done} variant="done" disabled={!ready || saved} onPress={save}>
           저장
         </Stack.Toolbar.Button>
       </Stack.Toolbar>
