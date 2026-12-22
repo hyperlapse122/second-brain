@@ -52,6 +52,17 @@ export const UNTRUSTED_NOTE_SOURCES: readonly string[] = [...INTEGRATION_NOTE_SO
 export const SIGNIN_PROVIDERS = ["m365", "google", "github"] as const satisfies readonly IntegrationProvider[];
 export type SigninProvider = (typeof SIGNIN_PROVIDERS)[number];
 export const needsSignin = (provider: string): provider is SigninProvider => (SIGNIN_PROVIDERS as readonly string[]).includes(provider);
+/**
+ * The providers the owner signs in to once, for every workspace. The tokens live on the account connection, and an
+ * integration row of such a provider holds none. The other sign-in providers keep theirs on each row.
+ */
+export const ACCOUNT_PROVIDERS = ["github"] as const satisfies readonly SigninProvider[];
+export type AccountProvider = (typeof ACCOUNT_PROVIDERS)[number];
+export const usesAccountLogin = (provider: string): provider is AccountProvider => (ACCOUNT_PROVIDERS as readonly string[]).includes(provider);
+export const ACCOUNT_PROVIDER_NAMES: Record<AccountProvider, string> = { github: "GitHub" };
+/** `signin`: the owner has not completed, or has lost, the sign-in. */
+export const ACCOUNT_STATUSES = ["active", "signin"] as const;
+export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
 /** The providers whose rows carry a Teams chat policy. */
 const CHAT_PROVIDERS = ["m365"] as const satisfies readonly IntegrationProvider[];
 export const hasChatPolicy = (provider: string): boolean => (CHAT_PROVIDERS as readonly string[]).includes(provider);

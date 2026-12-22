@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
+import { ACCOUNT_PROVIDERS } from "../../shared/enums.ts";
 import { INTEGRATION_PROVIDERS } from "../db/schema.ts";
 import { settingsPatchShape } from "../integrations/settings-table.ts";
 import { ownerOnly } from "./middleware.ts";
@@ -40,6 +41,26 @@ export const startIntegrationLoginFn = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const { startIntegrationLogin } = await import("../integrations/integration-login.ts");
     return startIntegrationLogin(context.access, data.id, new URL(getRequest().url).origin);
+  });
+
+export const listAccountsFn = createServerFn({ method: "GET" })
+  .middleware([ownerOnly])
+  .handler(async ({ context }) => (await import("../integrations/accounts.ts")).listAccounts(context.access));
+
+export const startAccountLoginFn = createServerFn({ method: "POST" })
+  .validator(z.object({ provider: z.enum(ACCOUNT_PROVIDERS) }))
+  .middleware([ownerOnly])
+  .handler(async ({ context, data }) => {
+    const { startAccountLogin } = await import("../integrations/integration-login.ts");
+    return startAccountLogin(context.access, data.provider, new URL(getRequest().url).origin);
+  });
+
+export const disconnectAccountFn = createServerFn({ method: "POST" })
+  .validator(z.object({ provider: z.enum(ACCOUNT_PROVIDERS) }))
+  .middleware([ownerOnly])
+  .handler(async ({ context, data }) => {
+    await (await import("../integrations/accounts.ts")).disconnectAccount(context.access, data.provider);
+    return { ok: true as const };
   });
 
 export const pauseIntegrationFn = createServerFn({ method: "POST" })

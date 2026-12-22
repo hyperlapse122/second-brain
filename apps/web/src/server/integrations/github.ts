@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { GithubScope } from "../../shared/github.ts";
 import { sha256Hex } from "../lib/crypto.ts";
 import { GithubClient, PAGE_SIZE, STREAMS, type GithubItem, type Stream } from "./github-api.ts";
-import { githubApp, GithubTokens } from "./github-auth.ts";
+import { githubApp, GithubTokens, REFUSED_REFRESH_READS } from "./github-auth.ts";
 import { githubConfigSchema } from "./github-config.ts";
 import { isBotNoise, noteFor } from "./github-note.ts";
 import type { Mirror } from "./mirror.ts";
@@ -28,7 +28,7 @@ const TARGET_WINDOW_ITEMS = MAX_WINDOW_ITEMS / 2;
  */
 const markSchema = z.object({ since: z.string(), to: z.string().optional(), after: z.string().optional() });
 type Mark = z.infer<typeof markSchema>;
-/** One mark per search. The fingerprint names what they were made for: the scope, and where the app is installed. */
+/** One mark per search. The fingerprint names what they were made for: the scope, the account, and where the app is installed. */
 const cursorSchema = z.object({ fingerprint: z.string(), issues: markSchema, discussions: markSchema });
 type Cursor = z.infer<typeof cursorSchema>;
 
@@ -140,8 +140,8 @@ async function recheck(run: Run): Promise<void> {
 export async function syncGithub(ctx: Run["ctx"]): Promise<SyncOutcome> {
   const { scope } = githubConfigSchema.parse(ctx.config);
   const client = new GithubClient(new GithubTokens({ app: githubApp(env), secret: parseOAuthSecret(ctx.secret), patch: ctx.patchSecret, now: () => Date.now() }));
-  // A repository the app gains later has a past the marks already went by, so a changed installation starts over like a changed scope.
-  const fingerprint = await sha256Hex(JSON.stringify([scope.involvement, [...scope.repos].sort(), await client.installations()]));
+  // A repository the app gains later has a past the marks already went by, so a changed installation starts over like a changed scope or account.
+  const fingerprint = await sha256Hex(JSON.stringify([scope.involvement, [...scope.repos].sort(), ctx.account ?? "", await client.installations()]));
   const saved = cursorSchema.safeParse(ctx.cursor).data;
   const lookback = stamp(ctx.now - LOOKBACK_MS);
   // Starting over never moves a mark forward: a row that was paused for a month still owes that month.
@@ -170,13 +170,13 @@ export async function syncGithub(ctx: Run["ctx"]): Promise<SyncOutcome> {
 }
 
 export const provider: Provider = {
-  // Per page a version lookup and a cursor save; the writes; the recheck; a token refresh, and the re-read of a refresh another run won.
-  // 4 * 2 + 10 * 15 + 2 + 10 * 7 + 10 + 1 = 241.
-  maxQueries: MAX_PAGES_PER_RUN * (QUERIES.read + QUERIES.cursorSave) + MAX_ITEMS_PER_RUN * UPSERT + 2 * QUERIES.read + RECHECKS_PER_RUN * QUERIES.presence + QUERIES.secretRotation + QUERIES.read,
+  // Per page a version lookup and a cursor save; the writes; the recheck; a token refresh, and the re-reads of a refused one;
+  // the account connection's load, and its mark when the sign-in is gone. 4 * 2 + 10 * 15 + 2 + 10 * 7 + 10 + 5 + 2 = 247.
+  maxQueries: MAX_PAGES_PER_RUN * (QUERIES.read + QUERIES.cursorSave) + MAX_ITEMS_PER_RUN * UPSERT + 2 * QUERIES.read + RECHECKS_PER_RUN * QUERIES.presence + QUERIES.secretRotation + REFUSED_REFRESH_READS * QUERIES.read + 2 * QUERIES.read,
   parseConfig: (raw) => githubConfigSchema.parse(raw ?? {}),
 
-  async validate(_secret, raw) {
-    return { label: githubConfigSchema.parse(raw).login ?? "GitHub" };
+  async validate() {
+    return { label: "GitHub" };
   },
 
   sync: syncGithub,

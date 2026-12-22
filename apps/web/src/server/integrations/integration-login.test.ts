@@ -10,7 +10,7 @@ const database = vi.hoisted(() => ({ current: undefined as unknown }));
 vi.mock("cloudflare:workers", () => ({ env: { ENCRYPTION_KEY: "test-key", GOOGLE_CLIENT_ID: "cid", GOOGLE_CLIENT_SECRET: "csecret", GH_APP_CLIENT_ID: "gh-cid", GH_APP_CLIENT_SECRET: "gh-secret" } }));
 vi.mock("../db/client.ts", () => ({ db: () => database.current }));
 
-const { finishIntegrationLogin, startIntegrationLogin } = await import("./integration-login.ts");
+const { finishLogin, startIntegrationLogin } = await import("./integration-login.ts");
 const { parseOAuthSecret } = await import("./oauth.ts");
 const { decryptString } = await import("../lib/crypto.ts");
 
@@ -62,7 +62,7 @@ describe("signing in", () => {
     const id = await addRow();
     google();
 
-    expect(await finishIntegrationLogin(access, { state: await started(id), code: "c" })).toEqual({ name: "Drive" });
+    expect(await finishLogin(access, { state: await started(id), code: "c" })).toEqual({ name: "Drive" });
 
     const row = (await rowOf(id))!;
     expect(row).toMatchObject({ status: "active", lastError: null, oauthState: null, config: { email: "owner@example.com", label: "owner@example.com" } });
@@ -73,7 +73,7 @@ describe("signing in", () => {
     const id = await addRow({ status: "paused" });
     google();
 
-    await finishIntegrationLogin(access, { state: await started(id), code: "c" });
+    await finishLogin(access, { state: await started(id), code: "c" });
 
     expect((await rowOf(id))!.status).toBe("paused");
   });
@@ -83,11 +83,11 @@ describe("signing in", () => {
     const id = await addRow({ status: "active", config: { sources: [{ kind: "shared" }], email: "owner@example.com" }, cursor });
 
     google({ email: "owner@example.com" });
-    await finishIntegrationLogin(access, { state: await started(id), code: "c" });
+    await finishLogin(access, { state: await started(id), code: "c" });
     expect((await rowOf(id))!.cursor).toEqual(cursor);
 
     google({ email: "other@example.com" });
-    await finishIntegrationLogin(access, { state: await started(id), code: "c" });
+    await finishLogin(access, { state: await started(id), code: "c" });
     expect((await rowOf(id))!.cursor).toEqual({});
   });
 
@@ -96,7 +96,7 @@ describe("signing in", () => {
     google({ scope: "openid email" });
     const state = await started(id);
 
-    await expect(finishIntegrationLogin(access, { state, code: "c" })).rejects.toThrow(/Google sign-in failed: .*Drive/);
+    await expect(finishLogin(access, { state, code: "c" })).rejects.toThrow(/Google sign-in failed: .*Drive/);
 
     const row = (await rowOf(id))!;
     expect(row.lastError).toMatch(/Drive/);
@@ -108,7 +108,7 @@ describe("signing in", () => {
     const id = await addRow();
     google({ refresh: null });
 
-    await expect(finishIntegrationLogin(access, { state: await started(id), code: "c" })).rejects.toThrow(/refresh token/);
+    await expect(finishLogin(access, { state: await started(id), code: "c" })).rejects.toThrow(/refresh token/);
 
     expect((await rowOf(id))!.lastError).toMatch(/refresh token/);
   });
@@ -117,34 +117,9 @@ describe("signing in", () => {
     const id = await addRow({ provider: "imap" });
     await db().update(integrations).set({ oauthState: "stale-state", secretEnc: await encryptString(KEY, "") }).where(eq(integrations.id, id));
 
-    await expect(finishIntegrationLogin(access, { state: "stale-state", code: "c" })).rejects.toThrow(/does not sign in/);
+    await expect(finishLogin(access, { state: "stale-state", code: "c" })).rejects.toThrow(/does not sign in/);
 
     expect((await rowOf(id))!.lastError).toMatch(/does not sign in/);
-  });
-
-  it("signs a GitHub row in through the deployed app and names the account by its login", async () => {
-    const id = await addRow({ provider: "github", config: {} });
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        if (!new Headers(init?.headers).get("user-agent")) return new Response("{}", { status: 403 });
-        if (String(input) === "https://api.github.com/user") return Response.json({ login: "octocat" });
-        const form = new URLSearchParams(String(init?.body));
-        return form.get("client_id") === "gh-cid" && form.get("code") === "c" && form.get("code_verifier")
-          ? Response.json({ access_token: "ghu_1", expires_in: 28800, refresh_token: "ghr_1", scope: "", token_type: "bearer" })
-          : Response.json({ error: "bad_verification_code" });
-      }),
-    );
-    const { authorizationUrl } = await startIntegrationLogin(access, id, ORIGIN);
-    const url = new URL(authorizationUrl);
-    expect(url.origin + url.pathname).toBe("https://github.com/login/oauth/authorize");
-    expect(Object.fromEntries(url.searchParams)).toMatchObject({ client_id: "gh-cid", redirect_uri: `${ORIGIN}/api/integration-oauth/callback`, code_challenge_method: "S256" });
-
-    await finishIntegrationLogin(access, { state: url.searchParams.get("state")!, code: "c" });
-
-    const row = (await rowOf(id))!;
-    expect(row).toMatchObject({ status: "active", config: { login: "octocat", label: "octocat" } });
-    expect(parseOAuthSecret(await decryptString(KEY, row.secretEnc))).toMatchObject({ tokens: { refreshToken: "ghr_1", accessToken: "ghu_1" } });
   });
 
   it("finds no login for a state it did not issue, and redeems a code only once", async () => {
@@ -152,8 +127,8 @@ describe("signing in", () => {
     google();
     const state = await started(id);
 
-    expect(await finishIntegrationLogin(access, { state: "unknown", code: "c" })).toBeNull();
-    expect(await finishIntegrationLogin(access, { state, code: "c" })).not.toBeNull();
-    expect(await finishIntegrationLogin(access, { state, code: "c" })).toBeNull();
+    expect(await finishLogin(access, { state: "unknown", code: "c" })).toBeNull();
+    expect(await finishLogin(access, { state, code: "c" })).not.toBeNull();
+    expect(await finishLogin(access, { state, code: "c" })).toBeNull();
   });
 });

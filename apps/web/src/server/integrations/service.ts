@@ -1,30 +1,41 @@
 import { env } from "cloudflare:workers";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { db } from "../db/client.ts";
-import { integrationItems, integrations, type Integration } from "../db/schema.ts";
+import { accountConnections, integrationItems, integrations, type Integration } from "../db/schema.ts";
 import { invalid, notFound } from "../domain/errors.ts";
 import { resolveContainer } from "../domain/notes.ts";
 import { assertFullAccess, resolveWorkspace, type Access } from "../domain/access.ts";
 import { decryptString, encryptString } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
-import { SigninRequiredError } from "./oauth.ts";
+import { notSignedIn, SigninRequiredError } from "./oauth.ts";
 import { D1_QUERY_LIMIT, queriesSpent } from "../db/query-budget.ts";
 import { QUERIES } from "./query-cost.ts";
 import { dueIntegrations } from "./due.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
-import { patchIntegrationSecret } from "./secret.ts";
+import { patchIntegrationSecret, rotateAccountSecret } from "./secret.ts";
 import { settingsWrites, splitConfig, type SettingsPatches, type SettingsViews } from "./settings-table.ts";
 import type { MailSource, SourceContext } from "./types.ts";
-import { needsSignin } from "../../shared/enums.ts";
+import { ACCOUNT_PROVIDER_NAMES, needsSignin, usesAccountLogin, type AccountProvider } from "../../shared/enums.ts";
 
 export type IntegrationView = Omit<Integration, "secretEnc" | "cursor" | "config" | "oauthState"> & {
   config: Record<string, string | number | boolean | null>;
 } & SettingsViews;
 
-const view = ({ secretEnc: _secret, cursor: _cursor, oauthState: _state, config, ...rest }: Integration): IntegrationView => {
+const accountStates = () => db().select({ provider: accountConnections.provider, account: accountConnections.account, status: accountConnections.status }).from(accountConnections);
+type AccountStates = Awaited<ReturnType<typeof accountStates>>;
+
+/** A row that reads through an account sign-in shows that connection's account, and waits for sign-in while it is not active. */
+const view = ({ secretEnc: _secret, cursor: _cursor, oauthState: _state, config, ...rest }: Integration, accounts: AccountStates): IntegrationView => {
   const { plain, views } = splitConfig(rest.provider, config);
-  return { ...rest, config: plain as IntegrationView["config"], ...views };
+  const shown = { ...rest, config: plain as IntegrationView["config"], ...views };
+  if (!usesAccountLogin(rest.provider)) return shown;
+  const connection = accounts.find((a) => a.provider === rest.provider);
+  return {
+    ...shown,
+    status: rest.status !== "paused" && connection?.status !== "active" ? "signin" : rest.status,
+    config: { ...shown.config, label: connection?.account ?? "" },
+  };
 };
 
 const assertManage = (access: Access) => assertFullAccess(access, "manage integrations");
@@ -32,7 +43,8 @@ const assertManage = (access: Access) => assertFullAccess(access, "manage integr
 export async function listIntegrations(access: Access): Promise<IntegrationView[]> {
   assertManage(access);
   const rows = await db().select().from(integrations).orderBy(asc(integrations.createdAt));
-  return rows.map(view);
+  const accounts = await accountStates();
+  return rows.map((row) => view(row, accounts));
 }
 
 export interface NewIntegration {
@@ -62,12 +74,13 @@ export async function createIntegration(access: Access, input: NewIntegration): 
       containerId: container?.id ?? null,
       // A source that signs in through OAuth has no secret until the owner logs in; "" is how the row says so.
       secretEnc: needsSignin(input.provider) ? "" : await encryptString(env.ENCRYPTION_KEY, input.secret),
-      status: needsSignin(input.provider) ? "signin" : "active",
+      // An account sign-in is not the row's own, so the row has nothing to wait for by itself.
+      status: needsSignin(input.provider) && !usesAccountLogin(input.provider) ? "signin" : "active",
       config: { ...config, label },
     })
     .returning()
     .get();
-  return view(row);
+  return view(row, await accountStates());
 }
 
 const setConfigPathsInPlace = (config: Record<string, unknown>, paths: ReadonlyArray<readonly [string, unknown]>) => {
@@ -98,7 +111,7 @@ export async function updateIntegration(access: Access, id: string, patch: Integ
     .where(eq(integrations.id, id))
     .returning()
     .get();
-  return view(updated);
+  return view(updated, await accountStates());
 }
 
 export async function setIntegrationPaused(access: Access, id: string, paused: boolean): Promise<void> {
@@ -131,8 +144,36 @@ export async function syncIntegration(access: Access, id: string): Promise<SyncS
   return runSync(id);
 }
 
+type Reach = SourceContext & {
+  /** Set for an account sign-in: marks it signed out, unless a sign-in finished since this run last read the login. */
+  signinLost?: (lastError: string) => Promise<unknown>;
+};
+
+async function accountReach(row: Integration, provider: AccountProvider): Promise<Reach> {
+  const connection = await db().select().from(accountConnections).where(eq(accountConnections.provider, provider)).get();
+  if (connection?.status !== "active" || !connection.account) throw notSignedIn(ACCOUNT_PROVIDER_NAMES[provider]);
+  let held = connection.secretEnc;
+  return {
+    integration: row,
+    secret: await decryptString(env.ENCRYPTION_KEY, held),
+    account: connection.account,
+    config: row.config,
+    async patchSecret(change) {
+      const patched = await rotateAccountSecret(provider, change);
+      held = patched.secretEnc;
+      return patched.secret;
+    },
+    signinLost: (lastError) =>
+      db()
+        .update(accountConnections)
+        .set({ status: "signin", lastError })
+        .where(and(eq(accountConnections.provider, provider), eq(accountConnections.secretEnc, held))),
+  };
+}
+
 /** What a provider needs to reach its source for this row: the decrypted secret, and a way to save a rotated one. */
-async function sourceContext(row: Integration): Promise<SourceContext> {
+async function sourceContext(row: Integration): Promise<Reach> {
+  if (usesAccountLogin(row.provider)) return accountReach(row, row.provider);
   return {
     integration: row,
     secret: row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "",
@@ -153,10 +194,13 @@ async function runSync(id: string): Promise<SyncSummary & { error?: string }> {
   const now = Date.now();
   // Stamped before any work, so a run that dies here still sends this integration to the back of the due list.
   await db().update(integrations).set({ lastAttemptAt: now }).where(eq(integrations.id, id));
+  let reach: Reach | undefined;
   try {
     const provider = await loadProvider(row.provider);
+    reach = await sourceContext(row);
+    const { signinLost: _, ...context } = reach;
     const outcome = await provider.sync({
-      ...(await sourceContext(row)),
+      ...context,
       cursor: row.cursor,
       mirror: new Mirror(row),
       now,
@@ -173,7 +217,10 @@ async function runSync(id: string): Promise<SyncSummary & { error?: string }> {
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 300);
     console.error("integration sync failed", row.provider, id, message);
     // A login that cannot be refreshed needs the owner, not another retry, so scheduled syncs stop until it is redone.
-    const failed = error instanceof SigninRequiredError ? "signin" : "error";
+    // An account sign-in is lost on its connection, which stops every row that reads through it; the row only failed.
+    const signedOut = error instanceof SigninRequiredError;
+    if (signedOut) await reach?.signinLost?.(message);
+    const failed = signedOut && !usesAccountLogin(row.provider) ? "signin" : "error";
     await db()
       .update(integrations)
       .set({ status: row.status === "paused" ? "paused" : failed, lastError: message })

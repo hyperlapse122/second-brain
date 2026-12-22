@@ -10,8 +10,9 @@ const login = (n: number, expiresAt = NOW - 1000): OAuthSecret => ({ tokens: { r
 /** One stored login that several runs share, as the row's `secret_enc` is. */
 function row(secret: OAuthSecret) {
   let stored = serializeOAuthSecret(secret);
-  const run = () => new GithubTokens({ app: { clientId: "cid", clientSecret: "cs" }, secret: parseOAuthSecret(stored), now: () => NOW, patch: async (change) => (stored = await change(stored)) });
-  return { run, stored: () => parseOAuthSecret(stored) };
+  const run = (wait: (ms: number) => Promise<void> = async () => undefined) =>
+    new GithubTokens({ app: { clientId: "cid", clientSecret: "cs" }, secret: parseOAuthSecret(stored), now: () => NOW, wait, patch: async (change) => (stored = await change(stored)) });
+  return { run, stored: () => parseOAuthSecret(stored), store: (secret: OAuthSecret) => (stored = serializeOAuthSecret(secret)) };
 }
 
 /** GitHub's token endpoint: a refresh token works once, and a refusal is a 200 with an error in it. */
@@ -56,9 +57,23 @@ describe("GithubTokens", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("asks for a sign-in, naming GitHub, when the refresh token is refused and nobody replaced it", async () => {
+  it("waits for a winner that stores its login late", async () => {
+    github("r2");
+    const shared = row(login(1));
+    const waits: number[] = [];
+    const wait = async (ms: number) => {
+      waits.push(ms);
+      if (waits.length === 3) shared.store(login(2, NOW + 1_000_000));
+    };
+    expect(await shared.run(wait).access()).toBe("a2");
+    expect(waits).toEqual([2000, 2000, 2000]);
+  });
+
+  it("asks for a sign-in, naming GitHub, when the refresh token is refused and nobody ever replaces it", async () => {
     github("something-else");
-    await expect(row(login(1)).run().access()).rejects.toThrow(SigninRequiredError);
+    const waits: number[] = [];
+    await expect(row(login(1)).run(async (ms) => void waits.push(ms)).access()).rejects.toThrow(SigninRequiredError);
+    expect(waits).toEqual([2000, 2000, 2000, 2000]);
     await expect(row({}).run().access()).rejects.toThrow(/GitHub/);
   });
 });

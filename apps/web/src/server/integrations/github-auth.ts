@@ -26,11 +26,20 @@ export function githubApp(env: { GH_APP_CLIENT_ID?: string; GH_APP_CLIENT_SECRET
 const requestToken = (app: GithubApp, params: Record<string, string>): Promise<TokenResponse> =>
   postTokenForm({ url: TOKEN_URL, label: GITHUB_NAME, signinErrors: SIGNIN_ERRORS }, { client_id: app.clientId, client_secret: app.clientSecret, ...params });
 
+/**
+ * How often a refused refresh reads the stored login again, and how long it waits between reads, for the run that used
+ * the refresh token first to store what it got.
+ */
+export const REFUSED_REFRESH_READS = 5;
+const REFUSED_REFRESH_WAIT_MS = 2000;
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 interface GithubTokenDeps {
   app: GithubApp;
   secret: OAuthSecret;
   patch: PatchSecret;
   now: () => number;
+  wait?: (ms: number) => Promise<void>;
 }
 
 /**
@@ -63,18 +72,25 @@ export class GithubTokens {
       issued = await requestToken(this.deps.app, { grant_type: "refresh_token", refresh_token: tokens.refreshToken });
     } catch (error) {
       if (!(error instanceof SigninRequiredError)) throw error;
-      const latest = parseOAuthSecret(await this.deps.patch((current) => current));
-      if (!latest.tokens || latest.tokens.refreshToken === tokens.refreshToken) throw error;
-      return latest;
+      return this.adoptWinner(tokens, error);
     }
     return (await storeRefreshedTokens({ patch: this.deps.patch, previous: tokens, issued, now: this.deps.now(), scopeIfUnstated: tokens.scope, provider: GITHUB_NAME })).secret;
+  }
+
+  /** The login another run stored after using the refresh token `spent`; `refusal` when none ever appears. */
+  private async adoptWinner(spent: StoredTokens, refusal: SigninRequiredError): Promise<OAuthSecret> {
+    for (let read = 1; ; read++) {
+      const latest = parseOAuthSecret(await this.deps.patch((current) => current));
+      if (latest.tokens && latest.tokens.refreshToken !== spent.refreshToken) return latest;
+      if (read === REFUSED_REFRESH_READS) throw refusal;
+      await (this.deps.wait ?? sleep)(REFUSED_REFRESH_WAIT_MS);
+    }
   }
 }
 
 /** What a GitHub sign-in adds to the shared flow: the deployed GitHub App and the account's login name. */
 export const githubLogin: LoginProvider = {
   name: GITHUB_NAME,
-  accountKey: "login",
   scopeIfUnstated: "",
   authorizeUrl({ redirectUri, state, challenge, loginHint }) {
     const url = new URL(AUTHORIZE_URL);
@@ -88,7 +104,7 @@ export const githubLogin: LoginProvider = {
     }).toString();
     return url.href;
   },
-  redeem: (_row, { code, redirectUri, verifier }) => requestToken(githubApp(env), { code, redirect_uri: redirectUri, code_verifier: verifier }),
+  redeem: (_config, { code, redirectUri, verifier }) => requestToken(githubApp(env), { code, redirect_uri: redirectUri, code_verifier: verifier }),
   async identify(accessToken) {
     return (await readProfile<{ login?: string }>("https://api.github.com/user", accessToken)).login;
   },
