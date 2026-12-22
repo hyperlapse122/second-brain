@@ -1,6 +1,7 @@
 import { apiError, briefResult, captureResult, containerList, MAX_CAPTURE_FILE_BYTES, noteDetail, notePage, noteRow, recallResult, workspaceList } from "@h82/brain-api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
+import { INTEGRATION_NOTE_SOURCES } from "../../shared/enums.ts";
 import { containers, notes, workspaces } from "../db/schema.ts";
 import { testDb } from "../db/test-sqlite.ts";
 
@@ -362,13 +363,14 @@ describe("POST /capture/file", () => {
 
   it("reads Korean text saved as CP949 or UTF-16", async () => {
     const cp949 = await uploaded(undefined, [file(new Uint8Array([0xc7, 0xd1, 0xb1, 0xdb]))]);
-    const utf16 = await uploaded(undefined, [file(new Uint8Array([0xff, 0xfe, 0x5c, 0xd5, 0x00, 0xae]))]);
+    const littleEndian = await uploaded(undefined, [file(new Uint8Array([0xff, 0xfe, 0x5c, 0xd5, 0x00, 0xae]))]);
+    const bigEndian = await uploaded(undefined, [file(new Uint8Array([0xfe, 0xff, 0xd5, 0x5c, 0xae, 0x00]))]);
 
-    for (const { id } of [cp949, utf16]) expect((await stored(id)).content).toBe("memo.txt\n\n한글");
+    for (const { id } of [cp949, littleEndian, bigEndian]) expect((await stored(id)).content).toBe("memo.txt\n\n한글");
   });
 
   it("does not let a token claim the dashboard or an integration as the source", async () => {
-    for (const source of ["web", "m365", "google"]) {
+    for (const source of ["web", ...INTEGRATION_NOTE_SOURCES]) {
       expect((await stored((await uploaded({ source })).id)).source).toBe("api");
       expect((await stored((await capture({ content: "x", source })).id)).source).toBe("api");
     }
@@ -380,6 +382,10 @@ describe("POST /capture/file", () => {
     await refused(upload({ once }, [pdf()]), 415, "unsupported");
     state.toMarkdown.mockRejectedValue(new Error("service down"));
     await refused(upload({ once }, [pdf()]), 503, "unavailable");
+    for (const error of ["3040: Capacity temporarily exceeded, please try again.", "3007: Request timeout", "3036: You have used up your daily free allocation"]) {
+      state.toMarkdown.mockImplementation(async (files: Array<{ name: string }>) => files.map(({ name }) => ({ name, format: "error", error })));
+      await refused(upload({ once }, [pdf()]), 503, "unavailable");
+    }
     expect(await allNotes()).toEqual([]);
 
     state.toMarkdown.mockImplementation(converted("text at last"));

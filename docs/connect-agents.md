@@ -218,7 +218,7 @@ cut to 100,000 characters. A file may be at most 10,000,000 bytes. It reads plai
 OpenDocument text and spreadsheets, CSV, Numbers, HTML, XML, and JPEG, PNG, WebP, SVG, GIF, and BMP images. The type is
 judged by the file name's extension, so send a name that has one, in `meta` when your HTTP client encodes the name on
 the file part. Any other type, and a file the converter rejects, answers 415 `unsupported`. A converter that does not
-answer gives 503 `unavailable`. A protected (MIP) file is not decrypted on this route.
+answer, or is out of capacity for now, gives 503 `unavailable`. A protected (MIP) file is not decrypted on this route.
 
 ### iOS Shortcuts
 

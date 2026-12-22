@@ -93,6 +93,9 @@ async function decryptFile(file: AttachmentInput, resolveMip: MipResolver): Prom
 
 type Converted = { markdown: string } | { note: string; reason: "unsupported" | "failed" };
 
+/** Workers AI timeouts, aborts, and quota or capacity limits. `toMarkdown` reports them per file, like a broken file. */
+const TEMPORARY = /\b(3007|3008|3036|3040)\b|try again/i;
+
 /** Runs documents through `toMarkdown` in one batch; a batch that fails fails every file in it, and this never throws. */
 async function convertAll(files: ReadonlyArray<{ name: string; mimeType: string; bytes: Uint8Array<ArrayBuffer> }>, converter: MarkdownConverter | undefined): Promise<Converted[]> {
   if (files.length === 0) return [];
@@ -101,7 +104,9 @@ async function convertAll(files: ReadonlyArray<{ name: string; mimeType: string;
     const results = await converter.toMarkdown(files.map((f) => ({ name: f.name, blob: new Blob([f.bytes], { type: f.mimeType }) })));
     return files.map((_, i) => {
       const r = results[i];
-      return r && r.format !== "error" && r.data !== undefined ? { markdown: r.data } : { note: "건너뜀 (변환 실패)", reason: r ? "unsupported" : "failed" };
+      if (r && r.format !== "error" && r.data !== undefined) return { markdown: r.data };
+      console.error("attachment conversion refused", r?.error);
+      return { note: "건너뜀 (변환 실패)", reason: !r || TEMPORARY.test(r.error ?? "") ? "failed" : "unsupported" };
     });
   } catch (error) {
     console.error("attachment conversion failed", error instanceof Error ? error.message : error);
@@ -112,6 +117,7 @@ async function convertAll(files: ReadonlyArray<{ name: string; mimeType: string;
 /** Text files name no encoding. Korean Windows still writes CP949, which `euc-kr` covers and which is rarely valid UTF-8. */
 function decodeText(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
   for (const encoding of ["utf-8", "euc-kr"]) {
     try {
       return new TextDecoder(encoding, { fatal: true }).decode(bytes);
