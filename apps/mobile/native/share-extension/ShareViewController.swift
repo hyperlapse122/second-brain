@@ -18,6 +18,8 @@ final class ShareViewController: UIViewController {
     super.viewDidLoad()
     view.backgroundColor = .systemBackground
     view.tintColor = Self.accent
+    // Closing the sheet would end the process in the middle of the save.
+    isModalInPresentation = true
 
     symbol.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .largeTitle)
     symbol.isHidden = true
@@ -94,6 +96,7 @@ final class ShareViewController: UIViewController {
   }
 
   private func show(_ outcome: Outcome) {
+    isModalInPresentation = false
     spinner.stopAnimating()
     let failed = outcome.saved == 0 || !outcome.errors.isEmpty
     symbol.image = UIImage(systemName: failed ? "exclamationmark.triangle.fill" : "tray.and.arrow.down.fill")
