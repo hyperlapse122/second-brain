@@ -19,11 +19,11 @@ function ImportProblemRow({ problem }: { problem: ImportProblem }) {
   return (
     <Row
       icon="failed"
-      title="공유한 항목 하나를 가져오지 못했어요"
+      title="가져오지 못한 공유가 있어요"
       subtitle={problem.message}
       accessibilityHint="눌러서 다시 시도하거나 지워요"
       onPress={() =>
-        Alert.alert("공유한 항목 하나를 가져오지 못했어요", problem.message, [
+        Alert.alert("가져오지 못한 공유가 있어요", problem.message, [
           { text: "다시 시도", onPress: () => void sync().catch(() => {}) },
           { text: "지우기", style: "destructive", onPress: () => removeShare(problem.name) },
           { text: "닫기", style: "cancel" },
