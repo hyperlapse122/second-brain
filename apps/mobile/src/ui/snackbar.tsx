@@ -1,10 +1,13 @@
 import { useEffect } from "react";
-import { AccessibilityInfo, Pressable, StyleSheet, View } from "react-native";
+import { AccessibilityInfo, Platform, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useStore } from "../data/store";
 import { hideToast, toastStore } from "../data/toast";
 import { Txt } from "./text";
 import { useTheme } from "./theme";
+
+// Above the tab bar, and on Android above the floating button too, so neither is covered.
+const LIFT = Platform.OS === "android" ? 162 : 92;
 
 /** A short message above the tab bar, with at most one action such as undo. */
 export function Snackbar() {
@@ -20,7 +23,7 @@ export function Snackbar() {
   }, [toast]);
   if (!toast) return null;
   return (
-    <View style={[styles.holder, { bottom: insets.bottom + 92, left: insets.left + 16, right: insets.right + 16 }]} pointerEvents="box-none">
+    <View style={[styles.holder, { bottom: insets.bottom + LIFT, left: insets.left + 16, right: insets.right + 16 }]} pointerEvents="box-none">
       <View style={[styles.bar, { backgroundColor: theme.surface, borderColor: theme.separator }]}>
         <Txt variant="callout" style={styles.message}>
           {toast.message}
