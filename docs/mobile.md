@@ -76,11 +76,15 @@ the app or its background task runs.
 
 A permanent failure, such as a file the server cannot read, stays under 보내기 대기 with 다시 시도 and 지우기.
 
-## Workaround to remove
+## Workarounds to remove
 
-`apps/mobile/modules/ios-workarounds` fixes a React Native deadlock that froze the app while iPhone Duo unfolded: a
-search field leaves an observer behind that makes text measurement wait for the main thread. Delete the module once
-the React Native version in use includes [react-native#60891](https://github.com/react/react-native/pull/60891).
+`apps/mobile/modules/ios-workarounds` fixes two bugs seen on iPhone Duo. Delete each file, and then the module, once
+the library version in use no longer has its bug.
+
+| File | Bug | Upstream |
+| --- | --- | --- |
+| `SBTextObserverGuard.m` | React Native: the app freezes while unfolding, because a search field leaves an observer behind that makes text measurement wait for the main thread | [react-native#60891](https://github.com/react/react-native/pull/60891) |
+| `SBHeaderItemsGuard.m` | react-native-screens 4.31: the search tab's header buttons appear twice | none filed |
 
 ## Checks
 
