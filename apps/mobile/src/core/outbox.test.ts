@@ -32,14 +32,14 @@ describe("transition", () => {
   });
 
   it("keeps a permanent failure until the owner asks for another try", () => {
-    const failed = item("a", { kind: "failed", message: "no", retryable: false });
+    const failed = item("a", { kind: "failed", message: "no", retryable: false, workspaceRefused: false });
     expect(transition(failed, { type: "send" })).toEqual(failed);
     expect(transition({ ...failed, attempts: 3 }, { type: "retry" })).toMatchObject({ state: { kind: "queued" }, attempts: 0 });
   });
 
   it("stops retrying an item the server keeps failing on, but never one that is only offline", () => {
     const fail = (current: OutboxItem, answered: boolean) =>
-      transition(transition(current, { type: "send" })!, { type: "failed", message: "503", retryable: true, answered, now: 0 })!;
+      transition(transition(current, { type: "send" })!, { type: "failed", message: "503", retryable: true, answered, workspaceRefused: false, now: 0 })!;
     let refused = item("a");
     let offlineItem = item("b");
     for (let i = 0; i < MAX_REFUSALS; i += 1) {
@@ -145,6 +145,26 @@ describe("sender", () => {
     });
     await drain();
     expect(refreshed).toEqual([["a"]]);
+  });
+
+  it.each([403, 404])("lets the owner send an item to the default workspace when its own is refused with %i", async (status) => {
+    const { store, drain } = setup([{ ...item("a"), workspace: "gone" }], async ({ workspace }) => {
+      if (workspace !== null) throw answer(status);
+    });
+    await drain();
+    const refused = store.get("a")!;
+    expect(refused.state).toMatchObject({ kind: "failed", retryable: false, workspaceRefused: true });
+    store.set("a", transition(refused, { type: "retryInDefault" })!);
+    await drain();
+    expect(store.size).toBe(0);
+  });
+
+  it("does not blame the workspace when the item asked for none", async () => {
+    const { store, drain } = setup([item("a")], async () => {
+      throw answer(403);
+    });
+    await drain();
+    expect(store.get("a")?.state).toMatchObject({ kind: "failed", workspaceRefused: false });
   });
 
   it("treats an unreadable file as permanent", async () => {

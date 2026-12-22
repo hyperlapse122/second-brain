@@ -25,6 +25,6 @@ describe("outboxStatus", () => {
   });
 
   it("does not promise to send what waits for the owner", () => {
-    expect(outboxStatus(item("https://other.example", { kind: "failed", message: "너무 커요", retryable: false }), HOME)).toBe("너무 커요");
+    expect(outboxStatus(item("https://other.example", { kind: "failed", message: "너무 커요", retryable: false, workspaceRefused: false }), HOME)).toBe("너무 커요");
   });
 });

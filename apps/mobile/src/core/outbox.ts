@@ -6,7 +6,11 @@ export type OutboxBody =
   /** The file itself is in the outbox directory under the item's key. */
   | { type: "file"; name: string; mimeType: string; size: number; content?: string | undefined; title?: string | undefined };
 
-export type OutboxState = { kind: "queued" } | { kind: "sending" } | { kind: "failed"; message: string; retryable: boolean };
+export type OutboxState =
+  | { kind: "queued" }
+  | { kind: "sending" }
+  /** `workspaceRefused`: the item asked for a workspace the server refuses, so the default one may still take it. */
+  | { kind: "failed"; message: string; retryable: boolean; workspaceRefused: boolean };
 
 export interface OutboxItem {
   /** `once.key`: the server answers a second send of it with the note the first one made. */
@@ -35,16 +39,18 @@ export type OutboxEvent =
   | { type: "send" }
   | { type: "sent" }
   /** `answered` is true for a server error: being offline, 408, and 429 never count against the item. */
-  | { type: "failed"; message: string; retryable: boolean; answered: boolean; now: number }
+  | { type: "failed"; message: string; retryable: boolean; answered: boolean; workspaceRefused: boolean; now: number }
   /** The send stopped for a reason that is not the item's: it waits again. */
   | { type: "released" }
   | { type: "retry" }
+  /** The owner gives up on the chosen workspace and takes the server's default. */
+  | { type: "retryInDefault" }
   /** The app started. A `sending` item here means it died mid-send. */
   | { type: "launched" };
 
 /** The one table of state changes. Null removes the item. An event a state does not take leaves the item as it is. */
 export function transition(item: OutboxItem, event: OutboxEvent): OutboxItem | null {
-  const to = (state: OutboxState, counts: Partial<Pick<OutboxItem, "attempts" | "refusals" | "notBefore">> = {}): OutboxItem => ({ ...item, state, ...counts });
+  const to = (state: OutboxState, rest: Partial<Pick<OutboxItem, "attempts" | "refusals" | "notBefore" | "workspace">> = {}): OutboxItem => ({ ...item, state, ...rest });
   const { kind } = item.state;
   switch (event.type) {
     case "send":
@@ -56,7 +62,7 @@ export function transition(item: OutboxItem, event: OutboxEvent): OutboxItem | n
       const refusals = item.refusals + (event.answered ? 1 : 0);
       const retryable = event.retryable && refusals < MAX_REFUSALS;
       const notBefore = retryable && event.answered ? event.now + refusalBackoffMs(refusals) : 0;
-      return to({ kind: "failed", message: event.message, retryable }, { attempts: item.attempts + 1, refusals, notBefore });
+      return to({ kind: "failed", message: event.message, retryable, workspaceRefused: event.workspaceRefused }, { attempts: item.attempts + 1, refusals, notBefore });
     }
     case "released":
       return kind === "sending" ? to({ kind: "queued" }) : item;
@@ -65,6 +71,8 @@ export function transition(item: OutboxItem, event: OutboxEvent): OutboxItem | n
       return kind === "sending" ? to({ kind: "queued" }, { attempts: item.attempts + 1 }) : item;
     case "retry":
       return kind === "failed" ? to({ kind: "queued" }, { attempts: 0, refusals: 0, notBefore: 0 }) : item;
+    case "retryInDefault":
+      return kind === "failed" ? to({ kind: "queued" }, { attempts: 0, refusals: 0, notBefore: 0, workspace: null }) : item;
   }
 }
 
@@ -89,6 +97,13 @@ export const backoffMs = (attempts: number): number => Math.min(2000 * 2 ** Math
 
 /** After a server's "try again": from a minute to eight hours, so the last try comes more than a day after the first. */
 export const refusalBackoffMs = (refusals: number): number => Math.min(60_000 * 3 ** Math.max(refusals - 1, 0), 8 * 3_600_000);
+
+function refusalMessage(failure: ApiError, workspaceRefused: boolean): string {
+  // A 403 can also mean the note was already saved and then moved out of this grant, so it is not sent again.
+  if (failure.status === 403) return "보낼 권한이 없어요. 이미 저장한 뒤 다른 워크스페이스로 옮긴 노트일 수 있어요.";
+  if (workspaceRefused) return "저장할 워크스페이스를 찾을 수 없어요.";
+  return userMessage(failure);
+}
 
 export interface SenderDeps {
   list(): Promise<OutboxItem[]>;
@@ -134,11 +149,11 @@ export function createSender(deps: SenderDeps): () => Promise<void> {
         // The API client throws only ApiError. Anything else is this device's (a file gone from disk) and is permanent.
         const local = !(error instanceof ApiError);
         const retryable = !local && isRetryable(failure);
-        // A 403 can also mean the note was already saved and then moved out of this grant, so it is not sent again.
-        const refused = failure.status === 403 ? "보낼 권한이 없어요. 이미 저장한 뒤 다른 워크스페이스로 옮긴 노트일 수 있어요." : userMessage(failure);
-        const message = local ? "기기에 저장해 둔 내용을 읽지 못했어요." : refused;
+        // A capture finds nothing only when its workspace is gone, and may not write where the grant does not reach.
+        const workspaceRefused = sending.workspace !== null && (failure.status === 403 || failure.status === 404);
+        const message = local ? "기기에 저장해 둔 내용을 읽지 못했어요." : refusalMessage(failure, workspaceRefused);
         const answered = retryable && failure.status !== null && failure.status >= 500;
-        await deps.put(transition(sending, { type: "failed", message, retryable, answered, now: deps.now() })!);
+        await deps.put(transition(sending, { type: "failed", message, retryable, answered, workspaceRefused, now: deps.now() })!);
         // With no answer at all, the others would most likely fail the same way. The next pass starts with them.
         if (failure.status === null && retryable) break;
         continue;

@@ -47,6 +47,8 @@ export default function RootLayout() {
             <Stack.Protected guard={!signedIn}>
               <Stack.Screen name="sign-in" />
             </Stack.Protected>
+            {/* Signed out too: what waits here is on no server yet. */}
+            <Stack.Screen name="waiting" options={{ ...modal, title: "보내기 대기" }} />
           </Stack>
           <Snackbar />
           <StatusBar style="auto" />

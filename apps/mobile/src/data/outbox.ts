@@ -139,8 +139,8 @@ export function enqueueNote(note: { content: string; title?: string | undefined;
   void drain();
 }
 
-export function retry(key: string): void {
+export function retry(key: string, type: "retry" | "retryInDefault" = "retry"): void {
   const item = read().find((candidate) => candidate.key === key);
-  if (item) put(transition(item, { type: "retry" })!);
+  if (item) put(transition(item, { type })!);
   void drain();
 }
