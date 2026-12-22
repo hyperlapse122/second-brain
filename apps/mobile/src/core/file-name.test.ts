@@ -6,6 +6,10 @@ describe("fileName", () => {
     expect(fileName("회의 자료.PDF", "application/octet-stream")).toBe("회의 자료.PDF");
   });
 
+  it("composes a decomposed name, as typed text is", () => {
+    expect(fileName("회의.pdf".normalize("NFD"), "application/pdf")).toBe("회의.pdf");
+  });
+
   it("adds the extension a type implies", () => {
     expect(fileName("document", "application/pdf")).toBe("document.pdf");
     expect(fileName("보고서 v2.최종", "application/pdf")).toBe("보고서 v2.최종.pdf");

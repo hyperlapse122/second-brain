@@ -31,7 +31,8 @@ const KNOWN = new Set([...Object.values(BY_MIME), "jpeg", "htm", "et", "text", "
 
 /** A name the server can route and a file system can hold. */
 export function fileName(name: string, mimeType: string): string {
-  const clean = name.replace(/[/\\\u0000-\u001f\u007f]/g, "_").replace(/^\.+/, "").trim() || "file";
+  // Apple's file providers hand out Korean names decomposed, which a search for the typed word would miss.
+  const clean = name.normalize("NFC").replace(/[/\\\u0000-\u001f\u007f]/g, "_").replace(/^\.+/, "").trim() || "file";
   // Long names fail to write: keep the end, which holds the extension.
   const short = [...clean].slice(-80).join("");
   const dot = short.lastIndexOf(".");
