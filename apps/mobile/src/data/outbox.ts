@@ -25,6 +25,7 @@ interface Row {
   state: string;
   attempts: number;
   refusals: number;
+  notBefore: number;
 }
 
 const db = SQLite.openDatabaseSync("outbox.db");
@@ -33,7 +34,8 @@ db.execSync(`
   PRAGMA busy_timeout = 5000;
   CREATE TABLE IF NOT EXISTS outbox (
     key TEXT PRIMARY KEY NOT NULL, at TEXT NOT NULL, workspace TEXT, source TEXT NOT NULL,
-    body TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL, refusals INTEGER NOT NULL
+    body TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL, refusals INTEGER NOT NULL,
+    notBefore INTEGER NOT NULL
   );
 `);
 
@@ -47,14 +49,21 @@ export const outboxStore = createStore<OutboxItem[]>([]);
 const changed = () => outboxStore.set(read());
 
 function put(item: OutboxItem): void {
-  db.runSync("UPDATE outbox SET state = ?, attempts = ?, refusals = ? WHERE key = ?", JSON.stringify(item.state), item.attempts, item.refusals, item.key);
+  db.runSync(
+    "UPDATE outbox SET state = ?, attempts = ?, refusals = ?, notBefore = ? WHERE key = ?",
+    JSON.stringify(item.state),
+    item.attempts,
+    item.refusals,
+    item.notBefore,
+    item.key,
+  );
   changed();
 }
 
 /** Adds an item once: the same key again changes nothing. Its row is committed when this returns. */
 export function insert(item: OutboxItem): void {
   db.runSync(
-    "INSERT OR IGNORE INTO outbox (key, at, workspace, source, body, state, attempts, refusals) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT OR IGNORE INTO outbox (key, at, workspace, source, body, state, attempts, refusals, notBefore) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     item.key,
     item.at,
     item.workspace,
@@ -63,6 +72,7 @@ export function insert(item: OutboxItem): void {
     JSON.stringify(item.state),
     item.attempts,
     item.refusals,
+    item.notBefore,
   );
   changed();
 }
@@ -105,6 +115,7 @@ export const drain = createSender({
     clearTimeout(timer);
     timer = setTimeout(run, ms);
   },
+  now: Date.now,
 });
 
 /** Records a note written in the app, then tries to send it. */
@@ -118,6 +129,7 @@ export function enqueueNote(note: { content: string; title?: string | undefined;
     state: { kind: "queued" },
     attempts: 0,
     refusals: 0,
+    notBefore: 0,
   });
   void drain();
 }

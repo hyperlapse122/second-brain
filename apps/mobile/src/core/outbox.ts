@@ -21,6 +21,8 @@ export interface OutboxItem {
   attempts: number;
   /** Failures the server answered with "try again". Some repeat forever, as a file it cannot convert. */
   refusals: number;
+  /** Not sent by itself before this, in milliseconds since the epoch. Only a server's "try again" sets it. */
+  notBefore: number;
 }
 
 /** After this many the item waits for the owner, who can still retry or delete it. */
@@ -30,7 +32,7 @@ export type OutboxEvent =
   | { type: "send" }
   | { type: "sent" }
   /** `answered` is true for a server error: being offline, 408, and 429 never count against the item. */
-  | { type: "failed"; message: string; retryable: boolean; answered: boolean }
+  | { type: "failed"; message: string; retryable: boolean; answered: boolean; now: number }
   /** The send stopped for a reason that is not the item's: it waits again. */
   | { type: "released" }
   | { type: "retry" }
@@ -39,7 +41,7 @@ export type OutboxEvent =
 
 /** The one table of state changes. Null removes the item. An event a state does not take leaves the item as it is. */
 export function transition(item: OutboxItem, event: OutboxEvent): OutboxItem | null {
-  const to = (state: OutboxState, counts: Partial<Pick<OutboxItem, "attempts" | "refusals">> = {}): OutboxItem => ({ ...item, state, ...counts });
+  const to = (state: OutboxState, counts: Partial<Pick<OutboxItem, "attempts" | "refusals" | "notBefore">> = {}): OutboxItem => ({ ...item, state, ...counts });
   const { kind } = item.state;
   switch (event.type) {
     case "send":
@@ -50,7 +52,8 @@ export function transition(item: OutboxItem, event: OutboxEvent): OutboxItem | n
       if (kind !== "sending") return item;
       const refusals = item.refusals + (event.answered ? 1 : 0);
       const retryable = event.retryable && refusals < MAX_REFUSALS;
-      return to({ kind: "failed", message: event.message, retryable }, { attempts: item.attempts + 1, refusals });
+      const notBefore = retryable && event.answered ? event.now + refusalBackoffMs(refusals) : 0;
+      return to({ kind: "failed", message: event.message, retryable }, { attempts: item.attempts + 1, refusals, notBefore });
     }
     case "released":
       return kind === "sending" ? to({ kind: "queued" }) : item;
@@ -58,7 +61,7 @@ export function transition(item: OutboxItem, event: OutboxEvent): OutboxItem | n
       // Counted: a file too slow to finish before the system stops the app must not stay first in line.
       return kind === "sending" ? to({ kind: "queued" }, { attempts: item.attempts + 1 }) : item;
     case "retry":
-      return kind === "failed" ? to({ kind: "queued" }, { attempts: 0, refusals: 0 }) : item;
+      return kind === "failed" ? to({ kind: "queued" }, { attempts: 0, refusals: 0, notBefore: 0 }) : item;
   }
 }
 
@@ -68,7 +71,11 @@ export const isEligible = (item: OutboxItem): boolean => item.state.kind === "qu
 /** Fewest attempts first, then oldest, so an item that never gets an answer cannot hold back the rest. */
 const inTurn = (a: OutboxItem, b: OutboxItem): number => a.attempts - b.attempts || a.at.localeCompare(b.at);
 
+/** After a send that got no answer. Opening the app or getting back online does not wait for it. */
 export const backoffMs = (attempts: number): number => Math.min(2000 * 2 ** Math.max(attempts - 1, 0), 5 * 60_000);
+
+/** After a server's "try again": from a minute to eight hours, so the last try comes more than a day after the first. */
+export const refusalBackoffMs = (refusals: number): number => Math.min(60_000 * 3 ** Math.max(refusals - 1, 0), 8 * 3_600_000);
 
 export interface SenderDeps {
   list(): Promise<OutboxItem[]>;
@@ -81,6 +88,7 @@ export interface SenderDeps {
   signedIn(): Promise<boolean>;
   /** Runs `run` once after `ms`, replacing the run scheduled before. */
   schedule(ms: number, run: () => void): void;
+  now(): number;
 }
 
 /** Sends one item at a time. A call while a pass runs waits for that pass and the one more it asks for. */
@@ -92,7 +100,7 @@ export function createSender(deps: SenderDeps): () => Promise<void> {
     const tried = new Set<string>();
     for (;;) {
       if (!(await deps.signedIn())) return;
-      const [item] = (await deps.list()).filter((candidate) => !tried.has(candidate.key) && isEligible(candidate)).sort(inTurn);
+      const [item] = (await deps.list()).filter((candidate) => !tried.has(candidate.key) && isEligible(candidate) && candidate.notBefore <= deps.now()).sort(inTurn);
       if (!item) break;
       tried.add(item.key);
       const sending = transition(item, { type: "send" })!;
@@ -112,7 +120,7 @@ export function createSender(deps: SenderDeps): () => Promise<void> {
         const refused = failure.status === 403 ? "보낼 권한이 없어요. 이미 저장한 뒤 다른 워크스페이스로 옮긴 노트일 수 있어요." : userMessage(failure);
         const message = local ? "기기에 저장해 둔 내용을 읽지 못했어요." : refused;
         const answered = retryable && failure.status !== null && failure.status >= 500;
-        await deps.put(transition(sending, { type: "failed", message, retryable, answered })!);
+        await deps.put(transition(sending, { type: "failed", message, retryable, answered, now: deps.now() })!);
         // With no answer at all, the others would most likely fail the same way. The next pass starts with them.
         if (failure.status === null && retryable) break;
         continue;
@@ -121,7 +129,8 @@ export function createSender(deps: SenderDeps): () => Promise<void> {
       deps.sent();
     }
     const waiting = (await deps.list()).filter((item) => item.state.kind === "failed" && item.state.retryable);
-    if (waiting.length > 0) deps.schedule(backoffMs(Math.min(...waiting.map((item) => item.attempts))), () => void drain());
+    const waits = waiting.map((item) => (item.notBefore > 0 ? Math.max(item.notBefore - deps.now(), 0) : backoffMs(item.attempts)));
+    if (waits.length > 0) deps.schedule(Math.min(...waits), () => void drain());
   }
 
   function drain(): Promise<void> {

@@ -13,6 +13,7 @@ describe("outboxItemFromQueue", () => {
       state: { kind: "queued" },
       attempts: 0,
       refusals: 0,
+      notBefore: 0,
       body: { type: "text", content: "제목\nhttps://a.example", title: "제목", url: "https://a.example" },
     });
   });

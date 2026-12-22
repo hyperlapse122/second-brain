@@ -11,6 +11,7 @@ const item = (key: string, state: OutboxItem["state"] = { kind: "queued" }): Out
   state,
   attempts: 0,
   refusals: 0,
+  notBefore: 0,
 });
 
 describe("transition", () => {
@@ -31,7 +32,7 @@ describe("transition", () => {
 
   it("stops retrying an item the server keeps failing on, but never one that is only offline", () => {
     const fail = (current: OutboxItem, answered: boolean) =>
-      transition(transition(current, { type: "send" })!, { type: "failed", message: "503", retryable: true, answered })!;
+      transition(transition(current, { type: "send" })!, { type: "failed", message: "503", retryable: true, answered, now: 0 })!;
     let refused = item("a");
     let offlineItem = item("b");
     for (let i = 0; i < MAX_REFUSALS; i += 1) {
@@ -52,6 +53,7 @@ function setup(items: OutboxItem[], send: SenderDeps["send"], signedIn = true) {
   const store = new Map(items.map((i) => [i.key, i]));
   const sent = vi.fn(send);
   const scheduled: number[] = [];
+  const clock = { now: 1_000_000 };
   /** What was still waiting each time the lists were told to read again. */
   const refreshed: string[][] = [];
   const drain = createSender({
@@ -66,10 +68,13 @@ function setup(items: OutboxItem[], send: SenderDeps["send"], signedIn = true) {
     sent: () => refreshed.push([...store.keys()]),
     signedIn: async () => signedIn,
     schedule: (ms) => scheduled.push(ms),
+    now: () => clock.now,
   });
-  return { store, sent, scheduled, refreshed, drain };
+  return { store, sent, scheduled, refreshed, clock, drain };
 }
 
+const HOUR = 3_600_000;
+const answer = (status: number) => new ApiError({ status, code: "x", message: "x" });
 const offline = () => new ApiError({ status: null, code: "network", message: "offline" });
 
 describe("sender", () => {
@@ -140,6 +145,44 @@ describe("sender", () => {
     });
     await drain();
     expect(store.get("a")?.state).toMatchObject({ kind: "failed", retryable: false });
+  });
+
+  it("spreads the tries of an item the server keeps failing on over more than a day, however often the app is opened", async () => {
+    const { store, sent, scheduled, clock, drain } = setup([item("a")], async () => {
+      throw answer(503);
+    });
+    const start = clock.now;
+    for (;;) {
+      await drain();
+      await drain();
+      if (sent.mock.calls.length === MAX_REFUSALS) break;
+      clock.now += scheduled.at(-1)!;
+    }
+    expect(clock.now - start).toBeGreaterThan(24 * HOUR);
+    expect(store.get("a")?.state).toMatchObject({ kind: "failed", retryable: false });
+  });
+
+  it("sends at once when the owner asks, whatever the wait", async () => {
+    let status = 503;
+    const { store, drain } = setup([item("a")], async () => {
+      if (status === 503) throw answer(status);
+    });
+    await drain();
+    status = 201;
+    await drain();
+    expect(store.size).toBe(1);
+    store.set("a", transition(store.get("a")!, { type: "retry" })!);
+    await drain();
+    expect(store.size).toBe(0);
+  });
+
+  it.each([408, 429])("never gives up on an item answered with %i", async (status) => {
+    const { store, sent, drain } = setup([item("a")], async () => {
+      throw answer(status);
+    });
+    for (let i = 0; i < MAX_REFUSALS + 1; i += 1) await drain();
+    expect(sent).toHaveBeenCalledTimes(MAX_REFUSALS + 1);
+    expect(store.get("a")?.state).toMatchObject({ kind: "failed", retryable: true });
   });
 
   it("leaves items alone while signed out", async () => {

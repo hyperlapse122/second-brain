@@ -32,7 +32,7 @@ export function outboxItemFromQueue(record: unknown): OutboxItem | null {
   const parsed = queueItem.safeParse(record);
   if (!parsed.success) return null;
   const { key, at, workspace, source, content, title, url, file } = parsed.data;
-  const base = { key, at, workspace: workspace || null, source, state: { kind: "queued" as const }, attempts: 0, refusals: 0 };
+  const base = { key, at, workspace: workspace || null, source, state: { kind: "queued" as const }, attempts: 0, refusals: 0, notBefore: 0 };
   if (file) {
     return {
       ...base,
