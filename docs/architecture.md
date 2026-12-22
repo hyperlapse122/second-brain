@@ -239,16 +239,21 @@ Building a Second Brain method:
     A refresh token Google rejects (`invalid_grant`) puts the row in `signin` with a message asking the owner to sign
     in again. While the Google Cloud OAuth app is in Testing status, Google expires refresh tokens after 7 days;
     publish the app (In production) to stop that, see `infra/terraform/README.md`.
-  - **GitHub.** One integration per workspace; each has its own sign-in and scope, so a work organization and personal
-    repositories stay in separate workspaces. The owner signs in through a GitHub App (`GH_APP_CLIENT_ID`,
-    `GH_APP_CLIENT_SECRET`) with read-only access to issues, pull requests, and discussions, on the shared
-    `/api/integration-oauth/callback`. A personal access token was ruled out: one that can read private repositories
-    everywhere can also write to them. The price is the notification inbox, which GitHub opens only to classic personal
-    access tokens, so the sync finds the same threads by search.
+  - **GitHub.** The owner signs in once, and each workspace has its own integration with its own scope, so a work
+    organization and personal repositories stay in separate workspaces. The sign-in goes through a GitHub App
+    (`GH_APP_CLIENT_ID`, `GH_APP_CLIENT_SECRET`) with read-only access to issues, pull requests, and discussions, on the
+    shared `/api/integration-oauth/callback`. A personal access token was ruled out: one that can read private
+    repositories everywhere can also write to them. The price is the notification inbox, which GitHub opens only to
+    classic personal access tokens, so the sync finds the same threads by search.
+    - **Account sign-in.** `account_connections` holds one row per account provider (GitHub only; Microsoft 365 and
+      Google keep their tokens on each integration row). It is the only owner of the sign-in: a GitHub integration row
+      holds no token. 설정 → 계정 starts, restarts, and disconnects it, and names the workspaces that read through it.
+      A GitHub row is due only while the connection is `active`, and the dashboard and `list_integrations` show it as
+      `signin` otherwise. Disconnecting deletes the connection; rows and notes stay.
     - **Scope.** `config.scope` is `involvement` (`mine`: what the account opened, is assigned to, was mentioned or
       asked for a review in, or commented on; or `all`) and `repos`, a list of `owner` or `owner/name`. `all` needs at
-      least one of them. A changed scope, or repositories added to the app's installations, starts over from 14 days back;
-      notes already made stay.
+      least one of them. A changed scope, another signed-in account, or repositories added to the app's installations
+      starts over from 14 days back; notes already made stay.
     - **Reading.** Two GraphQL searches, one for issues and pull requests and one for discussions, each with its own mark
       in the cursor. A mark moves through time in windows of at most 100 items, and passes a window only when one run read
       all of it and wrote what changed. It never follows the items' own `updatedAt`, because the search index can order an item by a
@@ -265,8 +270,10 @@ Building a Second Brain method:
       its item stops involving the account, such as when a review request is withdrawn. An item GitHub no longer has
       deprecates its note, as with mail, but only while its repository is still visible; an uninstalled app or a lost
       permission changes nothing.
-    - **Sign-in.** A refresh token works once, so a run whose refresh is refused adopts the tokens another run stored
-      before it asks the owner to sign in again.
+    - **Refresh.** A refresh token works once, and every workspace's run shares this one. A run whose refresh is
+      refused reads the stored login up to 5 times, 2 seconds apart, and adopts the tokens another run stored. If none
+      appear, the connection becomes `signin` with the reason, unless a sign-in finished meanwhile, and the run's row
+      records an `error`.
   - **Teams chats (part of Microsoft 365).** Read through the same sign-in as mail, with delegated `Chat.Read` (add it
     to the Entra app's API permissions). One note per chat per Seoul day (`teams:<chatId>:<YYYY-MM-DD>`), holding a
     summary and a capped transcript; a day is rebuilt when a message in it is added, edited, or deleted. The cursor is
@@ -333,7 +340,7 @@ Building a Second Brain method:
       (the queries spent when the loop began plus each admitted row's declared cost), so the enrichment a finished
       row still has in flight is never mistaken for free budget. A row that does not fit is skipped with a warning, a
       cheaper one after it may still run, and the skipped row stays first in the due list. A provider that cannot be
-      loaded is a failed run: it is stamped and its error written. Worst cases: Drive 291, GitHub 241, iCal and Notion 211, IMAP
+      loaded is a failed run: it is stamped and its error written. Worst cases: Drive 291, GitHub 247, iCal and Notion 211, IMAP
       312 (including the MIP session a protected mail opens), Microsoft 365 745 (mail 312, chats 180, calendar 212,
       a token refresh for the sync and one per part, and a cursor save); each note a run writes counts 7 more for its
       enrichment. The items a run writes are capped, a note that is gone included, and the Teams day cap holds inside
@@ -397,7 +404,7 @@ One Worker serves everything. It is built with TanStack Start and `@cloudflare/v
 | Path | Handler |
 | --- | --- |
 | `/mcp` | MCP Streamable HTTP (`@modelcontextprotocol/server`). better-auth OAuth access tokens protect it; personal access tokens also work. |
-| `/api/integration-oauth/callback` | The owner's Microsoft 365, Google, or GitHub sign-in: the redirect target (owner session required, single-use `oauth_state`). Registered on the Entra app as a public-client redirect URI, on the Google sync client, and on the GitHub App. |
+| `/api/integration-oauth/callback` | The owner's Microsoft 365, Google, or GitHub sign-in (an integration's or the account's): the redirect target (owner session required, single-use `oauth_state`). Registered on the Entra app as a public-client redirect URI, on the Google sync client, and on the GitHub App. |
 | `/api/mcp-oauth/callback`, `/api/mcp-oauth/client-metadata` | The owner's OAuth login to a remote MCP server: the redirect target (owner session required) and the public CIMD JSON. |
 | `/api/auth/*`, `/.well-known/oauth-*` | better-auth: owner sign-in with a password or a passkey, and the OAuth 2.1 provider of `@better-auth/mcp` with Dynamic Client Registration, PKCE, refresh tokens, and Client ID Metadata Documents. The `/consent` page chooses which workspaces a client may access and whether it is read-only. |
 | `/api/v1/*` | REST for CLI tools, shortcuts, and bookmarklets. It takes a bearer personal access token. |
@@ -455,11 +462,13 @@ links(source_id, target_id, type: relates_to|supersedes|duplicate_of|part_of|fol
       weight, carried_from = the merged-away note it was copied from | NULL, created_at) PK(source_id, target_id, type)
 access_tokens(id, name, token_hash UNIQUE, workspace_ids JSON | NULL = all, default_workspace_id,
               created_at, last_used_at, revoked_at)
-integrations(id, provider: notion|ical|imap|m365|google|github, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365, google, or github
-             row that never signed in), config JSON (imap and m365 carry `mail`: the MailPolicy; m365 also carries `chat`: the Teams chat triage policy; google carries `sources`, the Drive selectors; github carries `scope`),
+integrations(id, provider: notion|ical|imap|m365|google|github, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365 or google
+             row that never signed in, and for every github row), config JSON (imap and m365 carry `mail`: the MailPolicy; m365 also carries `chat`: the Teams chat triage policy; google carries `sources`, the Drive selectors; github carries `scope`),
              cursor JSON (m365: `mail` and `chat`, one per source; google: the DriveCursor, `import`, `sweep`, then `changes`; github: `issues` and `discussions`, one mark per search),
              status: active|error|paused|signin, last_synced_at, last_attempt_at, last_error, oauth_state UNIQUE,
              created_at)
+account_connections(provider: github PK, account, secret_enc (AES-GCM; "" until a sign-in starts), status: active|signin,
+                    last_error, oauth_state UNIQUE, created_at)
 integration_items(integration_id, external_id, note_id, version, locator JSON, checked_at, gone_at, source_deprecated)
                   PK(integration_id, external_id), INDEX(note_id)
 push_subscriptions(id, endpoint UNIQUE, p256dh, auth, created_at, last_ok_at, fail_count)

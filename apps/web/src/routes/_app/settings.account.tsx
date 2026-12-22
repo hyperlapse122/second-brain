@@ -2,6 +2,8 @@ import { queryOptions, useQueryClient, useSuspenseQuery } from "@tanstack/react-
 import { createFileRoute } from "@tanstack/react-router";
 import { FingerprintIcon, LaptopIcon, PlusIcon } from "lucide-react";
 import { useEffect, useState } from "react";
+import { IntegrationOauthAlert, integrationOauthSearch } from "@/components/integrations/oauth-alert";
+import { accountsQuery, ExternalAccounts } from "@/components/settings/external-accounts";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,7 +31,8 @@ import { deletePasskeyFn, getAccountFn, renamePasskeyFn, revokeOtherSessionsFn, 
 const accountQuery = () => queryOptions({ queryKey: ["account"], queryFn: () => getAccountFn() });
 
 export const Route = createFileRoute("/_app/settings/account")({
-  loader: ({ context }) => context.queryClient.ensureQueryData(accountQuery()),
+  validateSearch: integrationOauthSearch,
+  loader: ({ context }) => Promise.all([context.queryClient.ensureQueryData(accountQuery()), context.queryClient.ensureQueryData(accountsQuery())]),
   component: AccountSettings,
 });
 
@@ -45,11 +48,14 @@ function SectionHeading({ title, children }: { title: string; children?: React.R
 }
 
 function AccountSettings() {
+  const { oauth, integration } = Route.useSearch();
   return (
     <div className="grid gap-10">
+      <IntegrationOauthAlert oauth={oauth} integration={integration} />
       <Profile />
       <Password />
       <Passkeys />
+      <ExternalAccounts />
       <Sessions />
     </div>
   );

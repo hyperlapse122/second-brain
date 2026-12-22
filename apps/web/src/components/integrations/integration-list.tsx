@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Fragment, type ReactNode } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -7,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Spinner } from "@/components/ui/spinner";
 import { deleteIntegrationFn, listIntegrationsFn, pauseIntegrationFn, startIntegrationLoginFn, syncIntegrationFn } from "@/server/fns/integrations";
 import type { SettingsKey } from "@/server/integrations/settings-table";
-import { needsSignin } from "@/shared/enums";
+import { needsSignin, usesAccountLogin } from "@/shared/enums";
 import { ChatSettings } from "./chat-settings";
 import { DriveSettings } from "./drive-settings";
 import { GithubSettings } from "./github-settings";
@@ -90,7 +91,13 @@ export function IntegrationList({ workspaceId }: { workspaceId: string }) {
               ) : null}
               <SettingsPanels item={item} />
               <div className="flex flex-wrap gap-2">
-                {needsSignin(item.provider) ? (
+                {usesAccountLogin(item.provider) ? (
+                  item.status === "signin" ? (
+                    <Button size="sm" nativeButton={false} render={<Link to="/settings/account" />}>
+                      설정 → 계정에서 로그인
+                    </Button>
+                  ) : null
+                ) : needsSignin(item.provider) ? (
                   <Button size="sm" variant={item.status === "signin" ? "default" : "outline"} disabled={login.isPending && login.variables === item.id} onClick={() => login.mutate(item.id)}>
                     {login.isPending && login.variables === item.id ? <Spinner /> : null}
                     {item.status === "signin" ? "로그인" : "다시 로그인"}

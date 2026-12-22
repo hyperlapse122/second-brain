@@ -29,7 +29,7 @@ Create `apps/web/.dev.vars` (gitignored) with the Worker secrets:
 | `ANTHROPIC_API_KEY` | an Anthropic API key; without it, classification, Ask, and reviews are off |
 | `VAPID_PRIVATE_KEY` | `openssl ecparam -name prime256v1 -genkey -noout \| openssl pkcs8 -topk8 -nocrypt`, quoted on one line with `\n` escapes |
 | `GOOGLE_AGENT_CLIENT_ID`, `GOOGLE_AGENT_CLIENT_SECRET` | optional; the agent client from `infra/terraform/README.md`, with `http://localhost:<port>/api/mcp-oauth/callback` added as a redirect URI. Without it, Google Workspace MCP servers cannot sign in |
-| `GH_APP_CLIENT_ID`, `GH_APP_CLIENT_SECRET` | optional; the GitHub App from `infra/terraform/README.md`. Without it, GitHub connections cannot sign in |
+| `GH_APP_CLIENT_ID`, `GH_APP_CLIENT_SECRET` | optional; the GitHub App from `infra/terraform/README.md`. Without it, the GitHub sign-in under 설정 → 계정 cannot start |
 
 ## Owner account
 

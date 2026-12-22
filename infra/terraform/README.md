@@ -118,7 +118,7 @@ scopes that the server lists.
 
 ## GitHub App
 
-Settings → 연결 → GitHub signs the owner in through a GitHub App. The deployed one is
+설정 → 계정 → 외부 계정 signs the owner in to GitHub, once for every workspace, through a GitHub App. The deployed one is
 [H82 Second Brain](https://github.com/settings/apps/h82-second-brain), owned by `hyperlapse122`. GitHub has no API that
 creates an app, so to make another one, create it in the browser:
 
@@ -138,8 +138,8 @@ creates an app, so to make another one, create it in the browser:
 
 The secrets are named `GH_APP_*` because GitHub Actions refuses a secret name that starts with `GITHUB_`.
 
-A sign-in lasts while it is used: each refresh gives a new refresh token that is valid for six months. A row that stays
-paused longer than that shows 로그인 필요.
+A sign-in lasts while it is used: each refresh gives a new refresh token that is valid for six months. If every GitHub
+row stays paused longer than that, the next sync reports 로그인 필요.
 
 ## Inbound email (optional)
 
