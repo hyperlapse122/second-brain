@@ -82,9 +82,11 @@ export interface Destination {
   shareWorkspace: string | null;
 }
 
+const isShare = (item: OutboxItem): boolean => item.source.endsWith("-share");
+
 /** An item recorded signed out belongs to the next server signed in to, and a share to the workspace chosen there. */
 export const claim = (item: OutboxItem, { origin, shareWorkspace }: Destination): OutboxItem =>
-  item.origin === null ? { ...item, origin, workspace: item.workspace ?? (item.source.endsWith("-share") ? shareWorkspace : null) } : item;
+  item.origin === null ? { ...item, origin, workspace: item.workspace ?? (isShare(item) ? shareWorkspace : null) } : item;
 
 /** Waiting to be sent, now or after a delay. A permanent failure waits for the owner. */
 export const isEligible = (item: OutboxItem): boolean => item.state.kind === "queued" || (item.state.kind === "failed" && item.state.retryable);
@@ -145,6 +147,12 @@ export function createSender(deps: SenderDeps): () => Promise<void> {
         if (isSignedOut(failure)) {
           await deps.put(transition(sending, { type: "released" })!);
           return;
+        }
+        // Nobody chose a workspace for this share alone, and a 404 saved nothing: the default takes it.
+        if (failure.status === 404 && sending.workspace !== null && isShare(sending)) {
+          await deps.put({ ...transition(sending, { type: "released" })!, workspace: null });
+          tried.delete(sending.key);
+          continue;
         }
         // The API client throws only ApiError. Anything else is this device's (a file gone from disk) and is permanent.
         const local = !(error instanceof ApiError);

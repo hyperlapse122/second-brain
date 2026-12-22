@@ -3,6 +3,7 @@ import { ApiError, failureFromResponse } from "../core/api-error";
 import { metadataUrl, parseMetadata, parseTokens, refreshGrant, revocationUrl, type ServerMetadata } from "../core/oauth";
 import { createSessionManager, type Session } from "../core/session-manager";
 import type { SessionState } from "../core/session-watch";
+import { usableWorkspace } from "../core/workspace";
 import { formBody, send } from "./http";
 import { prefsStore, setPrefs } from "./prefs";
 import { writeShareConfig } from "./share-config";
@@ -29,13 +30,16 @@ export async function fetchMetadata(origin: string): Promise<ServerMetadata> {
   return parseMetadata(response.body, origin);
 }
 
+/** A chosen workspace, or null for the default when the server no longer lists it. */
+export const usable = (workspace: string | null) => usableWorkspace(workspace, prefsStore.get().activeWorkspaces);
+
 const publish = (session: Session | null) =>
   writeShareConfig(
     session && {
       origin: session.origin,
       accessToken: session.tokens.accessToken,
       expiresAt: session.tokens.expiresAt,
-      workspace: prefsStore.get().shareWorkspace,
+      workspace: usable(prefsStore.get().shareWorkspace),
     },
   );
 
@@ -88,6 +92,13 @@ export async function signOut(): Promise<void> {
 export async function setShareWorkspace(workspace: string | null): Promise<void> {
   setPrefs({ shareWorkspace: workspace });
   await publish(await sessions.current());
+}
+
+/** Takes note of what the server lists, and tells the share target when the workspace for shares went or came back. */
+export async function noteActiveWorkspaces(slugs: string[]): Promise<void> {
+  const before = usable(prefsStore.get().shareWorkspace);
+  if (JSON.stringify(slugs) !== JSON.stringify(prefsStore.get().activeWorkspaces)) setPrefs({ activeWorkspaces: slugs });
+  if (usable(prefsStore.get().shareWorkspace) !== before) await republishShareConfig();
 }
 
 /** The keychain outlives a reinstall and the share config can be missing after one: write it again at launch. */

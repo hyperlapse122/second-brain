@@ -6,13 +6,15 @@ export interface Prefs {
   shareWorkspace: string | null;
   captureWorkspace: string | null;
   filterWorkspace: string | null;
+  /** The slugs the server last listed as active. Null until it has: nothing is known to be gone. */
+  activeWorkspaces: string[] | null;
   lastOrigin: string | null;
   /** The OAuth client this install registered, per server origin. */
   clientIds: Record<string, string>;
 }
 
 const KEY = "prefs";
-const EMPTY: Prefs = { shareWorkspace: null, captureWorkspace: null, filterWorkspace: null, lastOrigin: null, clientIds: {} };
+const EMPTY: Prefs = { shareWorkspace: null, captureWorkspace: null, filterWorkspace: null, activeWorkspaces: null, lastOrigin: null, clientIds: {} };
 
 function read(): Prefs {
   try {

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ScrollView, StyleSheet, TextInput, View } from "react-native";
 import { enqueueNote } from "../data/outbox";
 import { prefsStore, setPrefs } from "../data/prefs";
+import { usable } from "../data/session";
 import { useStore } from "../data/store";
 import { barIcons } from "../ui/icons";
 import { usePaneInsets } from "../ui/insets";
@@ -20,7 +21,7 @@ export default function Capture() {
 
   const save = () => {
     // Committed to the outbox before the sheet closes; sending happens on its own.
-    enqueueNote({ content: content.trim(), workspace: captureWorkspace });
+    enqueueNote({ content: content.trim(), workspace: usable(captureWorkspace) });
     void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     router.back();
   };

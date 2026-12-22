@@ -5,7 +5,7 @@ import { captureRequest } from "../core/capture-request";
 import { captureFileBody } from "../core/multipart";
 import { createSender, transition, type OutboxBody, type OutboxItem } from "../core/outbox";
 import { api } from "./api";
-import { sessions, sessionStore } from "./session";
+import { sessions, sessionStore, usable } from "./session";
 import { createStore } from "./store";
 import { prefsStore } from "./prefs";
 import { refreshNotes } from "./query";
@@ -112,7 +112,7 @@ export const drain = createSender({
   sent: () => void refreshNotes(),
   async destination() {
     const session = await sessions.current();
-    return session && { origin: session.origin, shareWorkspace: prefsStore.get().shareWorkspace };
+    return session && { origin: session.origin, shareWorkspace: usable(prefsStore.get().shareWorkspace) };
   },
   schedule(ms, run) {
     clearTimeout(timer);

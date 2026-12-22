@@ -159,6 +159,15 @@ describe("sender", () => {
     expect(store.size).toBe(0);
   });
 
+  it("sends a share to the default workspace by itself when the chosen one is gone", async () => {
+    const { store, sent, drain } = setup([{ ...item("a"), source: "android-share", workspace: "gone" }], async ({ workspace }) => {
+      if (workspace !== null) throw answer(404);
+    });
+    await drain();
+    expect(sent.mock.calls.map(([i]) => i.workspace)).toEqual(["gone", null]);
+    expect(store.size).toBe(0);
+  });
+
   it("does not blame the workspace when the item asked for none", async () => {
     const { store, drain } = setup([item("a")], async () => {
       throw answer(403);

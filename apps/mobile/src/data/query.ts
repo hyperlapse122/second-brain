@@ -3,9 +3,10 @@ import { keepPreviousData, QueryClient, useInfiniteQuery, useQuery } from "@tans
 import Storage from "expo-sqlite/kv-store";
 import { isRetryable, toApiError } from "../core/api-error";
 import { ownedPersister } from "../core/owned-persister";
+import { usableWorkspace } from "../core/workspace";
 import { api } from "./api";
 import { prefsStore } from "./prefs";
-import { sessionStore } from "./session";
+import { noteActiveWorkspaces, sessionStore } from "./session";
 import { useStore } from "./store";
 
 /** How long the last-read data stays on the device for reading offline. */
@@ -39,17 +40,23 @@ export async function wipeCache(): Promise<void> {
 export const refreshNotes = () =>
   Promise.all(["brief", "notes", "note", "containers", "recall"].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
 
-export const useWorkspaces = () => useQuery({ queryKey: ["workspaces"], queryFn: ({ signal }) => api.workspaces(signal) });
+export const useWorkspaces = () =>
+  useQuery({
+    queryKey: ["workspaces"],
+    async queryFn({ signal }) {
+      const answer = await api.workspaces(signal);
+      await noteActiveWorkspaces(answer.workspaces.filter((w) => w.status === "active").map((w) => w.slug)).catch(() => {});
+      return answer;
+    },
+  });
 
 /** False until the server has said otherwise: a read-only grant must not see controls that fail. */
 export const useCanWrite = (): boolean => useWorkspaces().data?.canWrite ?? false;
 
 /** The workspace the three tabs show, or null for all. A saved one the server no longer lists counts as all. */
 export function useFilter(): string | null {
-  const { filterWorkspace } = useStore(prefsStore);
-  const list = useWorkspaces().data?.workspaces;
-  if (!filterWorkspace || (list && !list.some((w) => w.slug === filterWorkspace))) return null;
-  return filterWorkspace;
+  const { filterWorkspace, activeWorkspaces } = useStore(prefsStore);
+  return usableWorkspace(filterWorkspace, activeWorkspaces);
 }
 
 export const useBrief = (workspace: string | null) => useQuery({ queryKey: ["brief", workspace], queryFn: ({ signal }) => api.brief(workspace, signal) });

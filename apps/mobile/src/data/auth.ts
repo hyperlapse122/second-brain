@@ -55,7 +55,7 @@ export async function signIn(origin: string): Promise<boolean> {
   }
   // Workspace slugs belong to a server: another one starts from its defaults.
   const moved = prefsStore.get().lastOrigin !== origin;
-  setPrefs({ lastOrigin: origin, ...(moved ? { shareWorkspace: null, captureWorkspace: null, filterWorkspace: null } : {}) });
+  setPrefs({ lastOrigin: origin, ...(moved ? { shareWorkspace: null, captureWorkspace: null, filterWorkspace: null, activeWorkspaces: null } : {}) });
   await sessions.signIn({ origin, clientId: id, tokens: parseTokens(response.body, Date.now()) });
   return true;
 }

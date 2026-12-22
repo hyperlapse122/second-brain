@@ -2,7 +2,7 @@ import { router, Stack } from "expo-router";
 import { Alert, Platform } from "react-native";
 import { serverName } from "../core/outbox-status";
 import { prefsStore, setPrefs } from "../data/prefs";
-import { useCanWrite, useFilter } from "../data/query";
+import { useCanWrite } from "../data/query";
 import { sessionStore, setShareWorkspace, signOut as signOutHere } from "../data/session";
 import { useStore } from "../data/store";
 import { GroupedList, type Section } from "../ui/grouped";
@@ -19,8 +19,7 @@ const signOut = () =>
 
 export default function Settings() {
   const session = useStore(sessionStore);
-  const { shareWorkspace } = useStore(prefsStore);
-  const filter = useFilter();
+  const { shareWorkspace, filterWorkspace } = useStore(prefsStore);
   const canWrite = useCanWrite();
   const waiting = useWaitingRows();
   const origin = session.status === "signedIn" ? session.origin : "";
@@ -33,7 +32,7 @@ export default function Settings() {
       data: [
         {
           key: "filter",
-          render: () => <WorkspacePicker label="볼 워크스페이스" none="전체" value={filter} onChange={(slug) => setPrefs({ filterWorkspace: slug })} />,
+          render: () => <WorkspacePicker label="볼 워크스페이스" none="전체" value={filterWorkspace} onChange={(slug) => setPrefs({ filterWorkspace: slug })} />,
         },
       ],
     },
