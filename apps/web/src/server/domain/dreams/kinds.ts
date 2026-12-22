@@ -1,4 +1,4 @@
-import { and, eq, isNull, notInArray, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNull, notInArray, type SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { DreamChange, DreamKind, Versions } from "../../../shared/dream.ts";
 import { UNTRUSTED_NOTE_SOURCES } from "../../../shared/enums.ts";
@@ -79,10 +79,23 @@ const notesHoldingTags = async (workspaceId: string, tags: readonly string[]): P
   return rows.filter((row) => holdsAnyTag(row.tags, tags)).slice(0, MAX_RETAG_NOTES + 1);
 };
 
+async function firstActive(containerIds: readonly string[]): Promise<string | null> {
+  if (containerIds.length === 0) return null;
+  const row = await db()
+    .select({ id: containers.id })
+    .from(containers)
+    .where(and(inArray(containers.id, [...containerIds]), eq(containers.status, "active")))
+    .get();
+  return row?.id ?? null;
+}
+
 const merge: DreamKindHandler<ChangeOf<"merge">> = {
   reads: (c) => [c.keepId, ...c.absorbIds],
   async apply(access, _workspaceId, c, basis, claim) {
-    await writeNote(access, await loadNote(access, c.keepId), { title: c.title, content: c.content, tags: c.tags }, DREAM, {
+    const keep = await loadNote(access, c.keepId);
+    const absorbed = await Promise.all(c.absorbIds.map((id) => loadNote(access, id)));
+    const containerId = keep.containerId ?? (await firstActive(absorbed.flatMap((n) => n.containerId ?? [])));
+    await writeNote(access, keep, { title: c.title, content: c.content, tags: c.tags, containerId }, DREAM, {
       expectedVersion: basis[c.keepId],
       guard: claim.guard,
     });

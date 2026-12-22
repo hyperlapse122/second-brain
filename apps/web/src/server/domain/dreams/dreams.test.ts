@@ -59,7 +59,7 @@ beforeEach(async () => {
 });
 
 const addNote = (id: string, over: Partial<typeof notes.$inferInsert> = {}) =>
-  db().insert(notes).values({ id, workspaceId: "ws_1", title: `title ${id}`, content: `content ${id}`, createdAt: Number(id.replace(/\D/g, "") || 1) * 1000, updatedAt: 1, ...over });
+  db().insert(notes).values({ id, workspaceId: "ws_1", title: `title ${id}`, content: `content ${id}`, createdAt: Number(id.replace(/\D/g, "") || 1) * 1000, updatedAt: 1, enrichState: "done", ...over });
 
 const addLink = (sourceId: string, targetId: string, over: Partial<typeof links.$inferInsert> = {}) =>
   db().insert(links).values({ sourceId, targetId, type: "duplicate_of", provenance: "inferred", weight: 0.95, createdAt: 1_000, ...over });
@@ -183,10 +183,12 @@ describe("pair candidates", () => {
     expect((await proposals()).map((p) => p.key).sort()).toEqual(["pair:n1:n2", "pair:n2:n3"]);
   });
 
-  it("leaves out notes already deprecated", async () => {
+  it("leaves out notes already deprecated, and notes enrichment has not finished", async () => {
     await addNote("n1", { status: "deprecated" });
     await addNote("n2");
+    await addNote("n3", { enrichState: "pending" });
     await addLink("n1", "n2");
+    await addLink("n2", "n3");
 
     expect((await runDreams()).judged).toBe(0);
   });
@@ -297,13 +299,24 @@ describe("pair candidates", () => {
     expect(await runDreams()).toEqual({ created: 0, judged: 1, failed: 0, more: false });
   });
 
+  it("does not let pairs that always fail keep the others from being judged", async () => {
+    for (let i = 1; i <= 20; i++) await addNote(`n${i}`);
+    for (let i = 1; i < 20; i += 2) await addLink(`n${i}`, `n${i + 1}`, { createdAt: i });
+    vi.mocked(chat).mockImplementation((async (options: { threadId: string }) => {
+      if (/^dream:n[1357]:/.test(options.threadId)) throw new Error("refused");
+      return distinct;
+    }) as never);
+
+    expect(await runDreams()).toMatchObject({ judged: 0, failed: 4 });
+    expect(await runDreams()).toMatchObject({ judged: 6 });
+  });
+
   it("gives up when the model keeps failing, and asks for no further round", async () => {
     for (let i = 1; i <= 20; i++) await addNote(`n${i}`);
     for (let i = 1; i < 20; i += 2) await addLink(`n${i}`, `n${i + 1}`);
     vi.mocked(chat).mockRejectedValue(new Error("overloaded"));
 
     expect(await runDreams()).toEqual({ created: 0, judged: 0, failed: 4, more: false });
-    expect(await db().select().from(dreamPairs)).toEqual([]);
   });
 });
 
@@ -571,6 +584,24 @@ describe("applying and reverting", () => {
       expect(await db().select().from(links).where(eq(links.type, "supersedes"))).toMatchObject([{ sourceId: "n1", targetId: "n2" }]);
       expect((await db().select().from(noteVersions).where(eq(noteVersions.noteId, "n1")))[0]?.reason).toBe("dream");
       expect((await db().select().from(events).where(eq(events.noteId, "n1"))).map((e) => e.action)).toContain("dream");
+    });
+
+    it("files an unfiled note where the merged-in note was, and takes it back out on revert", async () => {
+      await db().insert(containers).values({ id: "ar1", workspaceId: "ws_1", kind: "area", name: "A" });
+      await db().update(notes).set({ containerId: "ar1" }).where(eq(notes.id, "n2"));
+      const row = await propose(duplicate);
+      await resolveDream(owner, row.id, "apply");
+      expect((await noteOf("n1")).containerId).toBe("ar1");
+
+      await resolveDream(owner, row.id, "revert");
+      expect((await noteOf("n1")).containerId).toBeNull();
+    });
+
+    it("does not file the merged note into an archived container", async () => {
+      await db().insert(containers).values({ id: "ar1", workspaceId: "ws_1", kind: "area", name: "A", status: "archived" });
+      await db().update(notes).set({ containerId: "ar1" }).where(eq(notes.id, "n2"));
+      await resolveDream(owner, (await propose(duplicate)).id, "apply");
+      expect((await noteOf("n1")).containerId).toBeNull();
     });
 
     it("reverts to the notes as they were", async () => {
@@ -850,10 +881,10 @@ describe("container proposals", () => {
   const first = async () => (await proposals())[0]!;
 
   describe("archive", () => {
-    it("proposes archiving a project whose deadline passed more than a day ago, and says how long", async () => {
+    it("proposes archiving a project whose deadline passed a day ago or more, and says how long", async () => {
       await addContainer("pj1", { deadlineAt: ago(8), createdAt: ago(9) });
       await addNote("n1", { containerId: "pj1", updatedAt: Date.now() });
-      await addContainer("pj2", { deadlineAt: ago(1), createdAt: ago(9) });
+      await addContainer("pj2", { deadlineAt: ago(0.9), createdAt: ago(9) });
 
       expect((await runDreams()).created).toBe(1);
       expect(await first()).toMatchObject({
@@ -990,12 +1021,15 @@ describe("container proposals", () => {
       expect((await runDreams()).created).toBe(0);
     });
 
-    it("stores at most a hundred a run, oldest first", async () => {
-      for (let i = 1; i <= 105; i++) await waiting(`n${i}`, "ar1", { createdAt: ago(200 - i) });
+    it("stops when the query budget runs low, says more is left, and finishes in further rounds", async () => {
+      const rows = Array.from({ length: 1_100 }, (_, i) => ({ id: `n${i}`, workspaceId: "ws_1", title: "t", content: "c", createdAt: ago(200) + i, updatedAt: 1, suggestion: suggest("ar1") }));
+      for (let i = 0; i < rows.length; i += 200) await db().insert(notes).values(rows.slice(i, i + 200));
 
-      expect((await runDreams()).created).toBe(100);
-      expect((await proposals()).map((p) => p.key)).not.toContain("move:n105:ar1");
-      expect((await runDreams()).created).toBe(5);
+      const round = () => withQueryBudget(() => runDreams(ROUND));
+      const first = await round();
+      expect(first.more).toBe(true);
+      expect((await proposals()).map((p) => p.key)).not.toContain("move:n1099:ar1");
+      expect(await round()).toMatchObject({ created: 1_100 - first.created, more: false });
     });
 
     it("files the note on apply, keeping its suggestion, and puts it back in the inbox on revert", async () => {

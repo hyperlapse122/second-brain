@@ -40,14 +40,14 @@ Building a Second Brain method:
     `server/domain/dreams/kinds.ts` that owns its apply and revert, so no other file switches on the kind.
     - **Running it now.** 지금 정리 on `/dreams` (`runDreamsFn`) and MCP `run_dreams` run one round
       (`runDreamRound`): the same pass, over the workspaces asked for, limited to 10 judgments that all start within
-      30 seconds. The result says `more` when pairs are left and the round judged at least one, and the caller asks for the next
+      30 seconds. The result says `more` when the round got somewhere and work is left, and the caller asks for the next
       round. Each round is its own request, so it has its own D1 query limit, and what is left lives only in the tables: closing
       the page loses nothing. The nightly run is limited to 60 judgments that start within 8 minutes. Two runs may overlap;
       `unique(workspace_id, key)` keeps one proposal, at the cost of a repeated model call.
     - **merge** and **supersede** come from every inferred `relates_to` and `duplicate_of` link (enrich stores one from
       similarity 0.78 up). Pairs go to the smart model, one call each and 4 at once, with each note cut to 12,000 characters. A
       verdict of `duplicate` proposes merging into the older note (the model writes the merged text; the other note
-      goes to the trash and a `supersedes` link joins them). It covers notes that are pieces of one subject, not only
+      goes to the trash and a `supersedes` link joins them; an unfiled older note takes the other's container when that is active). It covers notes that are pieces of one subject, not only
       repeats. A pair is never merged when the model saw only the start of a note or when the note to be trashed is an open task.
       `supersedes` proposes deprecating the outdated note and linking the pair. `distinct` stores nothing.
       `dream_pairs` records the versions of the two notes at which each unordered pair was judged, and a pair comes back only
@@ -56,8 +56,8 @@ Building a Second Brain method:
       they became candidates (a new pair's earliest link, a changed pair's latest edit). Pairs a model may not read
       (across workspaces, a review, mail or mirror notes), pairs with a deprecated note, and pairs the owner already decided never
       become candidates. A pair that touches a note of a waiting proposal is held back until the owner decides, because
-      applying one proposal would make the other stale. If a note of a waiting proposal changed since, the proposal
-      turns stale and its pair is judged afresh. A failed model call leaves its pair in the queue, and a run gives up after 3 of them.
+      applying one proposal would make the other stale (overlapping runs can still queue both). A note waits until its enrichment is done. If a note of a waiting proposal changed since, the proposal
+      turns stale and its pair is judged afresh. A failed model call sends its pair to the back of the queue, and a run gives up after 3 of them.
       Mail, mirrors, and reviews never reach the model, because a merge writes model text into a note.
     - **retag** needs no model. Tags that differ only in `-`, `_`, or spaces are grouped, and the most used spelling
       wins (ties: shortest, then alphabetical). A group that would rewrite more than 100 notes is skipped, and so are
@@ -65,12 +65,11 @@ Building a Second Brain method:
       stops when the run's D1 query budget runs low, checked before each workspace's queries, and finishes in the next run.
     - **archive** and **move** need no model either; they run per active workspace, ahead of the pairs. A rule cites
       facts the owner can check, and a wrong "done" verdict from a model costs more than a dismissed proposal. Archive
-      proposes `status = archived` for an active `project` whose deadline passed more than a day ago, or whose latest
+      proposes `status = archived` for an active `project` whose deadline passed a day ago or more, or whose latest
       activity (the newest edit of a live note in it, or the container's own last edit or creation) is 14 or more days old. Move proposes filing an inbox note (no container, not a
       review, mirrors included) created a day or more ago into the active container of the same workspace that enrich's
       `suggestion` names with `type: existing`. It only re-proposes enrich's own suggestion after the owner left it
-      waiting, so it never disagrees, and a suggested new container is left alone. At most 100 moves are stored per
-      workspace per run, oldest first. Keys are `archive:<containerId>` and `move:<noteId>:<containerId>`. When a tag
+      waiting, so it never disagrees, and a suggested new container is left alone. Oldest first. Keys are `archive:<containerId>` and `move:<noteId>:<containerId>`. When a tag
       spelling or a quiet project comes back after its proposal was applied, the new proposal takes the key with `#2`, then `#3`,
       so the applied row stays revertible. A
       container has no snapshots: `containers.version` is bumped by every `updateContainer`, `basis` and `applied`

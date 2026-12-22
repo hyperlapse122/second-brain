@@ -11,8 +11,7 @@ const spellingKey = (tag: string) => tag.replace(/[-_\s]/g, "");
 /**
  * Groups the workspace's tags that differ only in separators (`meeting-notes`, `meeting_notes`, `meetingnotes`) and
  * proposes rewriting each group to its most used spelling. A group that would rewrite too many notes is left alone,
- * and so are the notes a sync owns: it resets their tags. A spelling that came back after its
- * proposal was applied is proposed again. Stops early when the run's D1 query budget runs low; the next run proposes
+ * and so are the notes a sync owns: it resets their tags. Stops early when the run's D1 query budget runs low; the next run proposes
  * the rest. Returns how many proposals it stored.
  */
 export async function runRetags(workspaceId: string): Promise<number> {

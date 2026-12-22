@@ -11,10 +11,8 @@ const OVERDUE_DAYS = 1;
 const QUIET_DAYS = 14;
 /** An inbox note waits this long for the owner to accept the classifier's suggestion before the dream proposes it. */
 const INBOX_DAYS = 1;
-/** Move proposals stored per workspace per run. */
-const MAX_MOVES = 100;
 
-/** Proposes archiving each active project whose deadline passed more than OVERDUE_DAYS ago or that has been quiet for QUIET_DAYS. Returns how many proposals it stored. */
+/** Proposes archiving each active project whose deadline passed OVERDUE_DAYS ago or more or that has been quiet for QUIET_DAYS. Returns how many proposals it stored. */
 async function runArchives(workspaceId: string, now: number): Promise<number> {
   const projects = await db()
     .select({
@@ -40,7 +38,7 @@ async function runArchives(workspaceId: string, now: number): Promise<number> {
     const overdueDays = project.deadlineAt === null ? 0 : Math.floor((now - project.deadlineAt) / DAY);
     const quietDays = Math.floor((now - Math.max(project.lastNoteAt ?? 0, editedAt)) / DAY);
     const reason =
-      overdueDays > OVERDUE_DAYS
+      overdueDays >= OVERDUE_DAYS
         ? `마감일이 ${overdueDays}일 지났어요. 보관하자고 제안해요.`
         : quietDays >= QUIET_DAYS
           ? `${quietDays}일째 움직임이 없어요. 보관하자고 제안해요.`
@@ -52,7 +50,7 @@ async function runArchives(workspaceId: string, now: number): Promise<number> {
   return created;
 }
 
-/** Proposes filing an inbox note into the existing container the classifier suggested, once it has waited INBOX_DAYS. At most MAX_MOVES a run, oldest first. Returns how many proposals it stored. */
+/** Proposes filing an inbox note into the existing container the classifier suggested, once it has waited INBOX_DAYS. Oldest first. Returns how many proposals it stored. */
 async function runMoves(workspaceId: string, now: number): Promise<number> {
   const candidates = await db()
     .select({ id: notes.id, version: notes.version, createdAt: notes.createdAt, suggestion: notes.suggestion })
@@ -73,16 +71,14 @@ async function runMoves(workspaceId: string, now: number): Promise<number> {
     dreamKeys(workspaceId),
   ]);
   const targetById = new Map(targets.map((target) => [target.id, target]));
-  const waiting = candidates
-    .flatMap((note) => {
-      if (note.suggestion?.type !== "existing") return [];
-      const container = targetById.get(note.suggestion.containerId);
-      if (!container) return [];
-      const key = `move:${note.id}:${container.id}`;
-      if (known.has(key)) return [];
-      return [{ note, container, key }];
-    })
-    .slice(0, MAX_MOVES);
+  const waiting = candidates.flatMap((note) => {
+    if (note.suggestion?.type !== "existing") return [];
+    const container = targetById.get(note.suggestion.containerId);
+    if (!container) return [];
+    const key = `move:${note.id}:${container.id}`;
+    if (known.has(key)) return [];
+    return [{ note, container, key }];
+  });
   let created = 0;
   for (const { note, container, key } of waiting) {
     if (queriesLeft() < QUERY_RESERVE) break;

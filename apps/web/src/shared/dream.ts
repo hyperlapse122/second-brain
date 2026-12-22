@@ -10,3 +10,6 @@ export type DreamKind = DreamChange["kind"];
 
 /** Note or container id to the version of it a proposal read, or that applying it produced. */
 export type Versions = Record<string, number>;
+
+/** How many proposals one listing returns, newest first. */
+export const DREAM_LIST_LIMIT = 50;

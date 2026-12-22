@@ -11,22 +11,17 @@ import { insertDream, pairDreams, pairKey, QUERY_RESERVE, staleIfPending, type N
 
 const CANDIDATE_TYPES = ["relates_to", "duplicate_of"] as const;
 const NOTE_CHARS = 12_000;
-/** Judgments in flight at once. */
-const CONCURRENCY = 4;
-/** A run gives up after this many failed model calls. */
+const CONCURRENT_JUDGMENTS = 4;
 const MAX_FAILURES = 3;
 
 export interface PairLimits {
-  /** LLM calls per run. */
   judgments: number;
-  /** No judgment starts later than this after the run began. */
   startWithinMs: number;
 }
 
 /** What a judgment reads of a note. */
-type PairNote = Pick<Note, "id" | "version" | "workspaceId" | "createdAt" | "title" | "tags" | "content"> & {
-  /** The model sees only the start of the note. */
-  cut: boolean;
+type PairNote = Pick<Note, "id" | "version" | "workspaceId" | "createdAt" | "title" | "tags" | "content" | "externalUrl"> & {
+  truncated: boolean;
   openTask: boolean;
 };
 
@@ -34,8 +29,7 @@ type PairNote = Pick<Note, "id" | "version" | "workspaceId" | "createdAt" | "tit
 interface Candidate {
   low: PairNote;
   high: PairNote;
-  /** The waiting proposal about older versions of these notes, which a new judgment replaces. */
-  outdatedId: string | undefined;
+  outdatedProposalId: string | undefined;
 }
 
 const pairNote = (row: Note): PairNote => ({
@@ -45,23 +39,19 @@ const pairNote = (row: Note): PairNote => ({
   createdAt: row.createdAt,
   title: row.title,
   tags: row.tags,
+  externalUrl: row.externalUrl,
   content: row.content.slice(0, NOTE_CHARS),
-  cut: row.content.length > NOTE_CHARS,
+  truncated: row.content.length > NOTE_CHARS,
   openTask: row.dueAt !== null && row.doneAt === null,
 });
 
-/** A note a pair may hold: live, current, and neither a review nor other people's text. */
+/** Enrichment can still add a due date without a new version, so a note waits for it. */
 const comparable = (note: Note) =>
-  note.deletedAt === null && note.status !== "deprecated" && note.kind !== "review" && !UNTRUSTED_NOTE_SOURCES.includes(note.source);
+  note.deletedAt === null && note.enrichState !== "pending" && note.status !== "deprecated" && note.kind !== "review" && !UNTRUSTED_NOTE_SOURCES.includes(note.source);
 
 /**
- * Pairs of comparable notes in one of the workspaces that an inferred link joins, counted once however many links, of
- * whatever type or direction, join them. Only a pair never looked at, or one where a note changed since `dream_pairs`
- * recorded it, is a candidate, and never one the owner already decided. They queue by the time they became one, a new
- * pair by its earliest link and a changed pair by its latest edit.
- *
- * `held` are the notes of proposals still waiting or in progress. Applying one changes its notes, which would make any
- * other proposal about them stale.
+ * Linked pairs never judged, or with a note changed since, that no proposal has settled; longest waiting first.
+ * `held` are the notes of proposals waiting or in progress: applying one makes any other proposal about them stale.
  */
 async function candidatePairs(workspaceIds: readonly string[]): Promise<{ queue: Candidate[]; held: Set<string> }> {
   const held = new Set<string>();
@@ -90,7 +80,7 @@ async function candidatePairs(workspaceIds: readonly string[]): Promise<{ queue:
   const isCurrent = (dream: PairDream) =>
     Object.entries(dream.basis).every(([id, version]) => {
       const note = noteById.get(id);
-      return note !== undefined && note.deletedAt === null && note.version === version;
+      return note === undefined || (note.deletedAt === null && note.version === version);
     });
   const decided = new Set<string>();
   const outdated = new Map<string, string>();
@@ -115,8 +105,8 @@ async function candidatePairs(workspaceIds: readonly string[]): Promise<{ queue:
     candidates.push({
       low: pairNote(low),
       high: pairNote(high),
-      outdatedId: outdated.get(key),
-      queueAt: seen ? Math.max(low.updatedAt, high.updatedAt) : pair.since,
+      outdatedProposalId: outdated.get(key),
+      queueAt: seen ? Math.max(low.updatedAt, high.updatedAt, seen.checkedAt) : pair.since,
     });
   }
   candidates.sort((a, b) => a.queueAt - b.queueAt || (pairKey(a.low.id, a.high.id) < pairKey(b.low.id, b.high.id) ? -1 : 1));
@@ -125,7 +115,6 @@ async function candidatePairs(workspaceIds: readonly string[]): Promise<{ queue:
 
 const touches = (notes: ReadonlySet<string>, { low, high }: Candidate) => notes.has(low.id) || notes.has(high.id);
 
-/** Takes up to `size` pairs off the queue, no two sharing a note, leaving out those that touch a held note. */
 function takeBatch(queue: Candidate[], held: ReadonlySet<string>, size: number): Candidate[] {
   const batch: Candidate[] = [];
   const busy = new Set(held);
@@ -142,9 +131,9 @@ function takeBatch(queue: Candidate[], held: ReadonlySet<string>, size: number):
   return batch;
 }
 
-/** Records the versions the pair was looked at in, whatever came of it. */
-async function recordPair({ low, high }: Candidate): Promise<void> {
-  const seen = { lowVersion: low.version, highVersion: high.version, checkedAt: Date.now() };
+/** Records the versions the pair was judged in. A failed attempt matches no version, so the pair stays a candidate and goes to the back of the queue. */
+async function recordPair({ low, high }: Candidate, judged: boolean): Promise<void> {
+  const seen = { lowVersion: judged ? low.version : 0, highVersion: judged ? high.version : 0, checkedAt: Date.now() };
   await db()
     .insert(dreamPairs)
     .values({ lowId: low.id, highId: high.id, ...seen })
@@ -174,12 +163,12 @@ type Judgment = z.infer<typeof Judgment>;
 const defang = (text: string) => text.replace(/<(\/?note)/gi, "＜$1");
 
 const noteBlock = (label: string, n: PairNote) =>
-  [`<note id="${label}">`, `Created: ${new Date(n.createdAt).toISOString()}`, n.title ? `Title: ${defang(n.title)}` : "", n.tags.length ? `Tags: ${defang(n.tags.join(", "))}` : "", defang(n.content), "</note>"]
+  [`<note id="${label}">`, `Created: ${new Date(n.createdAt).toISOString()}`, n.title ? `Title: ${defang(n.title)}` : "", n.tags.length ? `Tags: ${defang(n.tags.join(", "))}` : "", n.externalUrl ? `Link: ${defang(n.externalUrl)}` : "", defang(n.content), "</note>"]
     .filter(Boolean)
     .join("\n");
 
 /** A merge rewrites the older note and trashes the newer, so text the model did not see, or a task still due, would be lost. */
-const canMerge = (older: PairNote, newer: PairNote) => !older.cut && !newer.cut && !newer.openTask;
+const canMerge = (older: PairNote, newer: PairNote) => !older.truncated && !newer.truncated && !newer.openTask;
 
 async function judge(older: PairNote, newer: PairNote): Promise<Judgment> {
   return chat({
@@ -225,38 +214,35 @@ export interface PairsRun {
   judged: number;
   /** Pairs whose model call failed. They stay in the queue for a later run. */
   failed: number;
-  /** The limits stopped this run with pairs still to judge, and it got somewhere, so another run now would too. */
+  /** Another run now would find more. False when this run got nowhere, so a caller cannot loop on failures. */
   more: boolean;
 }
 
 type Outcome = "proposed" | "nothing" | "taken" | "failed";
 
-/** Judges one pair, stores the proposal its verdict asks for, and records the pair at the versions it was read in. */
 async function judgePair(candidate: Candidate): Promise<Outcome> {
   try {
-    if (candidate.outdatedId && !(await staleIfPending(candidate.outdatedId))) return "taken";
+    if (candidate.outdatedProposalId && !(await staleIfPending(candidate.outdatedProposalId))) return "taken";
     const pair = byAge(candidate);
     const proposal = proposalOf(...pair, await judge(...pair));
     const stored = proposal !== null && (await insertDream(proposal));
-    await recordPair(candidate);
+    await recordPair(candidate, true);
     return stored ? "proposed" : "nothing";
   } catch (error) {
     console.error("dream judgment failed; a later run tries the pair again", error);
+    await recordPair(candidate, false);
     return "failed";
   }
 }
 
-/**
- * Judges candidate pairs within the limits and stores a proposal for each that asks for a change. A judged pair comes
- * back only after a note changes. A pair that touches a note of a waiting proposal waits until the owner decides on it.
- */
+/** Judges candidate pairs within the limits and stores a proposal for each that asks for a change. */
 export async function runPairs(workspaceIds: readonly string[], limits: PairLimits): Promise<PairsRun> {
   const run: PairsRun = { created: 0, judged: 0, failed: 0, more: false };
   if (workspaceIds.length === 0 || queriesLeft() < QUERY_RESERVE) return run;
   const stopAt = Date.now() + limits.startWithinMs;
   const { queue, held } = await candidatePairs(workspaceIds);
   while (run.failed < MAX_FAILURES && Date.now() < stopAt && queriesLeft() >= QUERY_RESERVE) {
-    const batch = takeBatch(queue, held, Math.min(CONCURRENCY, limits.judgments - run.judged - run.failed));
+    const batch = takeBatch(queue, held, Math.min(CONCURRENT_JUDGMENTS, limits.judgments - run.judged - run.failed));
     if (batch.length === 0) break;
     const outcomes = await Promise.all(batch.map(judgePair));
     for (const [index, outcome] of outcomes.entries()) {

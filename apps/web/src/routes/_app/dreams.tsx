@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { dreamsQuery, noteKeys } from "@/lib/queries";
 import { useBrainMutation } from "@/lib/use-brain-mutation";
 import { useWorkspaceScope } from "@/lib/workspace";
+import { DREAM_LIST_LIMIT } from "@/shared/dream";
 import { isDreamInProgress, type DreamStatus } from "@/shared/enums";
 import { resolveDreamProposalFn, runDreamsFn, type listDreamProposalsFn } from "@/server/fns/dreams";
 
@@ -39,7 +40,6 @@ const DONE = {
   revert: "되돌렸어요",
 } as const;
 
-/** Asks for one round after another until none is left, the owner stops it, or the page closes. Each round's proposals show as it ends. */
 function useDreamSweep(workspace: string | undefined) {
   const qc = useQueryClient();
   const runRound = useServerFn(runDreamsFn);
@@ -57,22 +57,22 @@ function useDreamSweep(workspace: string | undefined) {
       stopped.current = false;
       setStopping(false);
       setFound(0);
-      const total = { created: 0, failed: 0 };
+      const total = { created: 0, failed: false };
       for (let more = true; more && !stopped.current; ) {
         const round = await runRound({ data: { workspace } });
         more = round.more;
         total.created += round.created;
-        total.failed = round.failed;
-        setFound(total.created);
+        total.failed ||= round.failed > 0;
         await Promise.all(["dreams", "brief"].map((key) => qc.invalidateQueries({ queryKey: [key] })));
+        setFound(total.created);
       }
       return total;
     },
     onSuccess: ({ created, failed }) =>
       toast.add({
-        title: created > 0 ? `정리 제안을 ${created}건 찾았어요` : "새로 정리할 것이 없어요",
-        ...(failed > 0 ? { description: `노트 ${failed}쌍은 비교하지 못했어요. 다음 정리 때 다시 시도해요.` } : {}),
-        type: "success",
+        title: created > 0 ? `정리 제안을 ${created}건 찾았어요` : failed ? "비교하지 못한 노트가 있어요" : "새로 정리할 것이 없어요",
+        ...(failed ? { description: "일부 노트는 비교하지 못했어요. 다음 정리 때 다시 시도해요." } : {}),
+        type: failed ? "warning" : "success",
         timeout: 4000,
       }),
     onError: (error) => toast.add({ title: "정리를 끝내지 못했어요", description: error.message, type: "error" }),
@@ -89,7 +89,8 @@ function useDreamSweep(workspace: string | undefined) {
   };
 }
 
-function SweepButton({ sweep }: { sweep: ReturnType<typeof useDreamSweep> }) {
+function SweepButton({ workspace }: { workspace: string | undefined }) {
+  const sweep = useDreamSweep(workspace);
   if (!sweep.running) {
     return (
       <Button size="sm" onClick={sweep.start}>
@@ -120,7 +121,6 @@ function DreamsPage() {
     errorTitle: "처리하지 못했어요",
     invalidate: noteKeys(),
   });
-  const sweep = useDreamSweep(slug);
   const card = (p: Proposal) => (
     <li key={p.id}>
       <ProposalCard proposal={p} ws={current ? undefined : wsById.get(p.workspaceId)} busy={resolve.isPending && resolve.variables?.id === p.id} onResolve={(action) => resolve.mutate({ id: p.id, action })} />
@@ -129,7 +129,7 @@ function DreamsPage() {
 
   return (
     <>
-      <PageHeader title="정리 제안" description="합칠 노트, 낡은 기록, 태그 표기, 보관할 프로젝트, 인박스에 머문 노트예요. 적용하기 전에는 아무것도 바뀌지 않아요" actions={<SweepButton sweep={sweep} />} />
+      <PageHeader title="정리 제안" description="합칠 노트, 낡은 기록, 태그 표기, 보관할 프로젝트, 인박스에 머문 노트예요. 적용하기 전에는 아무것도 바뀌지 않아요" actions={<SweepButton key={slug} workspace={slug} />} />
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-12 px-4 py-6 md:px-6 lg:py-10">
         {pending.length === 0 ? (
           <Empty className="py-16">
@@ -142,7 +142,10 @@ function DreamsPage() {
             </EmptyHeader>
           </Empty>
         ) : (
-          <ul className="flex flex-col gap-4">{pending.map(card)}</ul>
+          <div className="flex flex-col gap-4">
+            <ul className="flex flex-col gap-4">{pending.map(card)}</ul>
+            {pending.length === DREAM_LIST_LIMIT ? <p className="px-3 text-sm text-muted-foreground">한 번에 최근 제안 {DREAM_LIST_LIMIT}건까지 보여요. 더 있으면 처리한 만큼 이어서 나타나요.</p> : null}
+          </div>
         )}
         {applied.length > 0 ? (
           <section aria-labelledby="applied-dreams" className="flex flex-col gap-3">

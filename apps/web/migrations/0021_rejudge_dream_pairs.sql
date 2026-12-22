@@ -1,2 +1,2 @@
--- Pairs judged distinct under the earlier, stricter question are judged again under the current one.
+-- The judging question changed, so forget every recorded judgment.
 DELETE FROM `dream_pairs`;

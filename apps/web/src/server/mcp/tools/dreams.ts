@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DREAM_LIST_LIMIT } from "../../../shared/dream.ts";
 import { DREAM_STATUSES, isDreamInProgress } from "../../../shared/enums.ts";
 import { listAccessibleWorkspaces } from "../../domain/access.ts";
 import { DREAM_ACTIONS, listDreams, resolveDream, type DreamView } from "../../domain/dreams/proposals.ts";
@@ -40,7 +41,7 @@ export function registerDreamTools({ access, tool }: ToolContext): void {
       const [views, workspaces] = await Promise.all([listDreams(access, a), listAccessibleWorkspaces(access)]);
       const slugs = new Map(workspaces.map((w) => [w.id, w.slug]));
       return {
-        text: views.length ? views.map((v) => describe(v, slugs.get(v.workspaceId) ?? v.workspaceId)).join("\n") : "No proposals.",
+        text: views.length ? [...views.map((v) => describe(v, slugs.get(v.workspaceId) ?? v.workspaceId)), ...(views.length === DREAM_LIST_LIMIT ? [`A listing shows at most the newest ${DREAM_LIST_LIMIT}; resolve some to see any others.`] : [])].join("\n") : "No proposals.",
         data: { proposals: views.map((v) => ({ id: v.id, workspace: slugs.get(v.workspaceId) ?? v.workspaceId, status: v.status, reason: v.reason, change: v.change, titles: v.titles, affected: v.affected, revertible: v.revertible })) },
       };
     },
@@ -51,8 +52,8 @@ export function registerDreamTools({ access, tool }: ToolContext): void {
     {
       title: "Look for cleanups now",
       description:
-        "Look for cleanups right now instead of waiting for the nightly dream pass, and queue what it finds as proposals. It changes no note; read the queue with list_proposals. One call judges up to 10 pairs of related notes with an LLM and can take a minute. When the result says more is true, pairs are left: call it again to go on. Use it when the user asks to clean up or tidy their notes.",
-      input: z.object({ workspace }),
+        "Look for cleanups right now instead of waiting for the nightly dream pass, and queue what it finds as proposals. It changes no note; read the queue with list_proposals. Without a workspace it covers every active workspace you may access. One call judges up to 10 pairs of related notes with an LLM and can take a minute. When the result says more is true, work is left: call it again to go on. Use it when the user asks to clean up or tidy their notes.",
+      input: z.object({ workspace: z.string().optional().describe("Workspace slug or id. Omit for every active workspace you may access.") }),
       write: true,
     },
     async (a) => {
@@ -60,7 +61,7 @@ export function registerDreamTools({ access, tool }: ToolContext): void {
       const text = [
         `Queued ${r.created} new proposal(s) after judging ${r.judged} pair(s).`,
         r.failed > 0 ? `${r.failed} pair(s) could not be judged and stay for a later run.` : "",
-        r.more ? "More pairs are waiting: call run_dreams again." : "Nothing more to judge now.",
+        r.more ? "More is waiting: call run_dreams again." : r.failed > 0 ? "" : "Nothing more to find now.",
       ];
       return { text: text.filter(Boolean).join(" "), data: { ...r } };
     },

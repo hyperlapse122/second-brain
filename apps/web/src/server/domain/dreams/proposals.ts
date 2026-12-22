@@ -1,5 +1,5 @@
 import { and, count, desc, eq, exists, inArray, like, lt, ne, or } from "drizzle-orm";
-import type { DreamChange, Versions } from "../../../shared/dream.ts";
+import { DREAM_LIST_LIMIT, type DreamChange, type Versions } from "../../../shared/dream.ts";
 import { DREAM_IN_PROGRESS, isDreamInProgress, type DreamStatus } from "../../../shared/enums.ts";
 import { db } from "../../db/client.ts";
 import { containers, dreamProposals, notes, type DreamProposal } from "../../db/schema.ts";
@@ -9,7 +9,6 @@ import { conflict, DomainError, notFound } from "../errors.ts";
 import { wasUndone } from "../history.ts";
 import { countHolders, handlerOf, type Claim, type Release } from "./kinds.ts";
 
-const LIST_LIMIT = 50;
 const ID_CHUNK = 90;
 
 const chunks = <T>(values: readonly T[]): T[][] => {
@@ -26,7 +25,7 @@ export interface NewDream {
   basis: Versions;
 }
 
-/** A batch of pairs costs a dozen queries, a retag a few; a phase stops with this many D1 queries left so the rest of the run can finish. */
+/** A phase starts no more work with fewer D1 queries left than this. A batch of pairs costs about 12. */
 export const QUERY_RESERVE = 20;
 
 /**
@@ -64,7 +63,7 @@ export async function pairDreams(workspaceIds: readonly string[]): Promise<PairD
     .where(and(inArray(dreamProposals.workspaceId, [...workspaceIds]), like(dreamProposals.key, `${PAIR_PREFIX}%`), notStale));
 }
 
-/** Marks a pending proposal stale, as applying it would, so a run can propose afresh for notes that moved on. Returns whether it did. */
+/** Marks a pending proposal stale. Returns whether it did. */
 export async function staleIfPending(id: string): Promise<boolean> {
   return (await move(id, "pending", "stale")) !== undefined;
 }
@@ -79,8 +78,8 @@ export async function dreamKeys(workspaceId: string): Promise<Map<string, DreamS
 }
 
 /**
- * The key to propose a recurring fix under, or null when the owner has it waiting or turned it down. An applied proposal
- * keeps its row so it can be reverted, so when the same problem comes back the fix takes the next numbered key.
+ * The key to propose a recurring fix under, or null when its proposal is pending, in progress, dismissed, or reverted. An
+ * applied proposal keeps its row for a revert, so the next fix takes a numbered key.
  */
 export function recurringKey(known: ReadonlyMap<string, DreamStatus>, key: string): string | null {
   let candidate = key;
@@ -124,7 +123,7 @@ export async function listDreams(
     .from(dreamProposals)
     .where(and(inArray(dreamProposals.workspaceId, scope), statusFilter(filter.status)))
     .orderBy(desc(dreamProposals.createdAt))
-    .limit(LIST_LIMIT);
+    .limit(DREAM_LIST_LIMIT);
   const ids = [...new Set(rows.flatMap(revertNeeds))];
   const [titled, named] = ids.length
     ? await Promise.all([
