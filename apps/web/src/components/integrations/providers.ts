@@ -1,7 +1,7 @@
 import { BookOpenTextIcon, BriefcaseBusinessIcon, CalendarDaysIcon, GitPullRequestIcon, HardDriveIcon, MailIcon, type LucideIcon } from "lucide-react";
 import type { DriveSource } from "@/shared/drive";
 import type { IntegrationProvider } from "@/shared/enums";
-import { DEFAULT_GITHUB_SCOPE, type GithubScope } from "../../shared/github.ts";
+import { EMPTY_GITHUB_SCOPE, githubScopeSchema, type GithubScope } from "../../shared/github.ts";
 
 /** What a source needs to connect, which also decides the fields the add form shows. */
 export type CredentialSpec =
@@ -85,9 +85,12 @@ export function emptyCredentials(spec: CredentialSpec): CredentialValues {
     case "google":
       return { kind: "google", sources: [{ kind: "shared" }] };
     case "github":
-      return { kind: "github", scope: DEFAULT_GITHUB_SCOPE };
+      return { kind: "github", scope: EMPTY_GITHUB_SCOPE };
   }
 }
+
+/** Whether the form names everything its source cannot do without. The other fields are `required` inputs. */
+export const isComplete = (values: CredentialValues) => values.kind !== "github" || githubScopeSchema.safeParse(values.scope).success;
 
 /** The form before a provider is picked, and after one is saved or dropped: nothing typed. */
 export const NO_CREDENTIALS = emptyCredentials({ kind: "secret", label: "", hint: "" });

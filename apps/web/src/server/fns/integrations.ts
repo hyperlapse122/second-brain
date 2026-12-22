@@ -47,6 +47,10 @@ export const listAccountsFn = createServerFn({ method: "GET" })
   .middleware([ownerOnly])
   .handler(async ({ context }) => (await import("../integrations/accounts.ts")).listAccounts(context.access));
 
+export const listGithubOwnersFn = createServerFn({ method: "GET" })
+  .middleware([ownerOnly])
+  .handler(async ({ context }) => (await import("../integrations/github-owners.ts")).listGithubOwners(context.access));
+
 export const startAccountLoginFn = createServerFn({ method: "POST" })
   .validator(z.object({ provider: z.enum(ACCOUNT_PROVIDERS) }))
   .middleware([ownerOnly])

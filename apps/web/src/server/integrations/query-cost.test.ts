@@ -266,7 +266,7 @@ describe("github", () => {
     );
     const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: NOW + 365 * DAY, scope: "" } });
 
-    const { outcome, spent } = await worst(github, { integration, secret, config: {}, cursor: {}, mirror });
+    const { outcome, spent } = await worst(github, { integration, secret, config: { scope: { involvement: "mine", repos: ["o"] } }, cursor: {}, mirror });
 
     expect(page).toBe(4);
     expect(outcome).toMatchObject({ updated: MAX_ITEMS_PER_RUN, removed: 10 });

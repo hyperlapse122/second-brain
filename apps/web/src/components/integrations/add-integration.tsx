@@ -13,7 +13,7 @@ import { containersQuery } from "@/lib/queries";
 import { createIntegrationFn } from "@/server/fns/integrations";
 import { INTEGRATION_PROVIDERS, needsSignin, type IntegrationProvider } from "@/shared/enums";
 import { CredentialFields } from "./credential-fields";
-import { credentialPayload, emptyCredentials, NO_CREDENTIALS, PROVIDERS, type CredentialValues } from "./providers";
+import { credentialPayload, emptyCredentials, isComplete, NO_CREDENTIALS, PROVIDERS, type CredentialValues } from "./providers";
 
 
 /** Two steps in one card: pick where to import from, then fill in what that source needs. The workspace comes from the page. */
@@ -55,7 +55,7 @@ export function AddIntegration({ workspace }: { workspace: { id: string; name: s
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (provider) create.mutate(provider);
+    if (provider && isComplete(values)) create.mutate(provider);
   };
 
   const spec = provider ? PROVIDERS[provider] : null;
@@ -112,7 +112,7 @@ export function AddIntegration({ workspace }: { workspace: { id: string; name: s
               </Alert>
             ) : null}
             <div>
-              <Button type="submit" disabled={create.isPending}>
+              <Button type="submit" disabled={create.isPending || !isComplete(values)}>
                 {create.isPending ? <Spinner /> : null}
                 {needsSignin(provider) ? "연결" : "확인하고 연결"}
               </Button>

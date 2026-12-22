@@ -1,10 +1,11 @@
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import type { GithubScope } from "../../shared/github.ts";
+import { invalid } from "../domain/errors.ts";
 import { sha256Hex } from "../lib/crypto.ts";
 import { GithubClient, PAGE_SIZE, STREAMS, type GithubItem, type Stream } from "./github-api.ts";
 import { githubApp, GithubTokens, REFUSED_REFRESH_READS } from "./github-auth.ts";
-import { githubConfigSchema } from "./github-config.ts";
+import { githubConfigSchema, newGithubConfigSchema } from "./github-config.ts";
 import { isBotNoise, noteFor } from "./github-note.ts";
 import type { Mirror } from "./mirror.ts";
 import { parseOAuthSecret } from "./oauth.ts";
@@ -43,7 +44,7 @@ const plusSeconds = (from: string, seconds: number) => stamp(Date.parse(from) + 
  */
 export function searchQuery(stream: Stream, scope: GithubScope, since: string, until: string): string {
   const repos = scope.repos.map((ref) => (ref.includes("/") ? `repo:${ref}` : `user:${ref}`));
-  const where = stream === "issues" ? repos.length > 0 && `(${repos.join(" OR ")})` : repos.join(" ");
+  const where = stream === "issues" ? `(${repos.join(" OR ")})` : repos.join(" ");
   const who = scope.involvement === "mine" && (stream === "issues" ? "(involves:@me OR review-requested:@me)" : "involves:@me");
   return [where, who, `updated:${since}..${until}`, "sort:updated-asc"].filter(Boolean).join(" ");
 }
@@ -139,6 +140,8 @@ async function recheck(run: Run): Promise<void> {
 
 export async function syncGithub(ctx: Run["ctx"]): Promise<SyncOutcome> {
   const { scope } = githubConfigSchema.parse(ctx.config);
+  // Before any request: with no owner, the search would reach whatever the account can see, other workspaces' included.
+  if (scope.repos.length === 0) throw new Error("가져올 조직이나 계정이 없어요. 이 연결의 ‘가져올 항목 설정’에서 골라 주세요.");
   const client = new GithubClient(new GithubTokens({ app: githubApp(env), secret: parseOAuthSecret(ctx.secret), patch: ctx.patchSecret, now: () => Date.now() }));
   // A repository the app gains later has a past the marks already went by, so a changed installation starts over like a changed scope or account.
   const fingerprint = await sha256Hex(JSON.stringify([scope.involvement, [...scope.repos].sort(), ctx.account ?? "", await client.installations()]));
@@ -173,7 +176,11 @@ export const provider: Provider = {
   // Per page a version lookup and a cursor save; the writes; the recheck; a token refresh, and the re-reads of a refused one;
   // the account connection's load, and its mark when the sign-in is gone. 4 * 2 + 10 * 15 + 2 + 10 * 7 + 10 + 5 + 2 = 247.
   maxQueries: MAX_PAGES_PER_RUN * (QUERIES.read + QUERIES.cursorSave) + MAX_ITEMS_PER_RUN * UPSERT + 2 * QUERIES.read + RECHECKS_PER_RUN * QUERIES.presence + QUERIES.secretRotation + REFUSED_REFRESH_READS * QUERIES.read + 2 * QUERIES.read,
-  parseConfig: (raw) => githubConfigSchema.parse(raw ?? {}),
+  parseConfig(raw) {
+    const config = newGithubConfigSchema.safeParse(raw ?? {});
+    if (!config.success) throw invalid(config.error.issues[0]!.message);
+    return config.data;
+  },
 
   async validate() {
     return { label: "GitHub" };

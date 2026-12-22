@@ -7,16 +7,17 @@ import { resolveContainer } from "../domain/notes.ts";
 import { assertFullAccess, resolveWorkspace, type Access } from "../domain/access.ts";
 import { decryptString, encryptString } from "../lib/crypto.ts";
 import { newId } from "../lib/ids.ts";
-import { notSignedIn, SigninRequiredError } from "./oauth.ts";
+import { SigninRequiredError } from "./oauth.ts";
 import { D1_QUERY_LIMIT, queriesSpent } from "../db/query-budget.ts";
 import { QUERIES } from "./query-cost.ts";
+import { openAccountSession, type AccountSession } from "./accounts.ts";
 import { dueIntegrations } from "./due.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
-import { patchIntegrationSecret, rotateAccountSecret } from "./secret.ts";
+import { patchIntegrationSecret } from "./secret.ts";
 import { settingsWrites, splitConfig, type SettingsPatches, type SettingsViews } from "./settings-table.ts";
 import type { MailSource, SourceContext } from "./types.ts";
-import { ACCOUNT_PROVIDER_NAMES, needsSignin, usesAccountLogin, type AccountProvider } from "../../shared/enums.ts";
+import { needsSignin, usesAccountLogin } from "../../shared/enums.ts";
 
 export type IntegrationView = Omit<Integration, "secretEnc" | "cursor" | "config" | "oauthState"> & {
   config: Record<string, string | number | boolean | null>;
@@ -145,35 +146,13 @@ export async function syncIntegration(access: Access, id: string): Promise<SyncS
 }
 
 type Reach = SourceContext & {
-  /** Set for an account sign-in: marks it signed out, unless a sign-in finished since this run last read the login. */
-  signinLost?: (lastError: string) => Promise<unknown>;
+  /** Set for an account sign-in. */
+  signinLost?: AccountSession["signinLost"];
 };
-
-async function accountReach(row: Integration, provider: AccountProvider): Promise<Reach> {
-  const connection = await db().select().from(accountConnections).where(eq(accountConnections.provider, provider)).get();
-  if (connection?.status !== "active" || !connection.account) throw notSignedIn(ACCOUNT_PROVIDER_NAMES[provider]);
-  let held = connection.secretEnc;
-  return {
-    integration: row,
-    secret: await decryptString(env.ENCRYPTION_KEY, held),
-    account: connection.account,
-    config: row.config,
-    async patchSecret(change) {
-      const patched = await rotateAccountSecret(provider, change);
-      held = patched.secretEnc;
-      return patched.secret;
-    },
-    signinLost: (lastError) =>
-      db()
-        .update(accountConnections)
-        .set({ status: "signin", lastError })
-        .where(and(eq(accountConnections.provider, provider), eq(accountConnections.secretEnc, held))),
-  };
-}
 
 /** What a provider needs to reach its source for this row: the decrypted secret, and a way to save a rotated one. */
 async function sourceContext(row: Integration): Promise<Reach> {
-  if (usesAccountLogin(row.provider)) return accountReach(row, row.provider);
+  if (usesAccountLogin(row.provider)) return { ...(await openAccountSession(row.provider)), integration: row, config: row.config };
   return {
     integration: row,
     secret: row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "",

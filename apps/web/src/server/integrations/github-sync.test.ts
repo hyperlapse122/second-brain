@@ -66,7 +66,7 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-async function run(now = NOW, scope: GithubScope = { involvement: "mine", repos: [] }) {
+async function run(now = NOW, scope: GithubScope = { involvement: "mine", repos: ["octo"] }) {
   const integration = (await store.db.select().from(integrations))[0]!;
   const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: 9e15, scope: "" } });
   const outcome = await syncGithub({ integration, secret, config: { scope }, cursor, mirror: new Mirror(integration), now, saveCursor: async (c) => void (cursor = c), patchSecret: async (change) => change(secret) });
@@ -226,6 +226,11 @@ describe("keeping up", () => {
   });
 });
 
+it("asks GitHub nothing for a row that names no owner", async () => {
+  await expect(run(NOW, { involvement: "mine", repos: [] })).rejects.toThrow(/조직이나 계정/);
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 describe("items GitHub no longer shows", () => {
   it("leaves notes alone when the app may no longer read issues", async () => {
     world.items = [issue("I1")];
@@ -263,8 +268,8 @@ describe("searchQuery", () => {
   const tail = "updated:2026-12-01T00:00:00Z..2026-12-02T00:00:00Z sort:updated-asc";
 
   it("asks for what involves the account, review requests included", () => {
-    expect(searchQuery("issues", { involvement: "mine", repos: [] }, ...between)).toBe(`(involves:@me OR review-requested:@me) ${tail}`);
-    expect(searchQuery("discussions", { involvement: "mine", repos: [] }, ...between)).toBe(`involves:@me ${tail}`);
+    expect(searchQuery("issues", { involvement: "mine", repos: ["acme"] }, ...between)).toBe(`(user:acme) (involves:@me OR review-requested:@me) ${tail}`);
+    expect(searchQuery("discussions", { involvement: "mine", repos: ["acme"] }, ...between)).toBe(`user:acme involves:@me ${tail}`);
   });
 
   it("joins owners and repositories the way each search understands", () => {
