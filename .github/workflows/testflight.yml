@@ -1,0 +1,53 @@
+name: TestFlight
+
+# Builds the iOS app and uploads it to TestFlight's internal testers (docs/mobile.md).
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/mobile/**
+      - packages/brain-api/**
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - .github/workflows/testflight.yml
+  workflow_dispatch:
+
+# One run at a time, never cut off halfway: this also keeps two runs from choosing the same build number.
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  beta:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    environment: testflight
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+      MISE_NO_HOOKS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        with:
+          install_args: node pnpm
+      - run: pnpm install --frozen-lockfile --filter "@h82/brain-mobile..."
+
+      # fastlane and CocoaPods come with the runner image.
+      - name: Build and upload
+        working-directory: apps/mobile
+        env:
+          EXPO_PUBLIC_BRAIN_ORIGIN: https://${{ vars.BRAIN_HOSTNAME }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+          MATCH_GIT_URL: ${{ secrets.MATCH_GIT_URL }}
+          MATCH_GIT_BASIC_AUTHORIZATION: ${{ secrets.MATCH_GIT_BASIC_AUTHORIZATION }}
+          MATCH_PASSWORD: ${{ secrets.MATCH_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_CONTENT: ${{ secrets.ASC_KEY_CONTENT }}
+        run: fastlane beta
