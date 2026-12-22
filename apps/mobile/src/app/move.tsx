@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import { containerKindLabel } from "../core/labels";
 import { moveNote } from "../data/actions";
@@ -54,11 +55,14 @@ export default function Move() {
 
   return (
     <>
-      <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button icon={barIcons.close} onPress={() => router.back()}>
-          닫기
-        </Stack.Toolbar.Button>
-      </Stack.Toolbar>
+      {/* Android already has a back arrow on the bar. */}
+      {Platform.OS === "ios" ? (
+        <Stack.Toolbar placement="right">
+          <Stack.Toolbar.Button icon={barIcons.close} onPress={() => router.back()}>
+            닫기
+          </Stack.Toolbar.Button>
+        </Stack.Toolbar>
+      ) : null}
       {!workspaces.data || !containers.data ? (
         containers.isError || workspaces.isError ? (
           <Failed

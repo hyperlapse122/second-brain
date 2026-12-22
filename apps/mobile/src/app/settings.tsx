@@ -1,6 +1,6 @@
 import { router, Stack } from "expo-router";
 import type { ReactNode } from "react";
-import { Alert } from "react-native";
+import { Alert, Platform } from "react-native";
 import type { OutboxItem } from "../core/outbox";
 import { outboxStore } from "../data/outbox";
 import { prefsStore, setPrefs } from "../data/prefs";
@@ -71,11 +71,14 @@ export default function Settings() {
 
   return (
     <>
-      <Stack.Toolbar placement="right">
-        <Stack.Toolbar.Button icon={barIcons.close} onPress={() => router.back()}>
-          닫기
-        </Stack.Toolbar.Button>
-      </Stack.Toolbar>
+      {/* Android already has a back arrow on the bar. */}
+      {Platform.OS === "ios" ? (
+        <Stack.Toolbar placement="right">
+          <Stack.Toolbar.Button icon={barIcons.close} onPress={() => router.back()}>
+            닫기
+          </Stack.Toolbar.Button>
+        </Stack.Toolbar>
+      ) : null}
       <GroupedList sections={sections} keyExtractor={(item) => item.key} renderRow={(item) => item.render()} />
     </>
   );
