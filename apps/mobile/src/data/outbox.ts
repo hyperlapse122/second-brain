@@ -7,6 +7,7 @@ import { createSender, transition, type OutboxBody, type OutboxItem } from "../c
 import { api } from "./api";
 import { sessions } from "./session";
 import { createStore } from "./store";
+import { prefsStore } from "./prefs";
 
 export const outboxDirectory = new Directory(Paths.document, "outbox");
 
@@ -74,7 +75,8 @@ changed();
 
 async function sendItem({ key, at, workspace, source, body }: OutboxItem): Promise<void> {
   const once = { key, at };
-  const target = workspace ?? undefined;
+  // A share recorded while signed out carries no workspace: it takes the one chosen in settings.
+  const target = workspace ?? (source.endsWith("-share") ? prefsStore.get().shareWorkspace : null) ?? undefined;
   if (body.type === "text") {
     await api.capture({ content: body.content, title: body.title, url: body.url, workspace: target, source, once });
     return;
