@@ -16,6 +16,7 @@ vi.mock("../db/client.ts", () => ({ db: () => state.db }));
 vi.mock("../domain/enrich.ts", () => ({ enrichNote: async () => {} }));
 
 const { handleRest } = await import("./handler.ts");
+const { handleMcpEndpoint } = await import("../auth/mcp-endpoint.ts");
 const { handleAuth } = await import("../auth/http.ts");
 const { getAuth } = await import("../auth/auth.ts");
 const { saveGrant } = await import("../auth/grants.ts");
@@ -154,5 +155,32 @@ describe("REST with an OAuth access token from the app's sign-in", () => {
       expect(refused.status).toBe(401);
       expect(apiError.parse(refused.body).error.code).toBe("unauthorized");
     }
+  });
+});
+
+describe("/mcp with the same token", () => {
+  const listTools = (token: string) =>
+    handleMcpEndpoint(
+      new Request(`${ORIGIN}/mcp`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      }),
+      ORIGIN,
+    );
+
+  it("serves the grant's tools and answers 401 with the resource metadata once revoked", async () => {
+    const { token, clientId } = await signIn({ write: false });
+    const served = await listTools(token);
+    expect(served.status).toBe(200);
+    const body = await served.text();
+    expect(body).toContain('"recall"');
+    expect(body).not.toContain('"remember"');
+
+    await revokeConnection(ownerAccess("web"), clientId);
+
+    const refused = await listTools(token);
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get("www-authenticate")).toContain(`${ORIGIN}/.well-known/oauth-protected-resource/mcp`);
   });
 });
