@@ -382,3 +382,85 @@ describe("teams sync of one chat with more changed days than a run may read", ()
     expect(store.cursor.cut).toBeUndefined();
   });
 });
+
+describe("teams sync when Graph answers 404 partway through a chat", () => {
+  /** Cuts one kind of chat A's message reads into two pages, and answers the second page with a 404. */
+  function loseSecondPage(read: "changed" | "day") {
+    const whole = globalThis.fetch;
+    const cuts = read === "changed" ? "lastModifiedDateTime gt" : "createdDateTime lt";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = decodeURIComponent(input);
+        if (url.endsWith("&page=2")) return Response.json({ error: { code: "NotFound" } }, { status: 404 });
+        const response = await whole(input);
+        if (!url.includes("/chats/A/messages") || !url.includes(cuts)) return response;
+        const { value } = (await response.json()) as { value: GraphChatMessage[] };
+        const newest = value.toSorted((a, b) => b.createdDateTime.localeCompare(a.createdDateTime)).slice(0, 1);
+        return Response.json({ value: newest, "@odata.nextLink": `${input}&page=2` });
+      }),
+    );
+  }
+
+  const chatB: GraphChat = { id: "B", chatType: "group", lastMessagePreview: { createdDateTime: "2026-12-09T03:00:00Z" } };
+  const data = { A: dataA, B: [m("b1", "2026-12-09T03:00:00Z", "B 대화")] };
+
+  it("leaves the chat's changes for the next run, and still mirrors the other chats", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    graph([chatA, chatB], data);
+    loseSecondPage("changed");
+    const store = { cursor: {} as Record<string, unknown> };
+    const mirror = memoryMirror();
+
+    expect(await run(store, mirror)).toMatchObject({ created: 1 });
+    expect([...mirror.items.keys()]).toEqual(["teams:B:2026-12-09"]);
+    expect(store.cursor).toEqual({ since: "2026-12-07T00:00:00.000Z", chats: { B: "2026-12-09T03:00:00.000Z" } });
+    expect(error).toHaveBeenCalled();
+
+    graph([chatA, chatB], data);
+    expect(await run(store, mirror)).toMatchObject({ created: 2 });
+    expect([...mirror.items.keys()].sort()).toEqual(["teams:A:2026-12-08", "teams:A:2026-12-09", "teams:B:2026-12-09"]);
+  });
+
+  it("does not rebuild a note from half a day, and rebuilds it from the whole day next run", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    graph([chatA], data);
+    const store = { cursor: {} as Record<string, unknown> };
+    const mirror = memoryMirror();
+    await run(store, mirror);
+    const before = store.cursor;
+
+    const edited = { ...data, A: [dataA[0]!, m("2", "2026-12-09T01:00:00Z", "고친 아침", "2026-12-09T04:00:00Z"), dataA[2]!] };
+    const chats = [{ ...chatA, lastMessagePreview: { createdDateTime: "2026-12-09T04:00:00Z" } }];
+    graph(chats, edited);
+    loseSecondPage("day");
+    expect(await run(store, mirror)).toMatchObject({ updated: 0 });
+    expect(mirror.items.get("teams:A:2026-12-09")!.original).toBe("10:00 Ann: 오늘 아침\n11:00 Ann: 오늘 점심");
+    expect(store.cursor).toEqual(before);
+
+    graph(chats, edited);
+    expect(await run(store, mirror)).toMatchObject({ updated: 1 });
+    expect(mirror.items.get("teams:A:2026-12-09")!.original).toBe("10:00 Ann: 고친 아침\n11:00 Ann: 오늘 점심");
+  });
+
+  it("keeps a cut chat cut, with its mark", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    graph([chatA], data);
+    loseSecondPage("changed");
+    const cursor = { since: "2026-12-07T00:00:00.000Z", chats: { A: "2026-12-07T12:00:00.000Z" }, cut: ["A"] };
+    const store = { cursor: { ...cursor } as Record<string, unknown> };
+
+    await run(store, memoryMirror());
+    expect(store.cursor).toEqual(cursor);
+  });
+
+  it("takes a 404 on the first page as a chat that is gone, and moves on", async () => {
+    graph([chatA], data);
+    const whole = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn(async (input: string) => (input.includes("/messages?") ? Response.json({}, { status: 404 }) : whole(input))));
+    const store = { cursor: {} as Record<string, unknown> };
+
+    expect(await run(store, memoryMirror())).toMatchObject({ created: 0, removed: 0 });
+    expect(store.cursor).toEqual({ since: "2026-12-09T02:00:00.000Z", chats: {} });
+  });
+});

@@ -6,7 +6,7 @@ import { decisionModel, llmSummarizer } from "./mail/context.ts";
 import { summarizeMail } from "./mail/summary.ts";
 import type { MirrorResult } from "./mirror.ts";
 import { itemProgress } from "./progress.ts";
-import { buildTeamsNote, changedDaysByChange, chatUrl, dayTranscript, listCandidates, listChanged, listDay, noteTags, noteTitle, readTeamsCursor, triageContext, type GetPage, type GraphChat, type GraphChatMessage, type TeamsCursor } from "./teams-graph.ts";
+import { buildTeamsNote, changedDaysByChange, chatUrl, dayTranscript, IncompleteChatReadError, listCandidates, listChanged, listDay, noteTags, noteTitle, readTeamsCursor, triageContext, type FindPage, type GetPage, type GraphChat, type GraphChatMessage, type TeamsCursor } from "./teams-graph.ts";
 import { triageChat } from "./teams-triage.ts";
 import { MAX_ITEMS_PER_RUN, type SyncContext, type SyncOutcome } from "./types.ts";
 
@@ -26,8 +26,8 @@ const refusesChat = (error: unknown) => error instanceof GraphError && (error.st
 export async function syncChats({ config: rawConfig, secret, cursor: rawCursor, mirror, now, patchSecret, saveCursor }: SyncContext): Promise<SyncOutcome> {
   const config = m365ConfigSchema.parse(rawConfig);
   const client = new GraphClient(new M365Tokens({ config, secret: parseOAuthSecret(secret), patch: patchSecret, now: () => Date.now() }));
-  // A 404 on one chat's messages means that chat is gone; on the chat list it means the account cannot be reached.
-  const getPage: GetPage = async (url) => (await client.json<never>(url)) ?? {};
+  // A 404 on one chat's messages is about that chat; on the chat list it means the account cannot be reached.
+  const findPage: FindPage = (url) => client.json(url);
   const listChats: GetPage = (url) => client.list(url);
   const summarize = llmSummarizer("chat");
   const progress = itemProgress(rawCursor, saveCursor);
@@ -70,7 +70,7 @@ export async function syncChats({ config: rawConfig, secret, cursor: rawCursor, 
     let changedMessages: GraphChatMessage[] = [];
     let cutMark: string | null = null;
     try {
-      const changed = await listChanged(chat.id, mark, getPage);
+      const changed = await listChanged(chat.id, mark, findPage);
       if (changed.truncated) console.error("teams sync: a chat changed more than one run reads; its oldest changes are not mirrored", chat.id);
       const changedDays = changedDaysByChange(changed.messages);
       // The cap holds inside a chat too: a chat with more changed days than the run has left is read as far as it goes.
@@ -79,7 +79,7 @@ export async function syncChats({ config: rawConfig, secret, cursor: rawCursor, 
         days++;
         const externalId = `teams:${chat.id}:${day}`;
         const result = await progress.run({ ...cursor }, externalId, async (): Promise<MirrorResult | "removed" | null> => {
-          const messages = await listDay(chat.id, day, getPage);
+          const messages = await listDay(chat.id, day, findPage);
           // An empty answer (a 404, a lagging replica) says nothing about the day, so it must not remove the note.
           if (messages.length === 0) return null;
           const transcript = dayTranscript(messages);
@@ -129,6 +129,12 @@ export async function syncChats({ config: rawConfig, secret, cursor: rawCursor, 
       }
       changedMessages = changed.messages;
     } catch (error) {
+      if (error instanceof IncompleteChatReadError) {
+        // Its mark and the run's `since` stay put, so the next run reads the chat again from the same place.
+        console.error("teams sync: a chat was read only in part; a later run reads it again", chat.id, error.message);
+        handledAll = false;
+        continue;
+      }
       if (!refusesChat(error)) throw error;
       cut.delete(chat.id);
       console.error("teams sync: Graph refuses to read a chat; skipping it", chat.id, error instanceof Error ? error.message : error);

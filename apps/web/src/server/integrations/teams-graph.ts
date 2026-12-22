@@ -45,6 +45,13 @@ export interface Page<T> {
   "@odata.nextLink"?: string;
 }
 export type GetPage = <T>(url: string) => Promise<Page<T>>;
+/** Null when Graph answers 404. */
+export type FindPage = <T>(url: string) => Promise<Page<T> | null>;
+
+/** Graph stopped finding a chat partway through its pages, so what was read of it is not the whole. */
+export class IncompleteChatReadError extends Error {
+  override name = "IncompleteChatReadError";
+}
 
 /**
  * Where the chat walk stands. `since` is the newest last-message time every chat has been handled up to; `chats` holds
@@ -126,12 +133,20 @@ export async function listCandidates(cursor: TeamsCursor, getPage: GetPage): Pro
   return { candidates: candidates.sort((a, b) => a.previewAt - b.previewAt), complete: !url };
 }
 
+/** One page of a chat's messages. A 404 on the first page means the chat is gone, so it reads as empty; a later page's chat was there a moment ago. */
+async function messagePage(url: string, pagesRead: number, findPage: FindPage): Promise<Page<GraphChatMessage>> {
+  const page = await findPage<GraphChatMessage>(url);
+  if (page) return page;
+  if (pagesRead > 0) throw new IncompleteChatReadError(`Microsoft Graph answered 404 for page ${pagesRead + 1} of a chat's messages`);
+  return {};
+}
+
 /** Messages of a chat changed (added, edited, deleted) after `mark`, newest change first. `truncated` when the cap cut them off. */
-export async function listChanged(chatId: string, mark: string, getPage: GetPage): Promise<{ messages: GraphChatMessage[]; truncated: boolean }> {
+export async function listChanged(chatId: string, mark: string, findPage: FindPage): Promise<{ messages: GraphChatMessage[]; truncated: boolean }> {
   const messages: GraphChatMessage[] = [];
   let url: string | undefined = changedUrl(chatId, mark);
   for (let pages = 0; url && pages < MAX_PAGES; pages++) {
-    const page: Page<GraphChatMessage> = await getPage<GraphChatMessage>(url);
+    const page = await messagePage(url, pages, findPage);
     messages.push(...(page.value ?? []));
     url = page["@odata.nextLink"];
   }
@@ -161,12 +176,12 @@ export function changedDaysByChange(messages: readonly GraphChatMessage[]): Arra
 }
 
 /** Every message a chat holds for one Seoul day, newest page first. */
-export async function listDay(chatId: string, day: string, getPage: GetPage): Promise<GraphChatMessage[]> {
+export async function listDay(chatId: string, day: string, findPage: FindPage): Promise<GraphChatMessage[]> {
   const { start, end } = dayRange(day);
   const messages: GraphChatMessage[] = [];
   let url: string | undefined = dayUrl(chatId, end);
   for (let pages = 0; url && pages < MAX_PAGES; pages++) {
-    const page: Page<GraphChatMessage> = await getPage<GraphChatMessage>(url);
+    const page = await messagePage(url, pages, findPage);
     const items = page.value ?? [];
     messages.push(...items);
     // Newest first: a page that reaches back before the day has all of it.
