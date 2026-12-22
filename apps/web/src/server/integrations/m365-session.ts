@@ -18,7 +18,7 @@ export async function openM365Session(workspaceId: string): Promise<{ tokens: M3
     const config = m365ConfigSchema.parse(row.config);
     const secret = parseOAuthSecret(row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "");
     if (!secret.tokens || !config.upn) continue;
-    return { tokens: new M365Tokens({ config, secret, patch: (change) => patchIntegrationSecret(row.id, change), now: () => Date.now() }), upn: config.upn, clientId: config.clientId };
+    return { tokens: new M365Tokens({ config, secret, patch: async (change) => (await patchIntegrationSecret(row.id, change)).secret, now: () => Date.now() }), upn: config.upn, clientId: config.clientId };
   }
   return null;
 }

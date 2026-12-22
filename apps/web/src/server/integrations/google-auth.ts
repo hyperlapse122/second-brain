@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { notSignedIn, postTokenForm, readProfile, storeRefreshedTokens, type RowLoginProvider, type OAuthSecret, type TokenResponse } from "./oauth.ts";
+import { notSignedIn, postTokenForm, readProfile, storeRefreshedTokens, type LoginProvider, type OAuthSecret, type TokenResponse } from "./oauth.ts";
 import type { PatchSecret } from "./secret.ts";
 
 /** How a Google sign-in is named in what the owner reads. */
@@ -98,9 +98,8 @@ export const grantsDriveRead = (scope: string): boolean => scope.split(/\s+/).in
 const USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo";
 
 /** What a Google sign-in adds to the shared flow: the deployed OAuth client, a Drive grant the owner can untick, and the account's email. */
-export const googleLogin: RowLoginProvider = {
+export const googleLogin: LoginProvider = {
   name: GOOGLE_NAME,
-  accountKey: "email",
   scopeIfUnstated: "",
   authorizeUrl: ({ redirectUri, state, challenge, loginHint }) => buildGoogleAuthorizeUrl({ clientId: googleClient(env).clientId, redirectUri, state, challenge, ...(loginHint ? { loginHint } : {}) }),
   redeem: (_config, input) => requestToken(googleClient(env), googleCodeRedemption(input)),

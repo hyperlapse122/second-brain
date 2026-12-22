@@ -5,16 +5,16 @@ import { accountConnections, integrations, workspaces, type AccountConnection, t
 import { assertFullAccess, type Access } from "../domain/access.ts";
 import { invalid, notFound } from "../domain/errors.ts";
 import { decryptString, randomToken } from "../lib/crypto.ts";
-import { ACCOUNT_PROVIDER_NAMES, needsSignin, usesAccountLogin, type AccountProvider, type SigninProvider } from "../../shared/enums.ts";
+import { ACCOUNT_PROVIDER_NAMES, needsSignin, usesAccountLogin, type AccountProvider, type IntegrationProvider } from "../../shared/enums.ts";
 import type { LoginSite } from "../../shared/oauth-landing.ts";
-import { parseOAuthSecret, pkceChallenge, serializeOAuthSecret, type LoginProvider, type RowLoginProvider } from "./oauth.ts";
-import { finishAccountSecret, finishIntegrationSecret, isConnection, patchAccountSecret, patchIntegrationSecret } from "./secret.ts";
+import { parseOAuthSecret, pkceChallenge, serializeOAuthSecret, type LoginProvider } from "./oauth.ts";
+import { accountOf, finishAccountSecret, finishIntegrationSecret, isConnection, patchAccountSecret, patchIntegrationSecret, type RowSigninProvider } from "./secret.ts";
 
 /** Registered on each provider's OAuth app as a redirect URI, so this path must not change. */
 export const INTEGRATION_OAUTH_CALLBACK_PATH = "/api/integration-oauth/callback";
 
 /** Loaded on demand, so a sign-in pulls in only its own provider. */
-const rowLogins: Record<Exclude<SigninProvider, AccountProvider>, () => Promise<RowLoginProvider>> = {
+const rowLogins: Record<RowSigninProvider, () => Promise<LoginProvider>> = {
   m365: async () => (await import("./m365-login.ts")).m365Login,
   google: async () => (await import("./google-auth.ts")).googleLogin,
 };
@@ -24,16 +24,10 @@ const accountLogins: Record<AccountProvider, () => Promise<LoginProvider>> = {
 
 const assertManage = (access: Access) => assertFullAccess(access, "manage integrations");
 
-const loginFor = (provider: string) => {
+function assertRowSignin(provider: IntegrationProvider): asserts provider is RowSigninProvider {
   if (!needsSignin(provider)) throw invalid(`${provider} does not sign in through OAuth`);
   if (usesAccountLogin(provider)) throw invalid(`${ACCOUNT_PROVIDER_NAMES[provider]} signs in once for every workspace, under 설정 → 계정`);
-  return rowLogins[provider]();
-};
-
-const accountOf = (row: Integration, login: RowLoginProvider): string | undefined => {
-  const account = row.config[login.accountKey];
-  return typeof account === "string" && account ? account : undefined;
-};
+}
 
 /** What starting a sign-in yields: where to send the owner, and what to store before they leave. */
 async function authorize(login: LoginProvider, input: { config: Record<string, unknown>; loginHint: string | undefined; origin: string }) {
@@ -74,8 +68,9 @@ export async function startIntegrationLogin(access: Access, id: string, origin: 
   assertManage(access);
   const row = await db().select().from(integrations).where(eq(integrations.id, id)).get();
   if (!row) throw notFound(`Integration ${id}`);
-  const login = await loginFor(row.provider);
-  const { authorizationUrl, state, remember } = await authorize(login, { config: row.config, loginHint: accountOf(row, login), origin });
+  assertRowSignin(row.provider);
+  const login = await rowLogins[row.provider]();
+  const { authorizationUrl, state, remember } = await authorize(login, { config: row.config, loginHint: accountOf(row), origin });
   // One UPDATE writes the verifier (encrypted, next to any tokens already there) and the state, so the callback never finds a state without its verifier.
   await patchIntegrationSecret(row.id, remember, { oauthState: state });
   return { authorizationUrl };
@@ -130,10 +125,11 @@ async function recordFailure(name: string, error: unknown, record: (lastError: s
 async function finishRowLogin(row: Integration, code: string): Promise<{ name: string }> {
   let name: string = row.provider;
   try {
-    const login = await loginFor(row.provider);
+    assertRowSignin(row.provider);
+    const login = await rowLogins[row.provider]();
     name = login.name;
     const { account, settle } = await redeem(login, { config: row.config, secretEnc: row.secretEnc, code });
-    await finishIntegrationSecret(row.id, settle, { account, accountKey: login.accountKey });
+    await finishIntegrationSecret(row.id, settle, { account, provider: row.provider });
     return { name: row.name };
   } catch (error) {
     return recordFailure(name, error, (lastError) => db().update(integrations).set({ lastError }).where(and(eq(integrations.id, row.id), or(eq(integrations.secretEnc, row.secretEnc), eq(integrations.status, "signin")))));
