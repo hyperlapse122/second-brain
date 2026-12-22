@@ -53,8 +53,10 @@ export function transition(item: OutboxItem, event: OutboxEvent): OutboxItem | n
       return to({ kind: "failed", message: event.message, retryable }, { attempts: item.attempts + 1, refusals });
     }
     case "released":
-    case "launched":
       return kind === "sending" ? to({ kind: "queued" }) : item;
+    case "launched":
+      // Counted: a file too slow to finish before the system stops the app must not stay first in line.
+      return kind === "sending" ? to({ kind: "queued" }, { attempts: item.attempts + 1 }) : item;
     case "retry":
       return kind === "failed" ? to({ kind: "queued" }, { attempts: 0, refusals: 0 }) : item;
   }
@@ -63,10 +65,12 @@ export function transition(item: OutboxItem, event: OutboxEvent): OutboxItem | n
 /** Waiting to be sent, now or after a delay. A permanent failure waits for the owner. */
 export const isEligible = (item: OutboxItem): boolean => item.state.kind === "queued" || (item.state.kind === "failed" && item.state.retryable);
 
+/** Fewest attempts first, then oldest, so an item that never gets an answer cannot hold back the rest. */
+const inTurn = (a: OutboxItem, b: OutboxItem): number => a.attempts - b.attempts || a.at.localeCompare(b.at);
+
 export const backoffMs = (attempts: number): number => Math.min(2000 * 2 ** Math.max(attempts - 1, 0), 5 * 60_000);
 
 export interface SenderDeps {
-  /** Oldest first. */
   list(): Promise<OutboxItem[]>;
   /** Writes the state of an item that still exists. A deleted item stays deleted. */
   put(item: OutboxItem): Promise<void>;
@@ -86,7 +90,7 @@ export function createSender(deps: SenderDeps): () => Promise<void> {
     const tried = new Set<string>();
     for (;;) {
       if (!(await deps.signedIn())) return;
-      const item = (await deps.list()).find((candidate) => !tried.has(candidate.key) && isEligible(candidate));
+      const [item] = (await deps.list()).filter((candidate) => !tried.has(candidate.key) && isEligible(candidate)).sort(inTurn);
       if (!item) break;
       tried.add(item.key);
       const sending = transition(item, { type: "send" })!;
@@ -108,7 +112,7 @@ export function createSender(deps: SenderDeps): () => Promise<void> {
         const message = local ? "기기에 저장해 둔 내용을 읽지 못했어요." : refused;
         const answered = retryable && failure.status !== null && failure.status >= 500;
         await deps.put(transition(sending, { type: "failed", message, retryable, answered })!);
-        // With no answer at all, the other items would fail the same way.
+        // With no answer at all, the others would most likely fail the same way. The next pass starts with them.
         if (failure.status === null && retryable) break;
       }
     }

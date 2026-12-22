@@ -20,7 +20,7 @@ describe("transition", () => {
   });
 
   it("queues again what was being sent when the app died", () => {
-    expect(transition(item("a", { kind: "sending" }), { type: "launched" })?.state).toEqual({ kind: "queued" });
+    expect(transition(item("a", { kind: "sending" }), { type: "launched" })).toMatchObject({ state: { kind: "queued" }, attempts: 1 });
   });
 
   it("keeps a permanent failure until the owner asks for another try", () => {
@@ -88,15 +88,29 @@ describe("sender", () => {
     expect(context.store.size).toBe(0);
   });
 
-  it("stops at the first item when offline and tries again later", async () => {
+  it("tries one item at a time while offline, and again later", async () => {
     const { store, sent, scheduled, drain } = setup([item("a"), item("b")], async () => {
       throw offline();
     });
     await drain();
     expect(sent).toHaveBeenCalledTimes(1);
-    expect(store.get("a")).toMatchObject({ state: { kind: "failed", retryable: true }, attempts: 1 });
-    expect(store.get("b")?.state).toEqual({ kind: "queued" });
+    expect([...store.keys()]).toEqual(["a", "b"]);
     expect(scheduled).toEqual([2000]);
+  });
+
+  it("sends the others when the oldest item never gets an answer", async () => {
+    const { store, drain } = setup([item("huge"), item("b"), item("c")], async ({ key }) => {
+      if (key === "huge") throw offline();
+    });
+    await drain();
+    await drain();
+    expect([...store.keys()]).toEqual(["huge"]);
+  });
+
+  it("sends the oldest first among items tried equally often", async () => {
+    const { sent, drain } = setup([{ ...item("new"), at: "2026-01-02T00:00:00.000Z" }, item("old")], async () => {});
+    await drain();
+    expect(sent.mock.calls.map(([i]) => i.key)).toEqual(["old", "new"]);
   });
 
   it("goes past a refused item and keeps it for the owner", async () => {
