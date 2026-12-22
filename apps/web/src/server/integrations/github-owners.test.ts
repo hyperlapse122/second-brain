@@ -96,7 +96,7 @@ describe("listGithubOwners", () => {
     await signedIn();
     github.organizationsStatus = 500;
 
-    await expect(listGithubOwners(access)).rejects.toThrow(/GitHub answered 500/);
+    await expect(listGithubOwners(access)).rejects.toThrow(/GitHub answered 500: no$/);
   });
 
   it("knows no install address while the app is installed nowhere", async () => {

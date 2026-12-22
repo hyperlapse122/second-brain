@@ -142,7 +142,7 @@ function itemOf(node: Node): GithubItem {
   return { id, number, title, url, body, createdAt, author, repo: repository, labels: labels.map((l) => l.name), ...details, remarks: details.remarks.sort((a, b) => a.at.localeCompare(b.at)) };
 }
 
-const envelopeSchema = z.object({ data: z.unknown(), message: z.string().optional(), errors: z.array(z.object({ type: z.string().optional(), message: z.string(), path: z.array(z.union([z.string(), z.number()])).default([]) })).default([]) });
+const envelopeSchema = z.object({ data: z.unknown().optional(), message: z.string().optional(), errors: z.array(z.object({ type: z.string().optional(), message: z.string(), path: z.array(z.union([z.string(), z.number()])).default([]) })).default([]) });
 
 /** The errors that say one node is out of reach, which GitHub reports next to usable data. Any other means the answer is incomplete. */
 const NODE_ERRORS = new Set(["NOT_FOUND", "FORBIDDEN"]);
