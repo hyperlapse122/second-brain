@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { containers, dreamPairs, dreamProposals, events, links, noteVersions, notes, workspaces, type Note } from "../../db/schema.ts";
 import { D1_QUERY_LIMIT, queriesSpent, withQueryBudget } from "../../db/query-budget.ts";
@@ -559,6 +559,43 @@ describe("retag", () => {
     expect(await tags()).toEqual(["x-y", "xy", "xy"]);
   });
 
+  it("leaves a tag alone when the owner asked to revert its earlier unification while a later one was writing", async () => {
+    onTestFinished(() => void vi.useRealTimers());
+    const start = Date.now();
+    const after = (seconds: number) => vi.setSystemTime(start + seconds * 1000);
+    after(0);
+    await tagged([["x-y"], ["xy"], ["xy"]]);
+    await runDreams();
+    const earlier = await only();
+
+    after(1);
+    await db().update(notes).set({ tags: ["x-y"], version: 3 }).where(eq(notes.id, "t0"));
+    hooks.afterWrite = async () => {
+      hooks.afterWrite = undefined;
+      after(2);
+      await expect(resolveDream(owner, earlier.id, "revert")).rejects.toThrow("not unified again");
+      after(3);
+    };
+    expect((await runDreams()).applied).toBe(1);
+    expect(await tags()).toEqual(["xy", "xy", "xy"]);
+
+    after(4);
+    await db().update(notes).set({ tags: ["x-y"], version: 5 }).where(eq(notes.id, "t0"));
+    expect((await runDreams()).applied).toBe(0);
+    expect(await tags()).toEqual(["x-y", "xy", "xy"]);
+  });
+
+  it("leaves a tag alone when that later unification died while writing", async () => {
+    const minutesAgo = (minutes: number) => Date.now() - minutes * 60 * 1000;
+    await tagged([["x-y"], ["xy"], ["xy"]]);
+    await waitingRetag(["x-y"], "xy", { status: "applied", applied: { t0: 2 }, resolvedAt: minutesAgo(60), revertRequestedAt: minutesAgo(11) });
+    await waitingRetag(["x-y"], "xy", { id: "dr_later", key: "retag:x-y|xy#2", status: "applying", applied: { t0: 4 }, resolvedAt: minutesAgo(12) });
+
+    expect((await runDreams()).applied).toBe(0);
+    expect((await proposals()).map((p) => p.status)).toEqual(["applied", "applied"]);
+    expect(await tags()).toEqual(["x-y", "xy", "xy"]);
+  });
+
   it("respects a revert made while the run was on an earlier tag", async () => {
     await tagged([["x-y"], ["xy"], ["xy"]]);
     await runDreams();
@@ -648,6 +685,77 @@ describe("retag", () => {
 
     expect((await resolveDream(owner, merge.id, "apply")).status).toBe("applied");
     expect((await noteOf("n1")).tags).toEqual(["merged", "x"]);
+  });
+
+  describe("reverted while a merge of its notes waits", () => {
+    const dreamOf = async (kind: "merge" | "retag") => (await proposals()).find((p) => p.change.kind === kind)!;
+    const proposeMerge = async (mergedTags: string[]) => {
+      await addLink("n1", "n2");
+      vi.mocked(chat).mockResolvedValue({ ...duplicate, merged: { ...duplicate.merged, tags: mergedTags } });
+      expect((await runDreams()).created).toBe(1);
+    };
+    const seed = async (n1: string[], n2: string[]) => {
+      await addNote("n1", { tags: n1 });
+      await addNote("n2", { tags: n2 });
+    };
+    const addMajority = async () => {
+      for (const id of ["n3", "n4", "n5"]) await addNote(id, { tags: ["merged"] });
+    };
+
+    it("gives a merge proposed before the unification its spelling back", async () => {
+      await seed(["mer-ged"], ["b"]);
+      await proposeMerge(["mer-ged", "x"]);
+      await addMajority();
+      expect((await runDreams()).applied).toBe(1);
+
+      await resolveDream(owner, (await dreamOf("retag")).id, "revert");
+      expect((await resolveDream(owner, (await dreamOf("merge")).id, "apply")).status).toBe("applied");
+      expect((await noteOf("n1")).tags).toEqual(["mer-ged", "x"]);
+    });
+
+    it("gives a merge proposed after the unification the spelling its notes went back to", async () => {
+      await seed(["mer-ged"], ["b"]);
+      await addMajority();
+      expect((await runDreams()).applied).toBe(1);
+      await proposeMerge(["merged", "x"]);
+
+      await resolveDream(owner, (await dreamOf("retag")).id, "revert");
+      expect((await resolveDream(owner, (await dreamOf("merge")).id, "apply")).status).toBe("applied");
+      expect((await noteOf("n1")).tags).toEqual(["mer-ged", "x"]);
+    });
+
+    it("follows the notes through a revert that fails partway and its retry", async () => {
+      await seed(["mer-ged"], ["mer_ged"]);
+      await addMajority();
+      expect((await runDreams()).applied).toBe(1);
+      await proposeMerge(["merged", "x"]);
+      const { id } = await dreamOf("retag");
+      const mergedTags = async () => (await listDreams(owner, { status: "pending" })).flatMap((p) => (p.change.kind === "merge" ? p.change.tags : []));
+
+      hooks.failWrite = (noteId) => noteId === "n2";
+      await expect(resolveDream(owner, id, "revert")).rejects.toThrow("write failed");
+      hooks.failWrite = undefined;
+      expect(await mergedTags()).toEqual(["mer-ged", "merged", "x"]);
+
+      await resolveDream(owner, id, "revert");
+      expect(await mergedTags()).toEqual(["mer-ged", "mer_ged", "x"]);
+    });
+
+    it("leaves the tags of a merge of other notes alone", async () => {
+      await seed(["mer-ged"], ["b"]);
+      await addMajority();
+      expect((await runDreams()).applied).toBe(1);
+      await addNote("n6", { tags: ["mer-ged"] });
+      await addNote("n7");
+      await db()
+        .insert(dreamProposals)
+        .values({ id: "dr_other", workspaceId: "ws_1", key: "pair:n6:n7", change: { kind: "merge", keepId: "n6", absorbIds: ["n7"], title: "t", content: "c", tags: ["merged"] }, reason: "", basis: { n6: 1, n7: 1 } });
+
+      await resolveDream(owner, (await dreamOf("retag")).id, "revert");
+      expect((await noteOf("n1")).tags).toEqual(["mer-ged"]);
+      await resolveDream(owner, "dr_other", "apply");
+      expect((await noteOf("n6")).tags).toEqual(["merged"]);
+    });
   });
 
   it("still makes a waiting proposal stale when the owner edited its note before the tags were rewritten", async () => {
