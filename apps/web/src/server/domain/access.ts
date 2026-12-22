@@ -3,7 +3,7 @@ import { db } from "../db/client.ts";
 import { workspaces, type Workspace } from "../db/schema.ts";
 import { forbidden, invalid, notFound } from "./errors.ts";
 
-export type Channel = "web" | "mcp" | "api" | "system";
+export type Channel = "web" | "mcp" | "api" | "binding" | "system";
 
 export interface Access {
   readonly actor: string;
@@ -14,7 +14,7 @@ export interface Access {
   readonly canWrite: boolean;
 }
 
-const PERSONAL_WORKSPACE_ID = "ws_personal";
+export const PERSONAL_WORKSPACE_ID = "ws_personal";
 
 export function ownerAccess(channel: Channel, client = ""): Access {
   return { actor: "owner", channel, client, workspaces: "all", defaultWorkspaceId: PERSONAL_WORKSPACE_ID, canWrite: true };

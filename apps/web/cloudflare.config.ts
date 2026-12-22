@@ -50,6 +50,7 @@ export default defineConfig({
     exports: {
       MipDecryptor: exports.durableObject({ storage: "sqlite", container: mip }),
       ContainerProxy: exports.worker(),
+      ThinkAgentEntrypoint: exports.worker(),
     },
     triggers: [
       ...Object.values(CRON).map((schedule) => triggers.scheduled({ schedule })),

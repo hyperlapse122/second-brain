@@ -1,6 +1,6 @@
 # Connect your agents
 
-Every agent reaches the same memory at one URL, `https://<host>/mcp`. `<host>` is your deployment's hostname.
+MCP clients reach the same memory at one URL, `https://<host>/mcp`. `<host>` is your deployment's hostname.
 
 There are two ways to authenticate.
 
@@ -266,3 +266,28 @@ Check your Codex version's hook documentation if an event name differs.
   your consent, and revokes the agent's stored tokens. Its next MCP request fails with 401, and connecting it again
   shows the consent page. An unused connection also lapses on its own when its refresh token expires after 180 days.
 - **Tokens.** Revoke in the dashboard. A revoked token fails on its next request.
+
+## Connect think-agent through a Cloudflare service binding
+
+Deploy Second Brain first. In think-agent's Cloudflare config, add this entry to `worker.env` on the same account.
+Replace `second-brain` with the deployed Worker name if you set `BRAIN_WORKER_NAME`.
+
+```ts
+SECOND_BRAIN: bindings.worker({
+  worker: "second-brain",
+  exportName: "ThinkAgentEntrypoint",
+}),
+```
+
+Redeploy think-agent. The binding grants read and write access to every workspace, including future ones.
+Writes default to `personal`. History records the actor as `binding:think-agent`. Only give this binding to
+a Worker you trust with all notes. Management tools are unavailable even if called by name.
+
+```ts
+const { instructions, tools } = await env.SECOND_BRAIN.catalog();
+const result = await env.SECOND_BRAIN.call("recall", { query: "project decisions" });
+if (result.isError) throw new Error(result.text);
+```
+
+Each tool has a name, description and JSON input schema (`inputSchema`). Second Brain validates inputs on
+every call. The binding needs no token. Public MCP and REST clients still need authentication.
