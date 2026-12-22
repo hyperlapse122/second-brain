@@ -115,7 +115,9 @@ describe("REST with an OAuth access token from the app's sign-in", () => {
   it("is read-only when the grant or the token's scope is", async () => {
     for (const signedIn of [await signIn({ write: false }), await signIn({ scope: "memory:read offline_access" })]) {
       expect(workspaceList.parse((await call(signedIn.token, "/workspaces")).body).canWrite).toBe(false);
-      const writes = [capture(signedIn.token, { content: "no" })];
+      const upload = new FormData();
+      upload.append("file", new File(["no"], "no.txt", { type: "text/plain" }));
+      const writes = [capture(signedIn.token, { content: "no" }), call(signedIn.token, "/capture/file", { method: "POST", body: upload })];
       for (const action of ["resolve", "accept-suggestion", "move", "trash", "restore"]) {
         writes.push(call(signedIn.token, `/notes/n_kept/${action}`, { method: "POST", body: JSON.stringify({ action: "done", container: null }) }));
       }

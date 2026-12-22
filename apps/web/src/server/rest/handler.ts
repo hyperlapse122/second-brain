@@ -1,19 +1,23 @@
-import { captureOnce, moveRequest, resolveRequest, type CaptureOnce } from "@h82/brain-api";
+import { captureOnce, fileCaptureMeta, MAX_CAPTURE_FILE_BYTES, moveRequest, resolveRequest, type CaptureOnce, type FileCaptureMeta } from "@h82/brain-api";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { NOTE_KINDS, NOTE_STATUSES } from "../db/schema.ts";
 import { listAccessibleWorkspaces, type Access } from "../domain/access.ts";
 import { brief } from "../domain/brief.ts";
 import { requireIsoDate } from "../domain/dates.ts";
+import { captureFile } from "../domain/file-capture.ts";
 import { DomainError, httpStatus, invalid, tooLarge } from "../domain/errors.ts";
 import type { Note } from "../db/schema.ts";
 import { acceptSuggestion, captureNoteOnce, getNoteDetail, moveNote, pageNotes, restoreNote, transitionNote, trashNote } from "../domain/notes.ts";
 import { listContainers } from "../domain/organize.ts";
 import { recall } from "../domain/recall.ts";
 import { resolveToken, TOKEN_PREFIX } from "../domain/tokens.ts";
+import { readCapped } from "../lib/read-capped.ts";
 import { briefView, iso, noteDetailView, noteRowViews, recallHitViews } from "../views.ts";
 
 const MAX_BODY_BYTES = 512 * 1024;
+/** The file and, beside it, as much text as a JSON capture may hold. */
+const MAX_UPLOAD_BYTES = MAX_CAPTURE_FILE_BYTES + MAX_BODY_BYTES;
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -105,14 +109,36 @@ interface Call {
 
 type Route = [method: "GET" | "POST", path: RegExp, handle: (call: Call) => Promise<Response>];
 
-async function readJson(request: Request): Promise<unknown> {
-  const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) throw tooLarge("Body is too large");
+function parseJson(text: string, what: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    throw invalid("Body must be JSON");
+    throw invalid(`${what} must be JSON`);
   }
+}
+
+async function readJson(request: Request): Promise<unknown> {
+  const text = await request.text();
+  if (text.length > MAX_BODY_BYTES) throw tooLarge("Body is too large");
+  return parseJson(text, "Body");
+}
+
+async function readUpload(request: Request): Promise<{ file: File; meta: FileCaptureMeta }> {
+  const bytes = await readCapped(new Response(request.body, { headers: request.headers }), MAX_UPLOAD_BYTES);
+  if (!bytes) throw tooLarge("Body is too large");
+  let form: FormData;
+  try {
+    form = await new Response(bytes, { headers: { "Content-Type": request.headers.get("content-type") ?? "" } }).formData();
+  } catch {
+    throw invalid("Body must be multipart/form-data");
+  }
+  const files = form.getAll("file") as Array<File | string>;
+  const [file] = files;
+  if (files.length !== 1 || !(file instanceof File)) throw invalid("Send one file as the 'file' part");
+  if (file.size > MAX_CAPTURE_FILE_BYTES) throw tooLarge(`The file is larger than ${MAX_CAPTURE_FILE_BYTES} bytes`);
+  const meta = form.get("meta") ?? "{}";
+  if (typeof meta !== "string") throw invalid("Send 'meta' as a text part");
+  return { file, meta: fileCaptureMeta.parse(parseJson(meta, "meta")) };
 }
 
 // "web" marks a dashboard capture, which ingest trusts with the owner's MCP servers; a token cannot claim it.
@@ -136,6 +162,13 @@ async function captureText({ request, access }: Call): Promise<Response> {
     externalUrl: body.url ?? null,
   };
   return captured(await captureNoteOnce(access, input, captureKey(body.once)));
+}
+
+async function captureUpload({ request, access }: Call): Promise<Response> {
+  const { file, meta } = await readUpload(request);
+  const upload = { name: file.name, mimeType: file.type, bytes: new Uint8Array(await file.arrayBuffer()) };
+  const input = { content: meta.content, title: meta.title, workspace: meta.workspace, source: clientSource(meta.source) };
+  return captured(await captureFile(access, upload, input, captureKey(meta.once), env.AI));
 }
 
 async function listWorkspaces({ access }: Call): Promise<Response> {
@@ -211,6 +244,7 @@ async function changeNote({ request, access, args }: Call): Promise<Response> {
 
 const ROUTES: Route[] = [
   ["POST", /^\/capture$/, captureText],
+  ["POST", /^\/capture\/file$/, captureUpload],
   ["GET", /^\/workspaces$/, listWorkspaces],
   ["GET", /^\/containers$/, listActiveContainers],
   ["GET", /^\/brief$/, showBrief],

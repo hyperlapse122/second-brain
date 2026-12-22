@@ -1,12 +1,12 @@
-import { apiError, briefResult, captureResult, containerList, noteDetail, notePage, noteRow, recallResult, workspaceList } from "@h82/brain-api";
+import { apiError, briefResult, captureResult, containerList, MAX_CAPTURE_FILE_BYTES, noteDetail, notePage, noteRow, recallResult, workspaceList } from "@h82/brain-api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
 import { containers, notes, workspaces } from "../db/schema.ts";
 import { testDb } from "../db/test-sqlite.ts";
 
-const state = vi.hoisted(() => ({ db: undefined as unknown }));
+const state = vi.hoisted(() => ({ db: undefined as unknown, toMarkdown: vi.fn() }));
 vi.mock("cloudflare:workers", () => ({
-  env: { APP_ORIGIN: "https://brain.example", AI: { run: async () => Promise.reject(new Error("no model in tests")) } },
+  env: { APP_ORIGIN: "https://brain.example", AI: { run: async () => Promise.reject(new Error("no model in tests")), toMarkdown: state.toMarkdown } },
   waitUntil: () => undefined,
 }));
 vi.mock("../db/client.ts", () => ({ db: () => state.db }));
@@ -26,7 +26,11 @@ let token: string;
 /** A token that only reaches Work. */
 let workToken: string;
 
+const converted = (markdown: string) => async (files: Array<{ name: string }>) => files.map((f) => ({ name: f.name, format: "markdown", data: markdown }));
+const conversionError = async (files: Array<{ name: string }>) => files.map((f) => ({ name: f.name, format: "error", error: "boom" }));
+
 beforeEach(async () => {
+  state.toMarkdown.mockReset().mockImplementation(converted("# Converted"));
   db = testDb().db;
   state.db = db;
   await db.insert(workspaces).values({ id: "ws_work", slug: "work", name: "Work" });
@@ -299,5 +303,102 @@ describe("POST /capture with once", () => {
 
     expect([first.status, second.status]).toEqual([201, 201]);
     expect((await allNotes()).map((n) => n.source).sort()).toEqual(["api", "mobile"]);
+  });
+});
+
+const file = (content: string | Uint8Array<ArrayBuffer> = "hello", name = "memo.txt", type = "text/plain") => new File([content], name, { type });
+
+function upload(meta: object | undefined, files: File[] = [file()], as?: string) {
+  const form = new FormData();
+  if (meta) form.append("meta", JSON.stringify(meta));
+  for (const f of files) form.append("file", f);
+  return call("/capture/file", { method: "POST", body: form, ...(as ? { as } : {}) });
+}
+
+async function uploaded(meta: object | undefined, files?: File[], as?: string) {
+  const { status, body } = await upload(meta, files, as);
+  expect(status, JSON.stringify(body)).toBeLessThan(300);
+  return { status, id: captureResult.parse(body).id };
+}
+
+const stored = async (id: string) => (await read(noteDetail, `/notes/${id}`)).note;
+const pdf = () => file("%PDF-1.7", "lease.pdf", "application/pdf");
+
+describe("POST /capture/file", () => {
+  const once = { key: KEY, at: "2026-01-02T03:04:05.000Z" };
+
+  it("saves the user's words, the file name, and the file's text", async () => {
+    const { status, id } = await uploaded({ content: "from the meeting", title: "Memo", workspace: "work", source: "mobile" });
+
+    expect(status).toBe(201);
+    expect(await stored(id)).toMatchObject({ title: "Memo", workspace: "work", container: null, source: "mobile", content: "from the meeting\n\nmemo.txt\n\nhello" });
+  });
+
+  it("saves what a document converts to, with no meta at all", async () => {
+    const { id } = await uploaded(undefined, [pdf()]);
+
+    expect(await stored(id)).toMatchObject({ source: "api", workspace: "personal", content: "lease.pdf\n\n# Converted" });
+  });
+
+  it("cuts long text to what a note holds and says so", async () => {
+    const { id } = await uploaded(undefined, [file("가".repeat(150_000))]);
+
+    const { content } = await stored(id);
+    expect(content).toHaveLength(100_000);
+    expect(content.endsWith("[너무 길어서 뒷부분은 저장하지 않았어요]")).toBe(true);
+  });
+
+  it("refuses a type it cannot read for good, and a failed conversion for now", async () => {
+    await refused(upload({ once }, [file("PK", "photos.zip", "application/zip")]), 415, "unsupported");
+    state.toMarkdown.mockImplementation(conversionError);
+    await refused(upload({ once }, [pdf()]), 503, "unavailable");
+    expect(await allNotes()).toEqual([]);
+
+    state.toMarkdown.mockImplementation(converted("text at last"));
+    expect((await uploaded({ once }, [pdf()])).status).toBe(201);
+  });
+
+  it("answers a repeat from the note it made, without converting again", async () => {
+    const { id } = await uploaded({ once }, [pdf()]);
+    state.toMarkdown.mockClear().mockImplementation(conversionError);
+
+    expect(await uploaded({ once }, [pdf()])).toEqual({ status: 200, id });
+    expect(state.toMarkdown).not.toHaveBeenCalled();
+    expect(await allNotes()).toHaveLength(1);
+  });
+
+  it("makes one note when the background upload and the retry arrive together", async () => {
+    const [a, b] = await Promise.all([uploaded({ once }, [pdf()]), uploaded({ once }, [pdf()])]);
+
+    expect([a.status, b.status].sort()).toEqual([200, 201]);
+    expect(a.id).toBe(b.id);
+    expect(await allNotes()).toHaveLength(1);
+    expect(await events(a.id)).toEqual(["created"]);
+  });
+
+  it("finds the same note when the retry uses a newer token, and writes nothing for a dead one", async () => {
+    const { id } = await uploaded({ once });
+    const renewed = (await createToken(owner, { name: "phone again", workspaces: null })).plaintext;
+
+    await refused(upload({ once: { ...once, key: crypto.randomUUID() } }, [file()], "sb_expired"), 401, "unauthorized");
+    expect(await uploaded({ once }, [file()], renewed)).toEqual({ status: 200, id });
+    expect(await allNotes()).toHaveLength(1);
+  });
+
+  it("refuses a file or a body over the size limit", async () => {
+    const big = (bytes: number) => file(new Uint8Array(bytes).fill(97), "big.txt");
+    await refused(upload(undefined, [big(MAX_CAPTURE_FILE_BYTES + 1)]), 413, "too_large");
+    await refused(upload(undefined, [big(MAX_CAPTURE_FILE_BYTES + 1_000_000)]), 413, "too_large");
+    await refused(call("/capture/file", { method: "POST", body: "x", headers: { "Content-Type": "multipart/form-data; boundary=b", "Content-Length": "999999999" } }), 413, "too_large");
+    expect(await allNotes()).toEqual([]);
+    expect((await uploaded(undefined, [big(MAX_CAPTURE_FILE_BYTES)])).status).toBe(201);
+  });
+
+  it("refuses anything but one file beside a meta object", async () => {
+    await refused(upload({}, []), 400, "invalid");
+    await refused(upload({}, [file(), file()]), 400, "invalid");
+    await refused(upload({ once: { key: "not-a-uuid", at: once.at } }), 400, "invalid");
+    await refused(call("/capture/file", { method: "POST", body: JSON.stringify({ content: "x" }) }), 400, "invalid");
+    expect(await allNotes()).toEqual([]);
   });
 });

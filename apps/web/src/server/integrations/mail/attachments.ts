@@ -6,6 +6,11 @@ export type AttachmentOutcome =
   | { name: string; kind: "text"; markdown: string; mip?: "decrypted" }
   | { name: string; kind: "skipped"; note: string };
 
+/** `unsupported` fails the same way every time; `failed` is a conversion that may work when tried again. */
+export type FileOutcome =
+  | Extract<AttachmentOutcome, { kind: "text" }>
+  | (Extract<AttachmentOutcome, { kind: "skipped" }> & { reason: "unsupported" | "failed" });
+
 export interface AttachmentInput {
   name: string;
   mimeType: string;
@@ -108,13 +113,13 @@ async function convertAll(files: ReadonlyArray<{ name: string; mimeType: string;
  * Reads one file whose bytes a source already holds: plain text as it is, a document through `toMarkdown`. It does no
  * MIP decryption and applies no size or count cap, so the caller caps the bytes first. This never throws.
  */
-export async function readOneFile(file: Pick<AttachmentInput, "name" | "mimeType" | "bytes">, converter: MarkdownConverter | undefined): Promise<AttachmentOutcome> {
+export async function readOneFile(file: Pick<AttachmentInput, "name" | "mimeType" | "bytes">, converter: MarkdownConverter | undefined): Promise<FileOutcome> {
   const { name } = file;
   const route = routeAttachment(name, file.mimeType);
-  if (route.via === "none") return { name, kind: "skipped", note: UNSUPPORTED };
+  if (route.via === "none") return { name, kind: "skipped", note: UNSUPPORTED, reason: "unsupported" };
   if (route.via === "text") return { name, kind: "text", markdown: new TextDecoder().decode(file.bytes) };
   const [result] = await convertAll([{ name, mimeType: route.mimeType, bytes: file.bytes }], converter);
-  return result && "markdown" in result ? { name, kind: "text", markdown: result.markdown } : { name, kind: "skipped", note: result?.note ?? UNSUPPORTED };
+  return result && "markdown" in result ? { name, kind: "text", markdown: result.markdown } : { name, kind: "skipped", note: result?.note ?? UNSUPPORTED, reason: "failed" };
 }
 
 /**
