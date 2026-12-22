@@ -1,0 +1,150 @@
+# Signs the iOS app and uploads it to TestFlight (docs/mobile.md). This repository is public, so every Apple and match
+# identifier comes from the environment. match also reads MATCH_PASSWORD and MATCH_GIT_BASIC_AUTHORIZATION itself.
+require "securerandom"
+require "shellwords"
+require "tmpdir"
+
+opt_out_usage
+skip_docs
+default_platform(:ios)
+
+# What only match and App Store Connect need. MATCH_GIT_BASIC_AUTHORIZATION joins them in CI.
+CREDENTIALS = %w[MATCH_GIT_URL MATCH_PASSWORD ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_CONTENT].freeze
+INPUTS = %w[APPLE_TEAM_ID IOS_BUNDLE_ID] + CREDENTIALS
+
+def require_env(*names)
+  missing = names.select { |name| ENV.fetch(name, "").empty? }
+  UI.user_error!("Missing or empty environment variables: #{missing.join(', ')}") unless missing.empty?
+end
+
+# The app, then its share extension.
+def app_identifiers
+  id = ENV.fetch("IOS_BUNDLE_ID")
+  [id, "#{id}.share"]
+end
+
+def api_key
+  app_store_connect_api_key(
+    key_id: ENV.fetch("ASC_KEY_ID"),
+    issuer_id: ENV.fetch("ASC_ISSUER_ID"),
+    key_content: ENV.fetch("ASC_KEY_CONTENT"),
+    is_key_content_base64: true
+  )
+end
+
+def appstore_signing(**options)
+  match(
+    type: "appstore",
+    git_url: ENV.fetch("MATCH_GIT_URL"),
+    git_branch: "main",
+    team_id: ENV.fetch("APPLE_TEAM_ID"),
+    app_identifier: app_identifiers,
+    # A writable match would replace the shared repository's README with its own.
+    skip_docs: true,
+    **options
+  )
+end
+
+# The logs of a public repository are public, and Actions masks only a secret's exact value. match prints the
+# certificate owner's name, which no secret holds: its output is dropped, and the name is masked in what follows.
+# An error match raises is still printed.
+def quietly
+  output = $stdout.dup
+  $stdout.reopen(File::NULL)
+  yield
+ensure
+  $stdout.reopen(output)
+end
+
+# Not `puts`: fastlane's own puts a timestamp first, and Actions then prints the line instead of obeying it.
+def mask(value)
+  $stdout.puts("::add-mask::#{value}")
+end
+
+def mask_certificate_owner
+  variable = Match::Utils.environment_variable_name_certificate_name(app_identifier: app_identifiers.first, type: :appstore)
+  # "Apple Distribution: Owner (TEAMID)", where match writes every non-ASCII byte as \xHH.
+  certificate = ENV.fetch(variable).b.gsub(/\\x(\h\h)/) { $1.hex.chr }.force_encoding("UTF-8")
+  owner = certificate[/: (.+) \([^()]*\)\z/, 1] || certificate
+  # xcodebuild also prints it shell-escaped, leaving non-ASCII characters as they are.
+  [owner, owner.shellescape.gsub(/\\(?=[^\x00-\x7F])/, "")].uniq.each { |value| mask(value) }
+end
+
+# `profiles` maps a bundle id to the name of its profile. Pods keep their own settings.
+def use_manual_signing(project, profiles)
+  targets = [File.basename(project, ".xcodeproj"), "ShareExtension"]
+  targets.zip(app_identifiers).each do |target, id|
+    update_code_signing_settings(
+      path: project,
+      targets: [target],
+      build_configurations: ["Release"],
+      use_automatic_signing: false,
+      team_id: ENV.fetch("APPLE_TEAM_ID"),
+      code_sign_identity: "Apple Distribution",
+      profile_name: profiles.fetch(id)
+    )
+  end
+end
+
+platform :ios do
+  desc "CI: generate the ios project, build it, and upload it to TestFlight's internal testers"
+  lane :beta do
+    require_env(*INPUTS, "MATCH_GIT_BASIC_AUTHORIZATION")
+    # 0: the keychain never locks itself, however long the build takes.
+    setup_ci(timeout: 0)
+    key = api_key
+    id = app_identifiers.first
+
+    # One past the last upload of any version. Expo writes it into Info.plist, so it is set before prebuild.
+    ENV["IOS_BUILD_NUMBER"] = (latest_testflight_build_number(api_key: key, app_identifier: id, initial_build_number: 0).to_i + 1).to_s
+    # The upload prints the app's Apple ID.
+    mask(Spaceship::ConnectAPI::App.find(id).id)
+
+    quietly { appstore_signing(readonly: true) }
+    mask_certificate_owner
+    # Nothing below needs these: keep them from pod install, the build, and every script those run.
+    [*CREDENTIALS, "MATCH_GIT_BASIC_AUTHORIZATION", *ENV.keys.grep(/\Asigh_/)].each { |name| ENV.delete(name) }
+
+    app = File.expand_path("..", __dir__)
+    ios = File.join(app, "ios")
+    sh("cd #{app.shellescape} && pnpm exec expo prebuild --platform ios --clean --no-install")
+    sh("cd #{ios.shellescape} && pod install")
+
+    project = Dir[File.join(ios, "*.xcodeproj")].first
+    scheme = File.basename(project, ".xcodeproj")
+    use_manual_signing(project, lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING])
+
+    build_app(
+      workspace: File.join(ios, "#{scheme}.xcworkspace"),
+      scheme: scheme,
+      configuration: "Release",
+      export_method: "app-store",
+      # Xcode would otherwise be free to choose another build number.
+      export_options: { manageAppVersionAndBuildNumber: false },
+      # Errors only: the rest names the certificate.
+      xcodebuild_formatter: "xcbeautify --quieter",
+      output_directory: File.join(ios, "build"),
+      archive_path: File.join(ios, "build", "#{scheme}.xcarchive")
+    )
+    upload_to_testflight(api_key: key, app_identifier: id, distribute_external: false)
+  end
+
+  desc "Your Mac: create or renew the App Store profiles in the match repository, with its distribution certificate"
+  lane :certificates do
+    require_env(*INPUTS)
+    # A keychain of its own, outside the search list, so the user's keychains are left alone.
+    Dir.mktmpdir do |directory|
+      keychain = File.join(directory, "certificates.keychain-db")
+      password = SecureRandom.hex(16)
+      create_keychain(path: keychain, password: password, unlock: true, add_to_search_list: false, default_keychain: false)
+      begin
+        # fastlane 2.241 looks for a new certificate in CER_KEYCHAIN_PATH, and sigh would check it against the search list.
+        ENV["CER_KEYCHAIN_PATH"] = keychain
+        ENV["SIGH_SKIP_CERTIFICATE_VERIFICATION"] = "true"
+        appstore_signing(readonly: false, api_key: api_key, keychain_name: keychain, keychain_password: password)
+      ensure
+        delete_keychain(keychain_path: keychain)
+      end
+    end
+  end
+end
