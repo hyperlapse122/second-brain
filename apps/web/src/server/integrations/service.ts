@@ -14,7 +14,7 @@ import { openAccountSession, type AccountSession } from "./accounts.ts";
 import { dueIntegrations } from "./due.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
-import { isSameAccount, patchIntegrationSecret } from "./secret.ts";
+import { isSameAccount, patchIntegrationSecret, sameLogin } from "./secret.ts";
 import { settingsWrites, splitConfig, type SettingsPatches, type SettingsViews } from "./settings-table.ts";
 import type { MailSource, SourceContext } from "./types.ts";
 import { needsSignin, usesAccountLogin } from "../../shared/enums.ts";
@@ -145,19 +145,20 @@ type Reach = SourceContext & Pick<AccountSession, "signinLost">;
 async function sourceContext(row: Integration): Promise<Reach> {
   if (usesAccountLogin(row.provider)) return { ...(await openAccountSession(row.provider)), integration: row, config: row.config };
   let held = row.secretEnc;
+  const generation = row.config.loginGeneration ?? null;
   return {
     integration: row,
     secret: row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "",
     config: row.config,
     async patchSecret(change) {
-      const patched = await patchIntegrationSecret(row.id, change);
+      const patched = await patchIntegrationSecret(row.id, change, {}, typeof generation === "string" ? generation : null);
       held = patched.secretEnc;
       return patched.secret;
     },
     signinLost: (lastError) =>
       db()
         .update(integrations)
-        .set({ status: row.status === "paused" ? "paused" : "signin", lastError })
+        .set({ status: sql`CASE WHEN ${integrations.status} = 'paused' THEN 'paused' ELSE 'signin' END`, lastError })
         .where(and(eq(integrations.id, row.id), eq(integrations.secretEnc, held))),
   };
 }
@@ -190,7 +191,7 @@ async function runSync(id: string): Promise<SyncSummary & { error?: string }> {
     });
     await db()
       .update(integrations)
-      .set({ cursor: outcome.cursor, status: row.status === "paused" ? "paused" : "active", lastSyncedAt: now, lastError: null })
+      .set({ cursor: outcome.cursor, status: sql`CASE WHEN ${integrations.status} = 'paused' THEN 'paused' ELSE 'active' END`, lastSyncedAt: now, lastError: null })
       .where(isSameAccount(row));
     return { created: outcome.created, updated: outcome.updated, removed: outcome.removed };
   } catch (error) {
@@ -203,8 +204,8 @@ async function runSync(id: string): Promise<SyncSummary & { error?: string }> {
     if (!signedOut || usesAccountLogin(row.provider)) {
       await db()
         .update(integrations)
-        .set({ status: row.status === "paused" ? "paused" : "error", lastError: message })
-        .where(isSameAccount(row));
+        .set({ status: sql`CASE WHEN ${integrations.status} = 'paused' THEN 'paused' ELSE 'error' END`, lastError: message })
+        .where(and(isSameAccount(row), sameLogin(typeof row.config.loginGeneration === "string" ? row.config.loginGeneration : null)));
     }
     return { created: 0, updated: 0, removed: 0, error: message };
   }

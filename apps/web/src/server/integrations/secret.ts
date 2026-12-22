@@ -62,30 +62,34 @@ async function swapSecret(cell: SecretCell, change: (current: string) => string 
   throw new Error("Another run kept changing this login; try again");
 }
 
-const integrationCell = (id: string, also: SQLiteUpdateSetSource<typeof integrations>): SecretCell => ({
+export const sameLogin = (generation: string | null | undefined) =>
+  generation === undefined ? undefined : sql`coalesce(json_extract(${integrations.config}, '$.loginGeneration'), '') = ${generation ?? ""}`;
+
+const integrationCell = (id: string, also: SQLiteUpdateSetSource<typeof integrations>, generation?: string | null): SecretCell => ({
   async read() {
-    const row = await db().select({ secretEnc: integrations.secretEnc }).from(integrations).where(eq(integrations.id, id)).get();
-    if (!row) throw new Error("This integration was deleted");
+    const row = await db().select({ secretEnc: integrations.secretEnc }).from(integrations).where(and(eq(integrations.id, id), sameLogin(generation))).get();
+    if (!row) throw new Error("This integration was deleted or its login changed");
     return row.secretEnc;
   },
   async replace(expected, secretEnc) {
-    const match = and(eq(integrations.id, id), eq(integrations.secretEnc, expected));
+    const match = and(eq(integrations.id, id), eq(integrations.secretEnc, expected), sameLogin(generation));
     return Boolean(await db().update(integrations).set({ secretEnc, ...also }).where(match).returning({ id: integrations.id }).get());
   },
 });
 
-export async function patchIntegrationSecret(id: string, change: (current: string) => string | Promise<string>, also: Also = {}): Promise<PatchedSecret> {
-  return swapSecret(integrationCell(id, also), change, Object.keys(also).length > 0);
+export async function patchIntegrationSecret(id: string, change: (current: string) => string | Promise<string>, also: Also = {}, generation?: string | null): Promise<PatchedSecret> {
+  return swapSecret(integrationCell(id, also, generation), change, Object.keys(also).length > 0);
 }
 
 /** Writes the tokens of a finished sign-in, with the account they belong to. SQL works out the other columns, because the row may have changed since it was read. */
 export async function finishIntegrationSecret(id: string, change: (current: string) => string, { account, provider }: { account: string; provider: RowSigninProvider }): Promise<void> {
   const path = `$.${ACCOUNT_KEYS[provider]}`;
+  const generation = crypto.randomUUID();
   const also: SQLiteUpdateSetSource<typeof integrations> = {
     // A paused row stays paused: signing in again is not the owner asking to resume.
     status: sql`CASE WHEN ${integrations.status} = 'paused' THEN 'paused' ELSE 'active' END`,
     lastError: null,
-    config: sql`json_set(${integrations.config}, ${path}, ${account}, '$.label', ${account})`,
+    config: sql`json_set(${integrations.config}, ${path}, ${account}, '$.label', ${account}, '$.loginGeneration', ${generation})`,
     // Another account has another inbox, chats, and files, so the old positions mean nothing.
     cursor: sql`CASE WHEN coalesce(json_extract(${integrations.config}, ${path}), '') IN ('', ${account}) THEN ${integrations.cursor} ELSE '{}' END`,
   };
