@@ -370,7 +370,8 @@ Building a Second Brain method:
       mail is still captured.
   - **Inbound email.** Cloudflare Email Routing delivers mail to the Worker's `email()` handler.
 
-  Agents, shortcuts, and bookmarklets capture through the REST API. `integrations/` ships agent session hooks: they
+  Apps, agents, shortcuts, and bookmarklets capture through the REST API. A capture that names a `once.key` gets a note
+  id derived from the key, so sending it again finds the first note instead of making a second. `integrations/` ships agent session hooks: they
   recall at session start and capture at session end.
 - **Ingest tools.** Enrichment and Ask share one toolkit (`server/tools/toolkit.ts`):
   - **`fetch_page`.** Opens a page through Cloudflare Browser Run (`env.BROWSER.quickAction("markdown")`, no API
@@ -421,7 +422,7 @@ One Worker serves everything. It is built with TanStack Start and `@cloudflare/v
 | `/api/integration-oauth/callback` | The owner's Microsoft 365, Google, or GitHub sign-in (an integration's or the account's): the redirect target (owner session required, single-use `oauth_state`). Registered on the Entra app as a public-client redirect URI, on the Google sync client, and on the GitHub App. |
 | `/api/mcp-oauth/callback`, `/api/mcp-oauth/client-metadata` | The owner's OAuth login to a remote MCP server: the redirect target (owner session required) and the public CIMD JSON. |
 | `/api/auth/*`, `/.well-known/oauth-*` | better-auth: owner sign-in with a password or a passkey, and the OAuth 2.1 provider of `@better-auth/mcp` with Dynamic Client Registration, PKCE, refresh tokens, and Client ID Metadata Documents. The `/consent` page chooses which workspaces a client may access and whether it is read-only. |
-| `/api/v1/*` | REST for CLI tools, shortcuts, and bookmarklets. It takes a bearer personal access token. |
+| `/api/v1/*` | REST for apps, CLI tools, shortcuts, and bookmarklets. It takes a bearer OAuth access token issued for `/mcp`, with the grant's workspaces and write permission, or a personal access token. |
 | everything else | TanStack Start: SSR dashboard and server functions. The better-auth session cookie authenticates them. |
 | `scheduled` | Every 15 minutes: enrichment retries, integration sync, reminders. Daily: maintenance. Sunday: Weekly Review. |
 | `email` | Inbound email capture, when `BRAIN_INBOUND_EMAIL` is set. |
@@ -500,7 +501,7 @@ ask_messages(thread_id → ask_threads ON DELETE cascade, seq, message JSON) PK(
 ```ts
 /** Who is calling and what they may touch. Parsed once at the boundary and trusted everywhere after. */
 interface Access {
-  readonly actor: string            // "owner", "mcp:<client>", "token:<name>"
+  readonly actor: string            // "owner", "mcp:<client>", "api:<client>", "token:<name>"
   readonly channel: "web" | "mcp" | "api" | "system"
   readonly client: string           // label recorded on writes, such as "claude-code"
   readonly workspaces: ReadonlySet<string> | "all"

@@ -7,3 +7,18 @@ allowBuilds:
   workerd: true
 overrides:
   '@esbuild-kit/core-utils>esbuild': ^0.25.0
+permissions:
+  '@tanstack/ai':
+    skills: true
+  '@tanstack/ai-mcp':
+    skills: true
+  '@tanstack/ai-persistence':
+    skills: true
+  '@tanstack/markdown':
+    skills: true
+  '@tanstack/react-router':
+    skills: true
+  '@tanstack/react-start':
+    skills: true
+  '@tanstack/react-table':
+    skills: true

@@ -21,6 +21,7 @@
     "@better-auth/passkey": "1.7.30",
     "@cfworker/json-schema": "^4.1.8",
     "@cloudflare/containers": "^0.3.7",
+    "@h82/brain-api": "workspace:*",
     "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/server": "2.4.0",
     "@shadcn/react": "^0.3.1",

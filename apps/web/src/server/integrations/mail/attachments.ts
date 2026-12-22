@@ -6,6 +6,11 @@ export type AttachmentOutcome =
   | { name: string; kind: "text"; markdown: string; mip?: "decrypted" }
   | { name: string; kind: "skipped"; note: string };
 
+/** `unsupported` is a file that fails the same way every time; `failed` is a converter that did not answer. */
+export type FileOutcome =
+  | Extract<AttachmentOutcome, { kind: "text" }>
+  | (Extract<AttachmentOutcome, { kind: "skipped" }> & { reason: "unsupported" | "failed" });
+
 export interface AttachmentInput {
   name: string;
   mimeType: string;
@@ -50,7 +55,7 @@ const CONVERTIBLE: Record<string, string> = {
   numbers: "application/vnd.apple.numbers",
 };
 
-/** Read as UTF-8 as they are. */
+/** Read as they are. */
 const PLAIN_TEXT = new Set(["txt", "text", "md", "markdown", "log", "json", "ics", "yaml", "yml", "tsv"]);
 
 const extensionOf = (name: string) => name.slice(name.lastIndexOf(".") + 1).toLowerCase();
@@ -86,35 +91,52 @@ async function decryptFile(file: AttachmentInput, resolveMip: MipResolver): Prom
   }
 }
 
-type Converted = { markdown: string } | { note: string };
+type Converted = { markdown: string } | { note: string; reason: "unsupported" | "failed" };
+
+/** Workers AI timeouts, aborts, and quota or capacity limits. `toMarkdown` reports them per file, like a broken file. */
+const TEMPORARY = /\b(3007|3008|3036|3040)\b|try again/i;
 
 /** Runs documents through `toMarkdown` in one batch; a batch that fails fails every file in it, and this never throws. */
 async function convertAll(files: ReadonlyArray<{ name: string; mimeType: string; bytes: Uint8Array<ArrayBuffer> }>, converter: MarkdownConverter | undefined): Promise<Converted[]> {
   if (files.length === 0) return [];
-  if (!converter) return files.map(() => ({ note: "건너뜀 (변환할 수 없음)" }));
+  if (!converter) return files.map(() => ({ note: "건너뜀 (변환할 수 없음)", reason: "failed" }));
   try {
     const results = await converter.toMarkdown(files.map((f) => ({ name: f.name, blob: new Blob([f.bytes], { type: f.mimeType }) })));
     return files.map((_, i) => {
       const r = results[i];
-      return r && r.format !== "error" && r.data !== undefined ? { markdown: r.data } : { note: "건너뜀 (변환 실패)" };
+      if (r && r.format !== "error" && r.data !== undefined) return { markdown: r.data };
+      console.error("attachment conversion refused", r?.error);
+      return { note: "건너뜀 (변환 실패)", reason: !r || TEMPORARY.test(r.error ?? "") ? "failed" : "unsupported" };
     });
   } catch (error) {
     console.error("attachment conversion failed", error instanceof Error ? error.message : error);
-    return files.map(() => ({ note: "건너뜀 (변환 실패)" }));
+    return files.map(() => ({ note: "건너뜀 (변환 실패)", reason: "failed" }));
   }
+}
+
+/** Text files name no encoding. Korean Windows still writes CP949, which `euc-kr` covers and which is rarely valid UTF-8. */
+function decodeText(bytes: Uint8Array): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder("utf-16le").decode(bytes);
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder("utf-16be").decode(bytes);
+  for (const encoding of ["utf-8", "euc-kr"]) {
+    try {
+      return new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    } catch {}
+  }
+  return new TextDecoder().decode(bytes);
 }
 
 /**
  * Reads one file whose bytes a source already holds: plain text as it is, a document through `toMarkdown`. It does no
  * MIP decryption and applies no size or count cap, so the caller caps the bytes first. This never throws.
  */
-export async function readOneFile(file: Pick<AttachmentInput, "name" | "mimeType" | "bytes">, converter: MarkdownConverter | undefined): Promise<AttachmentOutcome> {
+export async function readOneFile(file: Pick<AttachmentInput, "name" | "mimeType" | "bytes">, converter: MarkdownConverter | undefined): Promise<FileOutcome> {
   const { name } = file;
   const route = routeAttachment(name, file.mimeType);
-  if (route.via === "none") return { name, kind: "skipped", note: UNSUPPORTED };
-  if (route.via === "text") return { name, kind: "text", markdown: new TextDecoder().decode(file.bytes) };
-  const [result] = await convertAll([{ name, mimeType: route.mimeType, bytes: file.bytes }], converter);
-  return result && "markdown" in result ? { name, kind: "text", markdown: result.markdown } : { name, kind: "skipped", note: result?.note ?? UNSUPPORTED };
+  if (route.via === "none") return { name, kind: "skipped", note: UNSUPPORTED, reason: "unsupported" };
+  if (route.via === "text") return { name, kind: "text", markdown: decodeText(file.bytes) };
+  const [result = { note: UNSUPPORTED, reason: "failed" as const }] = await convertAll([{ name, mimeType: route.mimeType, bytes: file.bytes }], converter);
+  return "markdown" in result ? { name, kind: "text", markdown: result.markdown } : { name, kind: "skipped", ...result };
 }
 
 /**

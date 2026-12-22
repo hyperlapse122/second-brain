@@ -67,6 +67,9 @@ export function authOptions<const P extends BetterAuthPlugin[]>(s: AuthSettings,
         clientRegistrationDefaultApplicationType: "infer",
         accessTokenExpiresIn: DAY_S,
         refreshTokenExpiresIn: 180 * DAY_S,
+        // A phone that lost the answer to a refresh asks again after its 30-second timeout, when the plugin's default
+        // window of 30 seconds has closed: that counts as token theft and signs it out.
+        refreshTokenReuseInterval: 5 * 60,
       }),
       cimd({ fetchClientMetadataResource: s.fetchClientMetadataResource, metadataProfile: "mcp-2026-07-28" }),
       ...extraPlugins,

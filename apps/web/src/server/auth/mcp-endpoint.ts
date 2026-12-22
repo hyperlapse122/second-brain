@@ -1,8 +1,6 @@
 import { resolveToken, TOKEN_PREFIX } from "../domain/tokens.ts";
 import type { McpCaller } from "../mcp/server.ts";
-import { callerFromToken, forgetConsent } from "./grants.ts";
 import { CORS_HEADERS } from "./cors.ts";
-import { MCP_SCOPES, mcpResource, SCOPE_READ } from "./constants.ts";
 
 async function serve(request: Request, caller: McpCaller): Promise<Response> {
   const { handleMcp } = await import("../mcp/server.ts");
@@ -25,18 +23,10 @@ async function authenticate(request: Request, origin: string): Promise<Response>
     return access ? serve(request, { access }) : invalidToken(origin, "Unknown or revoked access token");
   }
 
-  const [{ requireMcpAuth }, { getAuth }] = await Promise.all([import("@better-auth/mcp"), import("./auth.ts")]);
-  const handler = requireMcpAuth(
-    getAuth(),
-    async (req, claims) => {
-      const caller = await callerFromToken(claims);
-      if (caller) return serve(req, caller);
-      if (claims.sub && typeof claims.azp === "string") await forgetConsent(claims.sub, claims.azp);
-      return invalidToken(origin, "This connection no longer has access. Connect it again.");
-    },
-    { resource: mcpResource(origin), requiredScopes: [SCOPE_READ], challengeScopes: MCP_SCOPES },
-  );
-  return handler(request);
+  const { checkOAuthToken } = await import("./oauth-caller.ts");
+  const check = await checkOAuthToken(request, origin, "mcp");
+  if ("challenge" in check) return check.challenge;
+  return check.caller ? serve(request, check.caller) : invalidToken(origin, "This connection no longer has access. Connect it again.");
 }
 
 export async function handleMcpEndpoint(request: Request, origin: string): Promise<Response> {

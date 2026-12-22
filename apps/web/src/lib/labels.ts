@@ -82,6 +82,7 @@ const SOURCE_LABEL: Record<string, string> = {
   web: "대시보드",
   mcp: "에이전트",
   api: "API",
+  mobile: "모바일 앱",
   review: "주간 리뷰",
   email: "메일",
   notion: "Notion",
