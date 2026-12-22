@@ -28,7 +28,7 @@ const config: ExpoConfig = {
     icon: { light: "./assets/icon.png", dark: "./assets/icon-dark.png", tinted: "./assets/icon-tinted.png" },
     entitlements: { "com.apple.security.application-groups": [APP_GROUP] },
     // What the system's sign-in prompt calls the app.
-    infoPlist: { CFBundleName: "Second Brain" },
+    infoPlist: { CFBundleName: "Second Brain", BrainAppGroup: APP_GROUP },
   },
   android: {
     package: ID,

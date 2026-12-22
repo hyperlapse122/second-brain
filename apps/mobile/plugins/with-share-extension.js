@@ -38,7 +38,8 @@ const infoPlist = (config) => ({
   },
 });
 
-const sources = (projectRoot) => fs.readdirSync(path.join(projectRoot, "native", "share-extension")).sort();
+const sharedSessionSources = ["SharedSession.swift", "SessionOAuth.swift"];
+const sources = (projectRoot) => [...fs.readdirSync(path.join(projectRoot, "native", "share-extension")), ...sharedSessionSources].sort();
 
 const withFiles = (config) =>
   withDangerousMod(config, [
@@ -47,7 +48,10 @@ const withFiles = (config) =>
       const from = path.join(mod.modRequest.projectRoot, "native", "share-extension");
       const to = path.join(mod.modRequest.platformProjectRoot, NAME);
       fs.mkdirSync(to, { recursive: true });
-      for (const file of sources(mod.modRequest.projectRoot)) fs.copyFileSync(path.join(from, file), path.join(to, file));
+      for (const file of sources(mod.modRequest.projectRoot)) {
+        const directory = sharedSessionSources.includes(file) ? path.join(mod.modRequest.projectRoot, "modules", "shared-session", "ios") : from;
+        fs.copyFileSync(path.join(directory, file), path.join(to, file));
+      }
       fs.writeFileSync(path.join(to, "Info.plist"), plist.build(infoPlist(mod)));
       fs.writeFileSync(path.join(to, `${NAME}.entitlements`), plist.build({ "com.apple.security.application-groups": [appGroup(mod)] }));
       return mod;
