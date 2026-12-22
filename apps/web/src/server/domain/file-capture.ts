@@ -29,7 +29,7 @@ export async function captureFile(
   if (earlier) return { id: earlier, created: false };
   const outcome = await readOneFile(file, converter);
   if (outcome.kind === "skipped") {
-    throw outcome.reason === "unsupported" ? unsupported("This type of file cannot be read") : unavailable("The file could not be converted; try again");
+    throw outcome.reason === "unsupported" ? unsupported("This file cannot be read") : unavailable("The file could not be converted; try again");
   }
   return captureNoteOnce(access, { ...input, content: fileContent([content, file.name, outcome.markdown]) }, once);
 }

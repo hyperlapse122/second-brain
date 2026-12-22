@@ -1,6 +1,7 @@
 import { captureOnce, fileCaptureMeta, MAX_CAPTURE_FILE_BYTES, moveRequest, resolveRequest, type CaptureOnce, type FileCaptureMeta } from "@h82/brain-api";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
+import { INTEGRATION_NOTE_SOURCES } from "../../shared/enums.ts";
 import { NOTE_KINDS, NOTE_STATUSES, type Note } from "../db/schema.ts";
 import { listAccessibleWorkspaces, type Access } from "../domain/access.ts";
 import { brief } from "../domain/brief.ts";
@@ -165,8 +166,10 @@ async function readUpload(request: Request): Promise<{ file: File; meta: FileCap
   return { file, meta: fileCaptureMeta.parse(parseJson(meta, "meta")) };
 }
 
-// "web" marks a dashboard capture, which ingest trusts with the owner's MCP servers; a token cannot claim it.
-const clientSource = (source: string | undefined) => (source && source !== "web" ? source : "api");
+// "web" marks a dashboard capture, which ingest trusts with the owner's MCP servers, and an integration's name lets
+// `read_linked_file` open the note's links with the owner's sign-in. A token can claim neither.
+const RESERVED_SOURCES: readonly string[] = ["web", ...INTEGRATION_NOTE_SOURCES];
+const clientSource = (source: string | undefined) => (source && !RESERVED_SOURCES.includes(source) ? source : "api");
 
 const captureKey = (once: CaptureOnce | undefined) => once && { key: once.key, at: Date.parse(once.at) };
 
@@ -190,7 +193,7 @@ async function captureText({ request, access }: Call): Promise<Response> {
 
 async function captureUpload({ request, access }: Call): Promise<Response> {
   const { file, meta } = await readUpload(request);
-  const upload = { name: file.name, mimeType: file.type, bytes: new Uint8Array(await file.arrayBuffer()) };
+  const upload = { name: meta.name ?? file.name, mimeType: file.type, bytes: new Uint8Array(await file.arrayBuffer()) };
   const input = { content: meta.content, title: meta.title, workspace: meta.workspace, source: clientSource(meta.source) };
   return captured(await captureFile(access, upload, input, captureKey(meta.once), env.AI));
 }

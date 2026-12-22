@@ -26,7 +26,10 @@ export const noteRow = z.object({
   updated: timestamp,
   source: z.string(),
   pinned: z.boolean(),
-  /** The classifier's container for an Inbox note: one that exists, or a new one that accepting creates. */
+  /**
+   * The classifier's container: one that exists, or a new one that accepting creates. It can outlive a move, so offer
+   * it only while `container` is null.
+   */
   suggested: z.union([z.object({ id: z.string(), name: z.string() }), z.object({ new: z.literal(true), kind: z.string(), name: z.string() })]).nullable(),
   summary: z.string(),
   highlights: z.array(z.string()),
@@ -75,11 +78,16 @@ export type ContainerList = z.infer<typeof containerList>;
  * Makes a capture safe to send again. The server derives the note's id from `key`, so a second request with the same
  * key returns the note the first one made. `at` is when the user captured it, which an offline app sends much later.
  */
-export const captureOnce = z.object({ key: z.uuid(), at: timestamp });
+export const captureOnce = z.object({
+  key: z.uuid(),
+  at: z.iso.datetime({ offset: true }).refine((at) => Date.parse(at) >= 0, "must not be before 1970"),
+});
 export type CaptureOnce = z.infer<typeof captureOnce>;
 
 /** The `meta` part of `POST /capture/file`; `content` is the user's own words about the file. */
 export const fileCaptureMeta = z.object({
+  /** The file's name with its extension. React Native percent-encodes the name on the file part, so send it here. */
+  name: z.string().min(1).max(255).optional(),
   content: z.string().optional(),
   title: z.string().optional(),
   workspace: z.string().optional(),
@@ -93,5 +101,8 @@ export const captureResult = z.object({ id: z.string() });
 export const resolveRequest = z.object({ action: z.enum(["done", "reopen"]) });
 export const moveRequest = z.object({ workspace: z.string().optional(), container: z.string().nullable() });
 
-/** `unavailable` and `internal` are worth a retry; the others fail the same way again. */
+/**
+ * `unavailable` and `internal` are worth a retry. `conflict` means someone else changed the note first: read it again
+ * before retrying. The others fail the same way again.
+ */
 export const apiError = z.object({ error: z.object({ code: z.string(), message: z.string() }) });

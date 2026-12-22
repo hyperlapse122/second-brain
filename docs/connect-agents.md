@@ -152,7 +152,8 @@ Every route needs `Authorization: Bearer …` with one of two tokens, and return
 
 A successful answer has `"ok": true`. An error looks like
 `{"ok": false, "error": {"code": "forbidden", "message": "…"}}`. `unavailable` (503) and `internal` (500) are worth a
-retry. Other errors fail the same way again, except `unauthorized` (401), which needs a new token.
+retry. `conflict` (409) means the note changed first, so read it again before retrying. `unauthorized` (401) needs a new
+token. Other errors fail the same way again.
 `packages/brain-api` holds the request and response schemas.
 
 | Route | Answer |
@@ -185,7 +186,7 @@ curl -sS -X POST "$BRAIN_URL/api/v1/capture" \
 # Recall
 curl -sS "$BRAIN_URL/api/v1/recall?q=billing%20database&workspace=personal&limit=5" -H "Authorization: Bearer $BRAIN_TOKEN"
 
-# A file. "meta" is optional JSON: content (your own words), title, workspace, source, once.
+# A file. "meta" is optional JSON: name (the file's name), content (your own words), title, workspace, source, once.
 curl -sS -X POST "$BRAIN_URL/api/v1/capture/file" -H "Authorization: Bearer $BRAIN_TOKEN" \
   -F 'meta={"content":"The signed lease","workspace":"personal"}' -F "file=@lease.pdf"
 
@@ -200,22 +201,24 @@ curl -sS "$BRAIN_URL/api/v1/workspaces" -H "Authorization: Bearer $BRAIN_TOKEN"
 ```
 
 `capture` accepts `content`, `title`, `workspace`, `container`, `kind`, `tags`, `due` (ISO 8601), `url`, `source`,
-and `once`.
+and `once`. A `source` that names the dashboard (`web`) or an integration (such as `m365`) is saved as `api`.
 
 ### Sending a capture again
 
 A client that may lose the answer sends `"once": {"key": "<uuid>", "at": "<ISO 8601 time>"}` with a capture or a file.
-`at` is when the user captured it and becomes the note's date. It may not be more than five minutes in the future. The
-first request with a key answers 201. Every later one answers 200 with the same id and changes nothing, even when the
-note was edited or trashed since. After the trash purges that note, 30 days on, the key makes a new one.
+`at` is when the user captured it and becomes the note's date. It needs seconds and either `Z` or an offset, and may not
+be more than five minutes in the future. The first request with a key answers 201. Every later one answers 200 with the
+same id and changes nothing, even when the note was edited or trashed since. It answers 403 when the note has moved to a
+workspace the token cannot reach. After the trash purges that note, 30 days on, the key makes a new one.
 
 ### Files
 
 The server reads a file's text and keeps the text, not the file. The note holds your words, the file name, and the text,
-cut to 100,000 characters. A file may be at most 10,000,000 bytes. It reads plain text, PDF, Office and OpenDocument
-files, CSV, Numbers, HTML, XML, and JPEG, PNG, WebP, SVG, GIF, and BMP images. The type is judged by the file name's
-extension, so send a name that has one. Other types answer 415 `unsupported`. A conversion that fails answers 503
-`unavailable`. A protected (MIP) file is not decrypted on this route.
+cut to 100,000 characters. A file may be at most 10,000,000 bytes. It reads plain text, PDF, Word (`.docx`), Excel,
+OpenDocument text and spreadsheets, CSV, Numbers, HTML, XML, and JPEG, PNG, WebP, SVG, GIF, and BMP images. The type is
+judged by the file name's extension, so send a name that has one, in `meta` when your HTTP client encodes the name on
+the file part. Any other type, and a file the converter rejects, answers 415 `unsupported`. A converter that does not
+answer gives 503 `unavailable`. A protected (MIP) file is not decrypted on this route.
 
 ### iOS Shortcuts
 

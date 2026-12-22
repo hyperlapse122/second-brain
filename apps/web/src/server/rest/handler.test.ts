@@ -297,6 +297,12 @@ describe("POST /capture with once", () => {
     expect((await capture({ content: "close enough", once: { key: KEY, at: at(4) } })).status).toBe(201);
   });
 
+  it("takes a time with an offset, and refuses one before 1970, which a page cursor cannot hold", async () => {
+    const { id } = await capture({ content: "milk", once: { key: KEY, at: "2026-01-02T12:04:05+09:00" } });
+    expect((await read(noteDetail, `/notes/${id}`)).note.created).toBe(once.at);
+    await refused(post("/capture", { content: "old", once: { key: crypto.randomUUID(), at: "1969-12-31T23:59:59Z" } }), 400, "invalid");
+  });
+
   it("captures without once as before, and never as the dashboard", async () => {
     const first = await capture({ content: "milk", source: "web" });
     const second = await capture({ content: "milk", source: "mobile" });
@@ -348,9 +354,31 @@ describe("POST /capture/file", () => {
     expect(content.endsWith("[너무 길어서 뒷부분은 저장하지 않았어요]")).toBe(true);
   });
 
-  it("refuses a type it cannot read for good, and a failed conversion for now", async () => {
+  it("takes the file's name from meta over the percent-encoded one on the part", async () => {
+    const { id } = await uploaded({ name: "계약서 (1).txt" }, [file("hello", encodeURIComponent("계약서 (1).txt"))]);
+
+    expect((await stored(id)).content).toBe("계약서 (1).txt\n\nhello");
+  });
+
+  it("reads Korean text saved as CP949 or UTF-16", async () => {
+    const cp949 = await uploaded(undefined, [file(new Uint8Array([0xc7, 0xd1, 0xb1, 0xdb]))]);
+    const utf16 = await uploaded(undefined, [file(new Uint8Array([0xff, 0xfe, 0x5c, 0xd5, 0x00, 0xae]))]);
+
+    for (const { id } of [cp949, utf16]) expect((await stored(id)).content).toBe("memo.txt\n\n한글");
+  });
+
+  it("does not let a token claim the dashboard or an integration as the source", async () => {
+    for (const source of ["web", "m365", "google"]) {
+      expect((await stored((await uploaded({ source })).id)).source).toBe("api");
+      expect((await stored((await capture({ content: "x", source })).id)).source).toBe("api");
+    }
+  });
+
+  it("refuses a file it cannot read for good, and a converter that does not answer for now", async () => {
     await refused(upload({ once }, [file("PK", "photos.zip", "application/zip")]), 415, "unsupported");
     state.toMarkdown.mockImplementation(conversionError);
+    await refused(upload({ once }, [pdf()]), 415, "unsupported");
+    state.toMarkdown.mockRejectedValue(new Error("service down"));
     await refused(upload({ once }, [pdf()]), 503, "unavailable");
     expect(await allNotes()).toEqual([]);
 
