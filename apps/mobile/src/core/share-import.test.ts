@@ -49,10 +49,12 @@ describe("importShareQueue", () => {
     expect([...outbox.keys()]).toEqual([key(2), key(1)]);
   });
 
-  it("reports a record it cannot read and leaves it for the owner", async () => {
-    const { entries, queue } = setup({ broken: undefined, odd: { v: 1 } });
-    expect((await importShareQueue(queue)).map((problem) => problem.name)).toEqual(["broken", "odd"]);
-    expect(entries.size).toBe(2);
+  it("reports a record it cannot read or that says what went wrong, and leaves it for the owner", async () => {
+    const { entries, queue } = setup({ broken: undefined, odd: { v: 1 }, large: { problem: "10MB보다 큰 파일" } });
+    const problems = await importShareQueue(queue);
+    expect(problems.map((problem) => problem.name)).toEqual(["broken", "odd", "large"]);
+    expect(problems[2]!.message).toBe("10MB보다 큰 파일");
+    expect(entries.size).toBe(3);
   });
 
   it("imports an entry it could not delete only once", async () => {
@@ -68,10 +70,10 @@ describe("importShareQueue", () => {
     expect(outbox.size).toBe(1);
   });
 
-  it("leaves what is still being written and clears what was abandoned", async () => {
+  it("leaves what is still being written and reports what was abandoned", async () => {
     const { entries, outbox, queue } = setup({ ".tmp-new": text(1), ".tmp-old": text(2) }, [".tmp-old"]);
-    expect(await importShareQueue(queue)).toEqual([]);
-    expect([...entries.keys()]).toEqual([".tmp-new"]);
+    expect(await importShareQueue(queue)).toMatchObject([{ name: ".tmp-old" }]);
+    expect(entries.size).toBe(2);
     expect(outbox.size).toBe(0);
   });
 });

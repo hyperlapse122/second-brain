@@ -6,14 +6,14 @@ import { APP_GROUP } from "./config";
 import { insert, outboxFile } from "./outbox";
 import { createStore } from "./store";
 
-const DAY = 86_400_000;
+const MINUTE = 60_000;
 
 /** Where the share targets write. On Android `filesDir` is the app's document directory. */
 const root = () => (Platform.OS === "ios" ? (Paths.appleSharedContainers[APP_GROUP] ?? null) : Paths.document);
 
-const stale = (entry: Directory | File) => {
+const olderThan = (entry: Directory | File, ms: number) => {
   const modified = entry instanceof File ? entry.modificationTime : entry.info().modificationTime;
-  return !!modified && Date.now() - modified > DAY;
+  return !!modified && Date.now() - modified > ms;
 };
 
 /** What was shared and is not in the outbox, as the last import left it. */
@@ -33,7 +33,7 @@ export const importShares = oneAtATime(async () => {
           queue
             .list()
             .filter((found) => found instanceof Directory)
-            .map((found) => ({ name: found.name, abandoned: stale(found) })),
+            .map((found) => ({ name: found.name, abandoned: olderThan(found, 10 * MINUTE) })),
         record: async (name) => JSON.parse(await new File(entry(name), "item.json").text()) as unknown,
         keepFile: (name, item) => new File(entry(name), "file").copy(outboxFile(item.key), { overwrite: true }),
         insert,
@@ -44,7 +44,7 @@ export const importShares = oneAtATime(async () => {
   try {
     // Request bodies the iOS extension wrote for its own background upload.
     const uploads = new Directory(container, "share-upload");
-    if (uploads.exists) for (const body of uploads.list()) if (stale(body)) body.delete();
+    if (uploads.exists) for (const body of uploads.list()) if (olderThan(body, 24 * 60 * MINUTE)) body.delete();
   } catch {
     // The next run clears them.
   }

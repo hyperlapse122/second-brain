@@ -51,6 +51,9 @@
       </intent-filter>
     </activity>
     <service
+      android:name=".ShareSaveService"
+      android:exported="false" />
+    <service
       android:name=".ShareDrainService"
       android:exported="false" />
   </application>

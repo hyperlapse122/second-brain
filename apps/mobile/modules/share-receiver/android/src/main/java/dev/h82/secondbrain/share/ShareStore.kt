@@ -21,7 +21,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import java.util.UUID
 
 enum class ShareProblem { TOO_LARGE, UNSUPPORTED, TOO_MANY, UNREADABLE }
 
@@ -42,15 +41,24 @@ class ShareStore(private val context: Context) {
       Config(null, null)
     }
 
-  fun saveText(content: String, title: String?, url: String?, config: Config) {
-    write(config) { record, _ ->
+  fun saveText(key: String, content: String, title: String?, url: String?, config: Config) {
+    write(key, config) { record, _ ->
       record.put("kind", "text").put("content", content)
       title?.let { record.put("title", it) }
       url?.let { record.put("url", it) }
     }
   }
 
-  fun saveFile(uri: Uri, intentType: String?, content: String?, config: Config) {
+  /** Leaves word for the app of what could not be saved while nobody was looking (`src/core/share-import.ts`). */
+  fun saveProblem(key: String, message: String) {
+    try {
+      commit(key) { _ -> JSONObject().put("problem", message) }
+    } catch (error: Exception) {
+      // Nothing can be written at all.
+    }
+  }
+
+  fun saveFile(key: String, uri: Uri, intentType: String?, content: String?, config: Config) {
     // Only what another app serves. A file path, or our own provider, would let a caller have us send our own data.
     // Android also takes `user@authority`, which names the same provider.
     val authority = uri.authority.orEmpty().substringAfterLast('@')
@@ -59,7 +67,7 @@ class ShareStore(private val context: Context) {
     val shown = displayName(uri)
     val picture = type.startsWith("image/") && type != "image/gif" && type != "image/svg+xml"
     val name = if (picture) "${baseName(shown)}.jpg" else routableName(shown, type)
-    write(config) { record, target ->
+    write(key, config) { record, target ->
       if (picture) writeJpeg(uri, target) else copy(uri, target)
       if (target.length() > MAX_FILE_BYTES) throw ShareException(ShareProblem.TOO_LARGE)
       record.put("kind", "file")
@@ -68,22 +76,31 @@ class ShareStore(private val context: Context) {
     }
   }
 
-  /** Built under a name the importer skips and renamed into place, so an item is there whole or not at all. */
-  private fun write(config: Config, fill: (JSONObject, File) -> Unit) {
-    val key = UUID.randomUUID().toString()
-    val queue = File(context.filesDir, "share-queue")
-    val building = File(queue, ".tmp-$key")
-    try {
-      if (!building.mkdirs()) throw IOException("Cannot create the queue")
+  private fun write(key: String, config: Config, fill: (JSONObject, File) -> Unit) =
+    commit(key) { building ->
       val record = JSONObject().put("v", 1).put("key", key).put("at", now()).put("source", "android-share")
       config.origin?.let { record.put("origin", it) }
       config.workspace?.let { record.put("workspace", it) }
       fill(record, File(building, "file"))
+      record
+    }
+
+  /** Built under a name the importer skips and renamed into place, so an item is there whole or not at all. */
+  private fun commit(key: String, build: (File) -> JSONObject) {
+    val queue = File(context.filesDir, "share-queue")
+    val done = File(queue, key)
+    // Saved by an earlier run that was cut off later on.
+    if (done.exists()) return
+    val building = File(queue, ".tmp-$key")
+    building.deleteRecursively()
+    try {
+      if (!building.mkdirs()) throw IOException("Cannot create the queue")
+      val record = build(building)
       FileOutputStream(File(building, "item.json")).use {
         it.write(record.toString().toByteArray())
         it.fd.sync()
       }
-      if (!building.renameTo(File(queue, key))) throw IOException("Cannot finish the item")
+      if (!building.renameTo(done)) throw IOException("Cannot finish the item")
     } finally {
       building.deleteRecursively()
     }

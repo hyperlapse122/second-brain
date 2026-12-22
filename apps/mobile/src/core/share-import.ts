@@ -3,7 +3,7 @@ import { outboxItemFromQueue } from "./share-queue";
 
 /** The folder the share targets write to, and the outbox its items go to. */
 export interface ShareQueue {
-  /** `abandoned` is true when nothing touched the entry for so long that nobody is writing it any more. */
+  /** `abandoned` is true when nothing touched the entry for so long that most likely nobody is writing it any more. */
   entries(): { name: string; abandoned: boolean }[];
   /** The parsed `item.json` of an entry. */
   record(name: string): Promise<unknown>;
@@ -19,6 +19,10 @@ export interface ImportProblem {
   message: string;
 }
 
+/** What the Android share service could not save after its screen was closed. */
+const problemOf = (record: unknown): string | null =>
+  typeof record === "object" && record !== null && "problem" in record && typeof record.problem === "string" ? record.problem : null;
+
 const attempt = async (work: () => unknown): Promise<boolean> => {
   try {
     await work();
@@ -32,14 +36,15 @@ const attempt = async (work: () => unknown): Promise<boolean> => {
 export async function importShareQueue(queue: ShareQueue): Promise<ImportProblem[]> {
   const problems: ImportProblem[] = [];
   for (const { name, abandoned } of queue.entries()) {
-    // A name starting with a dot is still being written, or was abandoned half written.
+    // A name starting with a dot is still being written, or the system stopped the share screen half way.
     if (name.startsWith(".")) {
-      if (abandoned) await attempt(() => queue.remove(name));
+      if (abandoned) problems.push({ name, message: "공유한 내용을 끝까지 저장하지 못했어요. 다시 공유해 주세요." });
       continue;
     }
-    const item = await queue.record(name).then(outboxItemFromQueue, () => null);
+    const record = await queue.record(name).catch(() => null);
+    const item = outboxItemFromQueue(record);
     if (!item) {
-      problems.push({ name, message: "공유한 내용을 읽지 못했어요." });
+      problems.push({ name, message: problemOf(record) ?? "공유한 내용을 읽지 못했어요." });
       continue;
     }
     const kept = await attempt(async () => {
