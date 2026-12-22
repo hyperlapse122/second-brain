@@ -37,11 +37,13 @@ export async function purgeTrash(now = Date.now()): Promise<number> {
   return purged;
 }
 
-/** Looks for fixes overnight. Nothing it finds is applied; the owner is told only when the queue gained something. */
+/** Looks for fixes overnight. */
 export async function runNightlyDreams(): Promise<DreamRun> {
   const run = await runDreams();
-  if (run.created > 0) {
-    await broadcast({ title: `정리 제안 ${run.created}건`, body: "중복, 모순, 태그 표기 정리 제안이 도착했어요.", url: "/dreams", tag: "dreams" });
+  if (run.created > 0 || run.applied > 0) {
+    const title = [run.created > 0 ? `정리 제안 ${run.created}건` : "", run.applied > 0 ? `태그 통일 ${run.applied}건` : ""].filter(Boolean).join(" · ");
+    const body = [run.created > 0 ? "승인을 기다리는 제안이 있어요." : "", run.applied > 0 ? "갈라진 태그 표기를 통일했어요. 정리 제안에서 되돌릴 수 있어요." : ""].filter(Boolean).join(" ");
+    await broadcast({ title, body, url: "/dreams", tag: "dreams" });
   }
   return run;
 }

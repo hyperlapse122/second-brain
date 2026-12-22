@@ -7,9 +7,10 @@ import { containers, notes, type Note } from "../../db/schema.ts";
 import { newId } from "../../lib/ids.ts";
 import type { Access } from "../access.ts";
 import { conflict, DomainError } from "../errors.ts";
-import { linkNotes, unlinkNotes } from "../links.ts";
+import { carryExplicitLinks, dropCarriedLinks, linkNotes, unlinkNotes } from "../links.ts";
 import { undoNote, wasUndone } from "../history.ts";
 import { loadNote, normalizeTags, restoreNote, trashNote, writeNote, type WriteGuard } from "../notes.ts";
+import { rebaseOnTags, retagWaitingMerges } from "./rebase.ts";
 
 /** The reason a dream's writes carry in note versions and events. */
 export const DREAM = "dream";
@@ -22,8 +23,8 @@ type ChangeOf<K extends DreamKind> = Extract<DreamChange, { kind: K }>;
 /**
  * The apply's hold on its proposal. Every note write passes `guard`: it lands only while the proposal is still applying
  * under this claim, and records the version it produced in the same batch, so the proposal always says what was
- * changed even if the worker dies, and a worker whose claim was settled writes no further note. The supersedes link
- * passes `guard.holds` too. A guarded write that conflicts calls `stopIfLost`, which throws once the claim is gone.
+ * changed even if the worker dies, and a worker whose claim was settled writes no further note. A guarded write
+ * that conflicts calls `stopIfLost`, which throws once the claim is gone.
  */
 export interface Claim {
   guard: WriteGuard;
@@ -95,10 +96,13 @@ const merge: DreamKindHandler<ChangeOf<"merge">> = {
     const keep = await loadNote(access, c.keepId);
     const absorbed = await Promise.all(c.absorbIds.map((id) => loadNote(access, id)));
     const containerId = keep.containerId ?? (await firstActive(absorbed.flatMap((n) => n.containerId ?? [])));
-    await writeNote(access, keep, { title: c.title, content: c.content, tags: c.tags, containerId }, DREAM, {
+    const pinned = keep.pinned || absorbed.some((n) => n.pinned);
+    await writeNote(access, keep, { title: c.title, content: c.content, tags: c.tags, containerId, pinned }, DREAM, {
       expectedVersion: basis[c.keepId],
       guard: claim.guard,
     });
+    for (const id of c.absorbIds) await carryExplicitLinks(id, c.keepId, claim.guard.holds);
+    await claim.stopIfLost();
     for (const id of c.absorbIds) await trashNote(access, id, { expectedVersion: basis[id], guard: claim.guard });
     for (const id of c.absorbIds) await linkDream(access, c.keepId, id, claim);
     return true;
@@ -108,6 +112,7 @@ const merge: DreamKindHandler<ChangeOf<"merge">> = {
     if (version === undefined) return;
     for (const id of c.absorbIds) await restoreNote(access, id);
     for (const id of c.absorbIds) await unlinkNotes(access, c.keepId, id, "supersedes", DREAM);
+    for (const id of c.absorbIds) await dropCarriedLinks(id, c.keepId);
     await undoWrite(access, c.keepId, version);
     await forget(c.keepId);
   },
@@ -134,24 +139,34 @@ const retag: DreamKindHandler<ChangeOf<"retag">> = {
   async apply(access, workspaceId, c, _basis, claim) {
     const holders = await notesHoldingTags(workspaceId, c.from);
     if (holders.length === 0 || holders.length > MAX_RETAG_NOTES) return false;
-    let wrote = 0;
-    for (const note of holders) {
-      const tags = normalizeTags(note.tags.map((t) => (c.from.includes(t) ? c.to : t)));
-      try {
-        await writeNote(access, note, { tags }, DREAM, { guard: claim.guard });
-      } catch (error) {
-        if (!(error instanceof DomainError && error.code === "conflict")) throw error;
-        await claim.stopIfLost();
-        continue;
+    const wrote: Versions = {};
+    try {
+      for (const note of holders) {
+        const tags = normalizeTags(note.tags.map((t) => (c.from.includes(t) ? c.to : t)));
+        try {
+          wrote[note.id] = (await writeNote(access, note, { tags }, DREAM, { guard: claim.guard })).version;
+        } catch (error) {
+          if (!(error instanceof DomainError && error.code === "conflict")) throw error;
+          await claim.stopIfLost();
+        }
       }
-      wrote++;
+    } finally {
+      await rebaseOnTags(wrote);
     }
-    return wrote > 0;
+    if (Object.keys(wrote).length === 0) return false;
+    await retagWaitingMerges(workspaceId, c.from, c.to);
+    return true;
   },
   async revert(access, _c, applied, { forget }) {
-    for (const [id, version] of Object.entries(applied)) {
-      await undoWrite(access, id, version);
-      await forget(id);
+    const undone: Versions = {};
+    try {
+      for (const [id, version] of Object.entries(applied)) {
+        await undoWrite(access, id, version);
+        undone[id] = version + 1;
+        await forget(id);
+      }
+    } finally {
+      await rebaseOnTags(undone);
     }
   },
 };

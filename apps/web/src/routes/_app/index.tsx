@@ -115,7 +115,7 @@ function HomePage() {
             >
               <div className="flex flex-col">
                 <span className="text-sm font-medium">정리 제안</span>
-                <span className="text-xs text-muted-foreground">승인을 기다리는 중복·모순·태그 정리</span>
+                <span className="text-xs text-muted-foreground">승인을 기다리는 중복·모순·보관 정리</span>
               </div>
               <span className="flex items-center gap-2">
                 <span className="text-2xl font-semibold tabular">{brief.dreams.pending}</span>

@@ -16,7 +16,7 @@ function describe(view: DreamView, slug: string): string {
       : c.kind === "supersede"
         ? `${titled(c.newerId)} replaces ${titled(c.olderId)}, which becomes deprecated`
         : c.kind === "retag"
-          ? `rewrite ${c.from.map((t) => `#${t}`).join(", ")} to #${c.to} on ${view.affected ?? "?"} notes`
+          ? `rewrite ${c.from.map((t) => `#${t}`).join(", ")} to #${c.to} on ${view.status === "pending" ? (view.affected ?? "?") : Object.keys(view.applied ?? {}).length} notes`
           : c.kind === "archive"
             ? `archive container ${titled(c.containerId)}`
             : `move note ${titled(c.noteId)} into container ${titled(c.containerId)}`;
@@ -34,7 +34,7 @@ export function registerDreamTools({ access, tool }: ToolContext): void {
     {
       title: "List cleanup proposals",
       description:
-        "List the fixes the dream pass, nightly or started with run_dreams, proposed: merging notes that belong together, deprecating a note a newer one replaces, unifying spelling variants of a tag, archiving a project whose deadline passed or that went quiet, and moving an inbox note into the container its suggestion names. A pair of notes is judged again after either note changes, unless a proposal for it was already applied or dismissed. Nothing is applied until the owner or a client with write access calls resolve_proposal. Defaults to every status; pass status pending for the queue. A proposal that is applying or reverting is being worked on and cannot be resolved until it finishes.",
+        "List the fixes the dream pass, nightly or started with run_dreams, proposed: merging notes that belong together, deprecating a note a newer one replaces, unifying spelling variants of a tag, archiving a project whose deadline passed or that went quiet, and moving an inbox note into the container its suggestion names. A pair of notes is judged again after either note changes, unless a proposal for it was already applied or dismissed. Spelling variants of a tag are unified at once without approval and listed as applied, so they can be reverted; nothing else is applied until the owner or a client with write access calls resolve_proposal. Defaults to every status; pass status pending for the queue. A proposal that is applying or reverting is being worked on and cannot be resolved until it finishes.",
       input: z.object({ workspace, status: z.enum(DREAM_STATUSES).optional() }),
     },
     async (a) => {
@@ -52,13 +52,14 @@ export function registerDreamTools({ access, tool }: ToolContext): void {
     {
       title: "Look for cleanups now",
       description:
-        "Look for cleanups right now instead of waiting for the nightly dream pass, and queue what it finds as proposals. It changes no note; read the queue with list_proposals. Without a workspace it covers every active workspace you may access. One call judges up to 10 pairs of related notes with an LLM and can take a minute. When the result says more is true, work is left: call it again to go on. Use it when the user asks to clean up or tidy their notes.",
+        "Look for cleanups right now instead of waiting for the nightly dream pass. It unifies spelling variants of a tag at once, without approval (resolve_proposal can revert each), and queues every other fix as a proposal without changing a note; read the queue with list_proposals. Without a workspace it covers every active workspace you may access. One call judges up to 10 pairs of related notes with an LLM and can take a minute. When the result says more is true, work is left: call it again to go on. Use it when the user asks to clean up or tidy their notes.",
       input: z.object({ workspace: z.string().optional().describe("Workspace slug or id. Omit for every active workspace you may access.") }),
       write: true,
     },
     async (a) => {
       const r = await runDreamRound(access, a.workspace);
       const text = [
+        r.applied > 0 ? `Unified the spellings of ${r.applied} tag(s); list_proposals with status applied shows them.` : "",
         `Queued ${r.created} new proposal(s) after judging ${r.judged} pair(s).`,
         r.failed > 0 ? `${r.failed} pair(s) could not be judged and stay for a later run.` : "",
         r.more ? "More is waiting: call run_dreams again." : r.failed > 0 ? "" : "Nothing more to find now.",
@@ -72,7 +73,7 @@ export function registerDreamTools({ access, tool }: ToolContext): void {
     {
       title: "Apply, dismiss, or revert a proposal",
       description:
-        "apply makes a pending proposal's change (merge writes the merged note and trashes the duplicate; supersede deprecates the outdated note; retag rewrites tags), dismiss drops it for good, revert undoes an applied one. A proposal whose notes changed since it was made turns stale and changes nothing; a revert is refused once a note it touched was edited, or once the trash purged one. Applying twice does nothing the second time, and a proposal that is applying or reverting refuses any other action until it finishes. Ask the owner before you apply.",
+        "apply makes a pending proposal's change (merge writes the merged note and trashes the duplicate, whose pin and links the kept note takes over; supersede deprecates the outdated note; retag rewrites tags), dismiss drops it for good, revert undoes an applied one. A tag whose unification was dismissed, or that someone asked to revert, is never unified again on its own. A proposal whose notes changed since it was made turns stale and changes nothing; a revert is refused once a note it touched was edited, or once the trash purged one. Applying twice does nothing the second time, and a proposal that is applying or reverting refuses any other action until it finishes. Ask the owner before you apply.",
       input: z.object({ id: z.string(), action: z.enum(DREAM_ACTIONS) }),
       write: true,
     },

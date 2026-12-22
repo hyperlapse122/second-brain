@@ -34,9 +34,9 @@ Building a Second Brain method:
     same thread. The Ask page lists recent conversations (newest 50, titled by the first question) and deletes one with
     its transcript. A pending approval does not survive: the stored turn drops its unanswered tool call (a transcript
     that still ends that way shows 중단됨), and a reply still streaming is not rejoined. MCP `ask` is ephemeral.
-  - **Dreaming.** The nightly cron (`30 18 * * *` UTC, 03:30 KST), or the owner at any time, looks for fixes and queues them in
-    `dream_proposals`. It changes no note: the owner applies, dismisses, or reverts each proposal at `/dreams`
-    (`resolveDreamProposalFn`, MCP `resolve_proposal`). Five kinds exist. Each has one entry in the registry in
+  - **Dreaming.** The nightly cron (`30 18 * * *` UTC, 03:30 KST), or the owner at any time, looks for fixes and stores them in
+    `dream_proposals`. It applies tag unifications (`retag`) itself. It changes nothing else: the owner applies, dismisses, or
+    reverts each proposal at `/dreams` (`resolveDreamProposalFn`, MCP `resolve_proposal`). Five kinds exist. Each has one entry in the registry in
     `server/domain/dreams/kinds.ts` that owns its apply and revert, so no other file switches on the kind.
     - **Running it now.** 지금 정리 on `/dreams` (`runDreamsFn`) and MCP `run_dreams` run one round
       (`runDreamRound`): the same pass, over the workspaces asked for, limited to 10 judgments that all start within
@@ -47,7 +47,11 @@ Building a Second Brain method:
     - **merge** and **supersede** come from every inferred `relates_to` and `duplicate_of` link (enrich stores one from
       similarity 0.78 up). Pairs go to the smart model, one call each and 4 at once, with each note cut to 12,000 characters. A
       verdict of `duplicate` proposes merging into the older note (the model writes the merged text; the other note
-      goes to the trash and a `supersedes` link joins them; an unfiled older note takes the other's container when that is active). It covers notes that are pieces of one subject, not only
+      goes to the trash and a `supersedes` link joins them; an unfiled older note takes the other's container when that is active). The kept note
+      takes over the pin and the explicit links of the trashed note, which the trash would otherwise purge after 30 days. The copied
+      links carry `carried_from`, so a revert deletes only them, and `note_versions.pinned` lets `undoNote` put the pin back. A link
+      the kept note already has explicitly stays as it is. When the trashed note has an `external_url` the merged text lacks, the
+      proposal adds it at the end of the text. It covers notes that are pieces of one subject, not only
       repeats. A pair is never merged when the model saw only the start of a note or when the note to be trashed is an open task.
       `supersedes` proposes deprecating the outdated note and linking the pair. `distinct` stores nothing.
       `dream_pairs` records the versions of the two notes at which each unordered pair was judged, and a pair comes back only
@@ -60,9 +64,17 @@ Building a Second Brain method:
       turns stale and its pair is judged afresh. A failed model call sends its pair to the back of the queue, and a run gives up after 3 of them.
       Mail, mirrors, and reviews never reach the model, because a merge writes model text into a note.
     - **retag** needs no model. Tags that differ only in `-`, `_`, or spaces are grouped, and the most used spelling
-      wins (ties: shortest, then alphabetical). A group that would rewrite more than 100 notes is skipped, and so are
-      mirror, mail, and review notes, whose sync resets their tags. Apply reads the notes at that moment. The phase
-      stops when the run's D1 query budget runs low, checked before each workspace's queries, and finishes in the next run.
+      wins (ties: shortest, then alphabetical). It needs no approval, and no setting turns it off: `runRetags` stores the proposal and
+      applies it through `resolveDream`, so it can be reverted like any other. The latest decision on a group outranks usage. After an
+      applied unification its spelling stays the target, so two spellings never take turns. After a dismissed one, or one the
+      owner asked to revert (`revert_requested_at`, set even when the revert is refused or fails), the group is left alone, whichever direction or spellings the proposal named. A proposal already waiting is applied when it still fits, and
+      turns stale when another replaces it. One whose apply fails before any write stays `pending`, and the next run tries it again.
+      After a later failure it is `applied` for the notes it wrote, and the next run unifies the others.
+      A rewrite raises note versions, so `rebaseOnTags` moves the `basis` of waiting proposals and the versions in `dream_pairs`
+      along with it, and `retagWaitingMerges` rewrites the tags of waiting merges. An applied proposal does not move along: once a later
+      unification rewrites one of its notes, it can no longer be reverted. A group that would rewrite more than 100 notes is skipped, and so are
+      mirror, mail, and review notes, whose sync resets their tags. Apply reads the notes at that moment. A
+      group starts only when the run's D1 query budget covers its worst case and leaves 200 queries for the later phases. The next run does the rest.
     - **archive** and **move** need no model either; they run per active workspace, ahead of the pairs. A rule cites
       facts the owner can check, and a wrong "done" verdict from a model costs more than a dismissed proposal. Archive
       proposes `status = archived` for an active `project` whose deadline passed a day ago or more, or whose latest
@@ -86,8 +98,8 @@ Building a Second Brain method:
       request that wins the claim into `applying` or `reverting` touches notes; any other action on that row is refused
       (a repeat of the same action returns the row). Each note write lands only while the row is still `applying` under
       its own claim, and records its version into `applied` in the same D1 batch, so no write goes unrecorded and a
-      handler whose row was settled, or settled and claimed again, writes no further note. The `supersedes` link apply
-      adds last carries the same condition, so such a handler adds no link either. A merge trashes a duplicate only
+      handler whose row was settled, or settled and claimed again, writes no further note. The links apply
+      writes carry the same condition, so such a handler adds no link either. A merge trashes a duplicate only
       at its basis version. An error after a write leaves the row `applied`, so 되돌리기 undoes what was
       written; an error before any write puts it back to `pending`. Revert is refused, and the row shows no 되돌리기
       button, once the trash purged a note it needs, such as a merged duplicate after 30 days. Revert claims after checking that no note in
@@ -100,7 +112,7 @@ Building a Second Brain method:
       it recorded a write and `pending` when not, and `reverting` becomes `applied`. A younger claim shows as in
       progress with no action buttons. Apply inserts its
       `supersedes` link with `note = 'dream'` and leaves a link that already exists alone, so revert deletes only links
-      the dream created. One push, "정리 제안 N건", goes out only on nights that queued something.
+      the dream created. One push, "정리 제안 N건 · 태그 통일 N건", goes out only on nights that queued or unified something, and names only the parts that happened.
 - **Mentions.** The capture box, the inbox instruction box, the note body editor, and the Ask question open an `@`
   menu of workspaces, PARA containers, and notes. It opens only at the start of the field or after whitespace or
   `([{`, so `a@b.com` never does. The query runs to the caret (spaces allowed, at most 40 characters, no newline).
@@ -403,12 +415,12 @@ notes(id, workspace_id → workspaces, container_id → containers NULL = inbox,
       summary, highlights JSON, due_at, done_at, pinned,
       enrich_state: pending|done|failed, enrich_attempts, vector_count,
       version, created_at, updated_at, deleted_at NULL = live)
-note_versions(id, note_id, version, title, content, tags, status, container_id, reason, actor, created_at)
+note_versions(id, note_id, version, title, content, tags, status, container_id, pinned | NULL = stored before the column, reason, actor, created_at)
 dream_proposals(id, workspace_id → workspaces, key, change JSON: merge|supersede|retag|archive|move, reason, basis JSON, applied JSON | NULL,
-                status: pending|applying|applied|reverting|dismissed|reverted|stale, created_at, resolved_at = decision or claim time) UNIQUE(workspace_id, key)
+                status: pending|applying|applied|reverting|dismissed|reverted|stale, created_at, resolved_at = decision or claim time, revert_requested_at) UNIQUE(workspace_id, key)
 dream_pairs(low_id, high_id, low_version, high_version, checked_at) PK(low_id, high_id)  — note versions a candidate pair was last looked at
 links(source_id, target_id, type: relates_to|supersedes|duplicate_of|part_of|follows, provenance: explicit|inferred,
-      weight, created_at) PK(source_id, target_id, type)
+      weight, carried_from = the merged-away note it was copied from | NULL, created_at) PK(source_id, target_id, type)
 access_tokens(id, name, token_hash UNIQUE, workspace_ids JSON | NULL = all, default_workspace_id,
               created_at, last_used_at, revoked_at)
 integrations(id, provider: notion|ical|imap|m365|google, name, workspace_id, container_id, secret_enc (AES-GCM; "" for an m365 or google

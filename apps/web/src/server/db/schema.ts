@@ -141,6 +141,7 @@ export const noteVersions = sqliteTable(
     workspaceId: text("workspace_id").notNull(),
     dueAt: timestamp("due_at"),
     doneAt: timestamp("done_at"),
+    pinned: integer("pinned", { mode: "boolean" }),
     summary: text("summary"),
     highlights: text("highlights", { mode: "json" }).$type<string[]>(),
     reason: text("reason").notNull(),
@@ -159,6 +160,7 @@ export const links = sqliteTable(
     provenance: text("provenance", { enum: LINK_PROVENANCES }).notNull(),
     weight: real("weight").notNull().default(0.5),
     note: text("note").notNull().default(""),
+    carriedFrom: text("carried_from"),
     createdAt: timestamp("created_at").notNull().default(now),
   },
   (t) => [primaryKey({ columns: [t.sourceId, t.targetId, t.type] }), index("links_target").on(t.targetId)],
@@ -184,6 +186,7 @@ export const dreamProposals = sqliteTable(
     status: text("status", { enum: DREAM_STATUSES }).notNull().default("pending"),
     createdAt: timestamp("created_at").notNull().default(now),
     resolvedAt: timestamp("resolved_at"),
+    revertRequestedAt: timestamp("revert_requested_at"),
   },
   (t) => [
     uniqueIndex("dream_proposals_key").on(t.workspaceId, t.key),

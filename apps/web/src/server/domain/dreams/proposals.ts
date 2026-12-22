@@ -31,9 +31,9 @@ export const QUERY_RESERVE = 20;
 /**
  * Stores the proposal unless its key is taken by another status than stale. A stale proposal made no change and its
  * notes moved on, so the new one takes its place under a new id: a client holding the old id never applies content it
- * did not see. Returns whether the proposal was stored.
+ * did not see.
  */
-export async function insertDream(dream: NewDream): Promise<boolean> {
+export async function insertDream(dream: NewDream): Promise<string | undefined> {
   const stored = await db()
     .insert(dreamProposals)
     .values({ id: newId("dr"), ...dream })
@@ -43,7 +43,7 @@ export async function insertDream(dream: NewDream): Promise<boolean> {
       setWhere: eq(dreamProposals.status, "stale"),
     })
     .returning({ id: dreamProposals.id });
-  return stored.length > 0;
+  return stored[0]?.id;
 }
 
 const notStale = ne(dreamProposals.status, "stale");
@@ -61,6 +61,17 @@ export async function pairDreams(workspaceIds: readonly string[]): Promise<PairD
     .select({ key: dreamProposals.key, id: dreamProposals.id, status: dreamProposals.status, basis: dreamProposals.basis })
     .from(dreamProposals)
     .where(and(inArray(dreamProposals.workspaceId, [...workspaceIds]), like(dreamProposals.key, `${PAIR_PREFIX}%`), notStale));
+}
+
+type RetagChange = Extract<DreamChange, { kind: "retag" }>;
+export type RetagDream = Pick<DreamProposal, "id" | "key" | "status" | "resolvedAt" | "revertRequestedAt"> & { change: RetagChange };
+
+export async function retagDreams(workspaceId: string): Promise<RetagDream[]> {
+  const rows = await db()
+    .select({ id: dreamProposals.id, key: dreamProposals.key, status: dreamProposals.status, resolvedAt: dreamProposals.resolvedAt, revertRequestedAt: dreamProposals.revertRequestedAt, change: dreamProposals.change })
+    .from(dreamProposals)
+    .where(and(eq(dreamProposals.workspaceId, workspaceId), like(dreamProposals.key, "retag:%"), notStale));
+  return rows.flatMap(({ change, ...row }) => (change.kind === "retag" ? [{ ...row, change }] : []));
 }
 
 /** Marks a pending proposal stale. Returns whether it did. */
@@ -345,7 +356,12 @@ export async function resolveDream(access: Access, id: string, action: DreamActi
   }
 
   if (action === "dismiss") return (await move(id, from, to)) ?? (await current(id));
-  return action === "apply" ? applyDream(access, row) : revertDream(access, row);
+  if (action === "apply") return applyDream(access, row);
+  await db()
+    .update(dreamProposals)
+    .set({ revertRequestedAt: Date.now() })
+    .where(and(eq(dreamProposals.id, id), eq(dreamProposals.status, "applied")));
+  return revertDream(access, row);
 }
 
 /**
@@ -392,7 +408,8 @@ async function revertDream(access: Access, row: DreamProposal): Promise<DreamPro
     throw conflict("A note this proposal touched was permanently deleted from the trash, or a container it touched is gone, so it can no longer be reverted. Nothing was changed.");
   }
   if (await changedSince(row.applied ?? {}, true)) {
-    throw conflict("A note or container changed after this proposal was applied, so reverting would undo that edit. Nothing was changed.");
+    const kept = row.change.kind === "retag" ? " This tag is not unified again on its own, so you can change it back on each note." : "";
+    throw conflict(`A note or container changed after this proposal was applied, so reverting would undo that edit. Nothing was changed.${kept}`);
   }
   const taken = await move(row.id, "applied", "reverting");
   if (!taken) return current(row.id);

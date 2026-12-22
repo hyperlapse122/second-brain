@@ -3,13 +3,15 @@ import { hasLlm } from "../../ai/llm.ts";
 import { db } from "../../db/client.ts";
 import { queriesLeft, withQueryBudget } from "../../db/query-budget.ts";
 import { workspaces } from "../../db/schema.ts";
-import { assertCanWrite, readScope, type Access } from "../access.ts";
+import { assertCanWrite, ownerAccess, readScope, type Access } from "../access.ts";
 import { runContainers } from "./containers.ts";
 import { runPairs, type PairLimits, type PairsRun } from "./pairs.ts";
 import { QUERY_RESERVE, settleStuckDreams } from "./proposals.ts";
 import { runRetags } from "./retag.ts";
 
-export type DreamRun = PairsRun;
+export interface DreamRun extends PairsRun {
+  applied: number;
+}
 
 /** The nightly cron may run for 15 minutes, and other steps share them. */
 export const NIGHTLY: PairLimits = { judgments: 60, startWithinMs: 8 * 60_000 };
@@ -17,10 +19,10 @@ export const NIGHTLY: PairLimits = { judgments: 60, startWithinMs: 8 * 60_000 };
 export const ROUND: PairLimits = { judgments: 10, startWithinMs: 30_000 };
 
 /**
- * One pass over the active workspaces, or those among `scope`. It only queues proposals and changes no note. Safe to
- * rerun, and safe beside another run.
+ * One pass over the active workspaces, or those among `scope`. Safe to rerun, and safe beside
+ * another run.
  */
-export async function runDreams(limits: PairLimits = NIGHTLY, scope?: readonly string[]): Promise<DreamRun> {
+export async function runDreams(limits: PairLimits = NIGHTLY, scope?: readonly string[], access: Access = ownerAccess("system", "dream")): Promise<DreamRun> {
   await settleStuckDreams(scope);
   const active = await db()
     .select({ id: workspaces.id })
@@ -28,14 +30,20 @@ export async function runDreams(limits: PairLimits = NIGHTLY, scope?: readonly s
     .where(and(eq(workspaces.status, "active"), scope && inArray(workspaces.id, [...scope])));
   const ids = active.map((w) => w.id);
   let created = 0;
-  for (const id of ids) created += (await runRetags(id)) + (await runContainers(id));
+  const retags = { applied: 0, budgetCutShort: false };
+  for (const id of ids) {
+    const { applied, budgetCutShort } = await runRetags(access, id);
+    retags.applied += applied;
+    retags.budgetCutShort ||= budgetCutShort;
+    created += await runContainers(id);
+  }
   const pairs = hasLlm() ? await runPairs(ids, limits) : { created: 0, judged: 0, failed: 0, more: false };
-  const rulesCutShort = created > 0 && queriesLeft() < QUERY_RESERVE;
-  return { ...pairs, created: created + pairs.created, more: pairs.more || rulesCutShort };
+  const rulesCutShort = (retags.applied > 0 && retags.budgetCutShort) || (created + retags.applied > 0 && queriesLeft() < QUERY_RESERVE);
+  return { ...pairs, applied: retags.applied, created: created + pairs.created, more: pairs.more || rulesCutShort };
 }
 
 export async function runDreamRound(access: Access, workspace?: string): Promise<DreamRun> {
   assertCanWrite(access);
   const scope = await readScope(access, workspace);
-  return withQueryBudget(() => runDreams(ROUND, scope));
+  return withQueryBudget(() => runDreams(ROUND, scope, access));
 }

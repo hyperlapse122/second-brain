@@ -1,4 +1,4 @@
-import { and, eq, or, type SQL } from "drizzle-orm";
+import { and, eq, getTableColumns, ne, or, sql, type SQL } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { events, links, notes, type LinkType } from "../db/schema.ts";
 import { assertCanWrite, type Access } from "./access.ts";
@@ -32,8 +32,8 @@ export async function linkNotes(access: Access, sourceId: string, targetId: stri
     : undefined;
   const insert = db().insert(links).values({ sourceId: a.id, targetId: b.id, type, provenance: "explicit", weight: 1, note, createdAt: Date.now() });
   const write = keepExisting
-    ? insert.onConflictDoNothing({ target })
-    : insert.onConflictDoUpdate({ target, set: { provenance: "explicit", weight: 1, note } });
+    ? insert.onConflictDoUpdate({ target, set: { carriedFrom: null } })
+    : insert.onConflictDoUpdate({ target, set: { provenance: "explicit", weight: 1, note, carriedFrom: null } });
   const statements = existing
     ? [write]
     : [write, db().insert(events).values(eventValues(access, a, "linked", { targetId: b.id, type }))];
@@ -57,6 +57,30 @@ export async function linkMentionedNotes(access: Access, sourceId: string, conte
   results.forEach((result, index) => {
     if (result.status === "rejected") console.error("mention link failed", sourceId, targets[index], result.reason);
   });
+}
+
+export async function carryExplicitLinks(fromId: string, toId: string, guard: SQL): Promise<void> {
+  const copy = (end: "sourceId" | "targetId", other: "sourceId" | "targetId") =>
+    db()
+      .insert(links)
+      .select(
+        db()
+          .select({ ...getTableColumns(links), [end]: sql<string>`${toId}`.as(links[end].name), carriedFrom: sql<string>`${fromId}`.as(links.carriedFrom.name) })
+          .from(links)
+          .where(and(eq(links[end], fromId), ne(links[other], toId), eq(links.provenance, "explicit"), guard)),
+      )
+      .onConflictDoUpdate({
+        target: [links.sourceId, links.targetId, links.type],
+        set: { provenance: "explicit", weight: sql`excluded.weight`, note: sql`excluded.note`, carriedFrom: fromId },
+        setWhere: eq(links.provenance, "inferred"),
+      });
+  await db().batch([copy("sourceId", "targetId"), copy("targetId", "sourceId")]);
+}
+
+export async function dropCarriedLinks(fromId: string, toId: string): Promise<void> {
+  await db()
+    .delete(links)
+    .where(and(eq(links.carriedFrom, fromId), or(eq(links.sourceId, toId), eq(links.targetId, toId))));
 }
 
 /** Removes the links between two notes in either direction. With `note`, only those links that carry it, so a dream can leave the owner's own link alone. */

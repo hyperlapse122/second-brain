@@ -279,6 +279,7 @@ export async function writeNote(
       workspaceId: note.workspaceId,
       dueAt: note.dueAt,
       doneAt: note.doneAt,
+      pinned: note.pinned,
       summary: note.summary,
       highlights: note.highlights,
       reason: snapshotReason,
