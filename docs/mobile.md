@@ -86,6 +86,9 @@ the library version in use no longer has its bug.
 | `SBTextObserverGuard.m` | React Native: the app freezes while unfolding, because a search field leaves an observer behind that makes text measurement wait for the main thread | [react-native#60891](https://github.com/react/react-native/pull/60891) |
 | `SBHeaderItemsGuard.m` | react-native-screens 4.31: the search tab's header buttons appear twice | none filed |
 
+`apps/mobile/plugins/with-android-release.js` adds one R8 keep rule: without it an Android release build dies at
+launch. Delete it once `expo-background-task` ships the rule ([expo#52414](https://github.com/expo/expo/pull/52414)).
+
 ## Checks
 
 `pnpm --filter @h82/brain-mobile typecheck` and `pnpm --filter @h82/brain-mobile test`. CI runs both in the
