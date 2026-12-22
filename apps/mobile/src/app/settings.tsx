@@ -1,23 +1,28 @@
 import { router, Stack } from "expo-router";
-import { Alert, Platform } from "react-native";
+import { useState } from "react";
+import { Platform } from "react-native";
 import { serverName } from "../core/outbox-status";
 import { prefsStore, setPrefs } from "../data/prefs";
 import { useCanWrite } from "../data/query";
 import { sessionStore, setShareWorkspace, signOut as signOutHere } from "../data/session";
 import { useStore } from "../data/store";
+import type { ConfirmationPrompt } from "../ui/confirmation.types";
 import { GroupedList, type Section } from "../ui/grouped";
 import { barIcons } from "../ui/icons";
 import { useWaitingRows, type WaitingRow } from "../ui/outbox-row";
 import { Row } from "../ui/row";
 import { WorkspacePicker } from "../ui/workspace-picker";
 
-const signOut = () =>
-  Alert.alert("로그아웃할까요?", "이 기기에 저장해 둔 읽기 자료를 지워요. 아직 보내지 못한 항목은 남아요.", [
-    { text: "취소", style: "cancel" },
-    { text: "로그아웃", style: "destructive", onPress: () => void signOutHere() },
-  ]);
+const signOut: ConfirmationPrompt = {
+  title: "로그아웃할까요?",
+  message: "이 기기에 저장해 둔 읽기 자료를 지워요. 아직 보내지 못한 항목은 남아요.",
+  cancelLabel: "취소",
+  confirmLabel: "로그아웃",
+  confirm: () => void signOutHere(),
+};
 
 export default function Settings() {
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
   const session = useStore(sessionStore);
   const { shareWorkspace, filterWorkspace } = useStore(prefsStore);
   const canWrite = useCanWrite();
@@ -61,7 +66,7 @@ export default function Settings() {
         ? waiting
         : [{ key: "none", render: () => <Row title="대기 중인 항목이 없어요" tone="text" /> }],
     },
-    { key: "sign-out", data: [{ key: "sign-out", render: () => <Row title="로그아웃" tone="destructive" onPress={signOut} /> }] },
+    { key: "sign-out", data: [{ key: "sign-out", render: () => <Row title="로그아웃" tone="destructive" onPress={() => setConfirmSignOut(true)} /> }] },
   ];
 
   return (
@@ -74,7 +79,7 @@ export default function Settings() {
           </Stack.Toolbar.Button>
         </Stack.Toolbar>
       ) : null}
-      <GroupedList sections={sections} keyExtractor={(item) => item.key} renderRow={(item) => item.render()} />
+      <GroupedList sections={sections} keyExtractor={(item) => item.key} renderRow={(item) => item.render()} confirmation={confirmSignOut ? signOut : null} onDismissConfirmation={() => setConfirmSignOut(false)} />
     </>
   );
 }

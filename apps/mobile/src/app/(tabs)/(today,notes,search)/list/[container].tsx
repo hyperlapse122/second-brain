@@ -1,5 +1,5 @@
 import { Stack, useLocalSearchParams } from "expo-router";
-import { ActivityIndicator } from "react-native";
+import { useMemo } from "react";
 import { useFilter, useNotes } from "../../../../data/query";
 import { GroupedList } from "../../../../ui/grouped";
 import { ComposeButton, ListHeader } from "../../../../ui/header";
@@ -7,19 +7,26 @@ import { useWide } from "../../../../ui/layout";
 import { ListDetail } from "../../../../ui/list-detail";
 import { NoteItem } from "../../../../ui/note-item";
 import { Empty, Failed, Loading } from "../../../../ui/status";
-import { StaleNotice } from "../../../../ui/stale";
-import { useTheme } from "../../../../ui/theme";
+import { staleMessage } from "../../../../ui/stale";
 
 /** `container` is a container id, `inbox`, or `all`. */
 export default function NoteList() {
   const { container, title } = useLocalSearchParams<{ container: string; title?: string }>();
   const filter = useFilter();
   const wide = useWide();
-  const theme = useTheme();
   // A container is in one workspace already; the filter narrows only the Inbox and the list of everything.
   const workspace = container === "inbox" || container === "all" ? filter : null;
   const query = useNotes(workspace, container === "all" ? null : container);
-  const notes = query.data?.pages.flatMap((page) => page.notes) ?? [];
+  const pages = query.data?.pages;
+  const notes = useMemo(() => {
+    const seen = new Set<string>();
+    return pages?.flatMap((page) => page.notes.filter((note) => {
+      if (seen.has(note.id)) return false;
+      seen.add(note.id);
+      return true;
+    })) ?? [];
+  }, [pages]);
+  const nextCursor = query.data?.pages.at(-1)?.next;
   return (
     <>
       <Stack.Screen options={{ title: title ?? (container === "inbox" ? "인박스" : "모든 노트"), headerLargeTitle: !wide }} />
@@ -40,15 +47,18 @@ export default function NoteList() {
             />
           ) : (
             <GroupedList
+              key={JSON.stringify([workspace, container])}
               sections={[{ key: "notes", data: notes }]}
               keyExtractor={(note) => note.id}
               renderRow={(note) => <NoteItem note={note} onOpen={onOpen} {...(selected === undefined ? {} : { selected: note.id === selected })} />}
               onRefresh={() => query.refetch()}
-              onEndReached={() => {
-                if (query.hasNextPage && !query.isFetchingNextPage) void query.fetchNextPage();
-              }}
-              header={query.isError ? <StaleNotice error={query.error} /> : null}
-              footer={query.isFetchingNextPage ? <ActivityIndicator color={theme.secondary} style={{ margin: 16 }} accessibilityLabel="더 불러오는 중" /> : null}
+              {...(nextCursor ? { nextPage: {
+                cursor: nextCursor,
+                load: () => void query.fetchNextPage({ cancelRefetch: false }),
+                failed: query.isFetchNextPageError,
+              } } : {})}
+              header={query.isError ? staleMessage(query.error) : null}
+              loadingMore={query.isFetchingNextPage}
             />
           )
         }

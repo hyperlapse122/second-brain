@@ -8,7 +8,7 @@ import type { SymbolName } from "../../../ui/icons";
 import { useWide } from "../../../ui/layout";
 import { ListDetail } from "../../../ui/list-detail";
 import { Row } from "../../../ui/row";
-import { StaleNotice } from "../../../ui/stale";
+import { staleMessage } from "../../../ui/stale";
 import { Failed, Loading } from "../../../ui/status";
 
 interface Entry {
@@ -58,7 +58,7 @@ function Containers() {
     <GroupedList
       sections={sections}
       keyExtractor={(row) => row.id}
-      header={containers.isError ? <StaleNotice error={containers.error} /> : null}
+      header={containers.isError ? staleMessage(containers.error) : null}
       onRefresh={() => containers.refetch()}
       renderRow={(row) => <Row icon={row.icon} title={row.title} subtitle={row.subtitle} value={row.value} chevron onPress={() => open(row)} />}
     />

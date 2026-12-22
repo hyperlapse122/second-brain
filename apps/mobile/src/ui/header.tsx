@@ -1,16 +1,13 @@
 import { router, Stack } from "expo-router";
-import { Platform, Pressable, StyleSheet, View } from "react-native";
+import { Platform } from "react-native";
 import { suggestionOf } from "../core/suggestion";
 import { acceptSuggestion, setDone, trashNote } from "../data/actions";
 import { setPrefs } from "../data/prefs";
 import { useCanWrite, useFilter, useNote, useWorkspaces } from "../data/query";
 import { barIcons } from "./icons";
-import { usePaneInsets } from "./insets";
 import { useSelection, useWide } from "./layout";
 import { moveNoteScreen, suggestionLabel } from "./note-item";
 import { shareNote } from "./note-view";
-import { SymbolIcon } from "./symbol";
-import { useTheme } from "./theme";
 
 /**
  * The right-hand bar items of a screen. They are system items with an icon and a title, so iOS can move them to the
@@ -82,28 +79,4 @@ export function ListHeader() {
 
 export const NoteHeader = ({ id }: { id: string }) => <HeaderItems list={false} noteId={id} />;
 
-/** Android writes a new note from a floating button; iOS from the bar. */
-export function ComposeButton() {
-  const theme = useTheme();
-  const canWrite = useCanWrite();
-  const insets = usePaneInsets();
-  if (Platform.OS === "ios" || !canWrite) return null;
-  return (
-    <View style={[styles.fab, { right: insets.right + 16, backgroundColor: theme.fill }]}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="새 노트"
-        onPress={() => router.push("/capture")}
-        android_ripple={{ color: theme.ripple }}
-        style={styles.fabPress}
-      >
-        <SymbolIcon name="add" size={24} />
-      </Pressable>
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({
-  fab: { position: "absolute", bottom: 16, borderRadius: 16, overflow: "hidden", elevation: 4 },
-  fabPress: { width: 56, height: 56, alignItems: "center", justifyContent: "center" },
-});
+export { ComposeButton } from "./compose-button";

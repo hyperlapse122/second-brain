@@ -1,8 +1,9 @@
+import { RNHostView } from "@expo/ui";
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { router, Stack, useCanGoBack, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { AccessibilityInfo, Alert, Platform, StyleSheet } from "react-native";
+import { AccessibilityInfo, Platform, StyleSheet } from "react-native";
 import { formatSize, fullDate } from "../core/format";
 import type { OutboxItem } from "../core/outbox";
 import { isForServer, outboxStatus } from "../core/outbox-status";
@@ -16,24 +17,11 @@ import { Row } from "../ui/row";
 import { Empty } from "../ui/status";
 import { Txt } from "../ui/text";
 
-const confirmRemove = (item: OutboxItem, onRemove: () => void) =>
-  Alert.alert("이 항목을 지울까요?", "서버에 아직 저장되지 않았어요. 지우면 되돌릴 수 없어요.", [
-    { text: "취소", style: "cancel" },
-    {
-      text: "지우기",
-      style: "destructive",
-      onPress: () => {
-        onRemove();
-        router.back();
-        remove(item.key);
-      },
-    },
-  ]);
-
 function WaitingItem({ item, onRemove }: { item: OutboxItem; onRemove: () => void }) {
   const session = useStore(sessionStore);
   const signedInTo = session.status === "signedIn" ? session.origin : null;
   const [copied, setCopied] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const { body, state } = item;
   const text = body.content;
   const copy = async () => {
@@ -50,7 +38,7 @@ function WaitingItem({ item, onRemove }: { item: OutboxItem; onRemove: () => voi
   if (state.kind === "failed" && state.workspaceRefused && isForServer(item, signedInTo)) {
     actions.push({ key: "default", render: () => <Row title="기본 워크스페이스로 보내기" tone="accent" onPress={() => retry(item.key, "retryInDefault")} /> });
   }
-  actions.push({ key: "remove", render: () => <Row title="지우기" tone="destructive" onPress={() => confirmRemove(item, onRemove)} /> });
+  actions.push({ key: "remove", render: () => <Row title="지우기" tone="destructive" onPress={() => setConfirmRemove(true)} /> });
 
   const sections: Section<WaitingRow>[] = [
     {
@@ -71,9 +59,9 @@ function WaitingItem({ item, onRemove }: { item: OutboxItem; onRemove: () => voi
               {
                 key: "text",
                 render: () => (
-                  <Txt selectable style={styles.text}>
-                    {text}
-                  </Txt>
+                  <RNHostView matchContents={{ vertical: true }}>
+                    <Txt selectable style={styles.text}>{text}</Txt>
+                  </RNHostView>
                 ),
               },
             ],
@@ -82,7 +70,25 @@ function WaitingItem({ item, onRemove }: { item: OutboxItem; onRemove: () => voi
       : []),
     { key: "actions", data: actions },
   ];
-  return <GroupedList sections={sections} keyExtractor={(row) => row.key} renderRow={(row) => row.render()} />;
+  return (
+    <GroupedList
+      sections={sections}
+      keyExtractor={(row) => row.key}
+      renderRow={(row) => row.render()}
+      confirmation={confirmRemove ? {
+        title: "이 항목을 지울까요?",
+        message: "서버에 아직 저장되지 않았어요. 지우면 되돌릴 수 없어요.",
+        cancelLabel: "취소",
+        confirmLabel: "지우기",
+        confirm: () => {
+          onRemove();
+          router.back();
+          remove(item.key);
+        },
+      } : null}
+      onDismissConfirmation={() => setConfirmRemove(false)}
+    />
+  );
 }
 
 /** One item the server does not have yet: read it, copy it, send it, or delete it. */

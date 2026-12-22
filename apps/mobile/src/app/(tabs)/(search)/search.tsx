@@ -7,7 +7,7 @@ import { GroupedList } from "../../../ui/grouped";
 import { ListHeader } from "../../../ui/header";
 import { ListDetail, type ListProps } from "../../../ui/list-detail";
 import { NoteItem } from "../../../ui/note-item";
-import { StaleNotice } from "../../../ui/stale";
+import { staleMessage } from "../../../ui/stale";
 import { Empty, Failed, Loading } from "../../../ui/status";
 
 function useDebounced(value: string, ms: number): string {
@@ -41,7 +41,7 @@ function Results({ query, onOpen, selected }: ListProps & { query: string }) {
       sections={[{ key: "hits", data: recall.data.hits }]}
       keyboardInsets
       keyExtractor={(note) => note.id}
-      header={recall.isError ? <StaleNotice error={recall.error} /> : null}
+      header={recall.isError ? staleMessage(recall.error) : null}
       renderRow={(note) => <NoteItem note={note} onOpen={onOpen} {...(selected === undefined ? {} : { selected: note.id === selected })} />}
     />
   );

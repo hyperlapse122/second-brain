@@ -1,7 +1,8 @@
-import { ActivityIndicator, ScrollView, StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { toApiError, userMessage } from "../core/api-error";
 import { Button } from "./button";
 import type { SymbolName } from "./icons";
+import { Progress } from "./progress";
 import { usePaneInsets } from "./insets";
 import { SymbolIcon } from "./symbol";
 import { Txt } from "./text";
@@ -22,14 +23,11 @@ function Centered({ children }: { children: React.ReactNode }) {
   );
 }
 
-export const Loading = () => {
-  const theme = useTheme();
-  return (
-    <Centered>
-      <ActivityIndicator size="large" color={theme.accent} accessibilityLabel="불러오는 중" />
-    </Centered>
-  );
-};
+export const Loading = () => (
+  <Centered>
+    <Progress />
+  </Centered>
+);
 
 interface Action {
   label: string;
