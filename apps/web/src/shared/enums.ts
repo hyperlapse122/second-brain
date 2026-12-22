@@ -46,6 +46,8 @@ export const INTEGRATION_PROVIDERS = ["notion", "ical", "imap", "m365", "google"
 export type IntegrationProvider = (typeof INTEGRATION_PROVIDERS)[number];
 /** Every note `source` an integration writes. A Microsoft 365 row writes `m365` for mail, `teams` for chats, and `outlook-calendar` for events. */
 export const INTEGRATION_NOTE_SOURCES = [...INTEGRATION_PROVIDERS, "teams", "outlook-calendar"] as const;
+/** A calendar note's due date is when the event starts, so a past one is not an overdue task. */
+export const CALENDAR_NOTE_SOURCES = ["ical", "outlook-calendar"] as const satisfies readonly (typeof INTEGRATION_NOTE_SOURCES)[number][];
 /** Note sources whose text is someone else's, or whose sync owns the note: mirrors, mail, and reviews. No agent or model rewrites them. */
 export const UNTRUSTED_NOTE_SOURCES: readonly string[] = [...INTEGRATION_NOTE_SOURCES, "email", "review"];
 /** The providers whose rows have no secret to hand over: the owner signs in through OAuth, and the row starts as `signin`. */

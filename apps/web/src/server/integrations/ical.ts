@@ -4,8 +4,7 @@ import { itemsAndRemovals, QUERIES } from "./query-cost.ts";
 import { MAX_ITEMS_PER_RUN, timeoutSignal, type Provider } from "./types.ts";
 
 export const DAY = 86_400_000;
-/** The window a calendar mirrors around now. The Outlook calendar part reads the same one. */
-export const LOOKBACK_DAYS = 2;
+const LOOKBACK_DAYS = 2;
 export const LOOKAHEAD_DAYS = 30;
 const MAX_FEED_BYTES = 5_000_000;
 

@@ -51,6 +51,23 @@ function graph(pages: unknown[][], forever = false) {
   return calls;
 }
 
+/** Graph's calendarView over a whole calendar: it answers the events that overlap the range the query asks for. */
+function graphCalendar(events: ReturnType<typeof event>[]) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const query = new URL(String(input)).searchParams;
+      const from = Date.parse(query.get("startDateTime")!);
+      const to = Date.parse(query.get("endDateTime")!);
+      const at = (time: { dateTime: string }) => Date.parse(`${time.dateTime}Z`);
+      return Response.json({ value: events.filter((e) => at(e.end) > from && at(e.start) < to).sort((a, b) => at(a.start) - at(b.start)) });
+    }),
+  );
+}
+
+const on = (id: string, day: string, from = "01:00", to = "01:30") =>
+  event({ id, subject: id, start: { dateTime: `${day}T${from}:00.0000000`, timeZone: "UTC" }, end: { dateTime: `${day}T${to}:00.0000000`, timeZone: "UTC" } });
+
 /** An in-memory mirror: note state keyed by external id. */
 function memoryMirror(known: Record<string, string> = {}) {
   const notes = new Map(Object.entries(known));
@@ -156,6 +173,21 @@ describe("outlook calendar part", () => {
     graph([[event({ isCancelled: true })]]);
     expect(await syncCalendar(context(empty.mirror), mine)).toMatchObject({ created: 0, removed: 0 });
     expect(empty.upserts).toEqual([]);
+  });
+
+  it("reaches fourteen days back for past events", async () => {
+    graphCalendar([on("outside", "2026-11-17", "22:00", "22:30"), on("inside", "2026-11-18")]);
+    const { mirror, upserts } = memoryMirror();
+    await syncCalendar(context(mirror), mine);
+    expect(upserts.map((u) => u.title)).toEqual(["inside"]);
+  });
+
+  it("writes every upcoming event before the most recent past ones when one run cannot hold them all", async () => {
+    const past = Array.from({ length: 12 }, (_, i) => new Date(Date.parse("2026-11-20T00:00:00Z") + i * 86_400_000).toISOString().slice(0, 10));
+    graphCalendar([...past, "2026-12-03", "2026-12-04", "2026-12-05"].map((day) => on(day, day)));
+    const { mirror, upserts } = memoryMirror();
+    await syncCalendar(context(mirror), mine);
+    expect(upserts.map((u) => u.title)).toEqual(["2026-12-03", "2026-12-04", "2026-12-05", "2026-12-01", "2026-11-30", "2026-11-29", "2026-11-28", "2026-11-27", "2026-11-26", "2026-11-25"]);
   });
 
   it("keeps the note of a past event that has left the window", async () => {

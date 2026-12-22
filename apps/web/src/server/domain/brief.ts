@@ -1,6 +1,7 @@
-import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, lte } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, notInArray } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { inboxNote, notes, type Note } from "../db/schema.ts";
+import { CALENDAR_NOTE_SOURCES } from "../../shared/enums.ts";
 import { readScope, type Access } from "./access.ts";
 import { countPendingDreams } from "./dreams/proposals.ts";
 import { listContainers, type ContainerSummary } from "./organize.ts";
@@ -25,7 +26,7 @@ export async function brief(access: Access, workspace?: string): Promise<Brief> 
   const open = and(live, isNotNull(notes.dueAt), isNull(notes.doneAt));
   const inbox = and(live, inboxNote);
   const [overdue, upcoming, inboxCount, inboxOldest, latestReview, week, projects, pendingDreams] = await Promise.all([
-    db().select().from(notes).where(and(open, lt(notes.dueAt, now))).orderBy(asc(notes.dueAt)).limit(20),
+    db().select().from(notes).where(and(open, lt(notes.dueAt, now), notInArray(notes.source, [...CALENDAR_NOTE_SOURCES]))).orderBy(asc(notes.dueAt)).limit(20),
     db()
       .select()
       .from(notes)

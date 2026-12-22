@@ -1,12 +1,13 @@
 import { z } from "zod";
 import { GraphClient } from "./graph-client.ts";
-import { DAY, LOOKAHEAD_DAYS, LOOKBACK_DAYS } from "./ical.ts";
+import { DAY, LOOKAHEAD_DAYS } from "./ical.ts";
 import { GRAPH, IMMUTABLE_IDS } from "./m365-graph.ts";
 import { m365ConfigSchema, M365Tokens } from "./m365-auth.ts";
 import { parseOAuthSecret } from "./oauth.ts";
 import { hasOutlookIcalFeed } from "./outlook-ical-feed.ts";
 import { MAX_ITEMS_PER_RUN, type SyncContext, type SyncOutcome } from "./types.ts";
 
+const LOOKBACK_DAYS = 14;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
 
@@ -110,7 +111,9 @@ export async function syncCalendar(ctx: SyncContext, deps: { hasOutlookIcal: (wo
       if (!liveIds.has(externalId) && start >= now) if (await mirror.remove(externalId)) removed++;
     }
   }
-  for (const o of live) {
+  const upcoming = live.filter((o) => o.startMs >= now).sort((a, b) => a.startMs - b.startMs);
+  const past = live.filter((o) => o.startMs < now).sort((a, b) => b.startMs - a.startMs);
+  for (const o of [...upcoming, ...past]) {
     if (written >= MAX_ITEMS_PER_RUN) break;
     if (known.get(o.externalId)?.version === o.version) continue;
     const result = await mirror.upsert({ externalId: o.externalId, version: o.version, title: o.title, content: o.content, kind: "meeting", dueAt: o.startMs, tags: ["calendar"], externalUrl: o.url }, now);
