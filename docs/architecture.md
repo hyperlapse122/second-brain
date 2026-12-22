@@ -268,7 +268,9 @@ Building a Second Brain method:
   - **Teams chats (part of Microsoft 365).** Read through the same sign-in as mail, with delegated `Chat.Read` (add it
     to the Entra app's API permissions). One note per chat per Seoul day (`teams:<chatId>:<YYYY-MM-DD>`), holding a
     summary and a capped transcript; a day is rebuilt when a message in it is added, edited, or deleted. The cursor is
-    the newest last-message time handled plus, per chat, the newest `lastModifiedDateTime` already mirrored. It is not
+    the newest last-message time handled plus, per chat, the newest `lastModifiedDateTime` already mirrored. A 404 on the
+    first page of a chat's messages means the chat is gone; on a later page the read is incomplete, so the chat's notes
+    and mark stay as they are, the other chats go on, and the next run reads it again. It is not
     a mail source: the mail deletion probe skips chat notes, and there is no original to read back from a mailbox.
     `config.chat` holds the chat policy, which exists to keep small talk (잡담) out of the brain. Its `triage.mode` is
     `model` (the default: the Clef decision model with the same model, instructions, and threshold fields as mail,
