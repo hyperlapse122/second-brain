@@ -6,6 +6,8 @@ import type { PatchSecret } from "./secret.ts";
 export interface SyncContext {
   integration: Integration;
   secret: string;
+  /** The signed-in account's name, for a provider whose login is the owner's account connection. */
+  account?: string;
   config: Record<string, unknown>;
   cursor: Record<string, unknown>;
   mirror: Mirror;
@@ -54,7 +56,7 @@ export interface MailSource {
 }
 
 /** What opening a mail source needs: the same row, secret, and config a sync gets. */
-export type SourceContext = Pick<SyncContext, "integration" | "secret" | "config" | "patchSecret">;
+export type SourceContext = Pick<SyncContext, "integration" | "secret" | "account" | "config" | "patchSecret">;
 
 export interface Provider {
   /**

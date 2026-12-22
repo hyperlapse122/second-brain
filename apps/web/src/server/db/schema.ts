@@ -2,6 +2,8 @@ import { and, isNull, ne, sql } from "drizzle-orm";
 import type { ModelMessage } from "@tanstack/ai";
 import { index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import {
+  ACCOUNT_PROVIDERS,
+  ACCOUNT_STATUSES,
   CONTAINER_KINDS,
   DREAM_STATUSES,
   ENRICH_STATES,
@@ -243,6 +245,23 @@ export const integrations = sqliteTable(
   (t) => [uniqueIndex("integrations_oauth_state_unique").on(t.oauthState)],
 );
 
+/** The owner's one sign-in to a provider that every workspace shares. */
+export const accountConnections = sqliteTable(
+  "account_connections",
+  {
+    provider: text("provider", { enum: ACCOUNT_PROVIDERS }).primaryKey(),
+    /** The signed-in account's name; null until the first sign-in. */
+    account: text("account"),
+    /** The OAuth secret, AES-GCM; "" until the first sign-in starts. */
+    secretEnc: text("secret_enc").notNull().default(""),
+    status: text("status", { enum: ACCOUNT_STATUSES }).notNull().default("signin"),
+    lastError: text("last_error"),
+    /** The `state` of a sign-in in progress, so the callback finds its connection. Cleared once used. */
+    oauthState: text("oauth_state").unique(),
+    createdAt: timestamp("created_at").notNull().default(now),
+  },
+);
+
 export const integrationItems = sqliteTable(
   "integration_items",
   {
@@ -371,6 +390,7 @@ export type Note = typeof notes.$inferSelect;
 export type NoteVersion = typeof noteVersions.$inferSelect;
 export type Link = typeof links.$inferSelect;
 export type Integration = typeof integrations.$inferSelect;
+export type AccountConnection = typeof accountConnections.$inferSelect;
 export type McpServer = typeof mcpServers.$inferSelect;
 export type NoteSource = typeof noteSources.$inferSelect;
 export type DreamProposal = typeof dreamProposals.$inferSelect;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Integration } from "../db/schema.ts";
+import { usesAccountLogin } from "../../shared/enums.ts";
 import { toBase64Url } from "../lib/crypto.ts";
 import type { PatchSecret } from "./secret.ts";
 import { timeoutSignal } from "./types.ts";
@@ -25,8 +25,11 @@ export class NetworkError extends Error {
   }
 }
 
+/** Where the owner signs in: once for every workspace on the account page, otherwise on the connection itself. */
+const signinPage = (provider: string) => (usesAccountLogin(provider.toLowerCase()) ? "설정 → 계정" : "설정 → 연결");
+
 /** The error for a row that has no usable login, naming the provider the owner signs in to. */
-export const notSignedIn = (provider: string) => new SigninRequiredError(`${provider} 로그인이 필요합니다. 설정 → 연결에서 로그인하세요.`);
+export const notSignedIn = (provider: string) => new SigninRequiredError(`${provider} 로그인이 필요합니다. ${signinPage(provider)}에서 로그인하세요.`);
 
 /** PKCE S256: the challenge is the base64url SHA-256 of the verifier (RFC 7636). */
 export async function pkceChallenge(verifier: string): Promise<string> {
@@ -43,10 +46,10 @@ export interface TokenResponse {
 export const tokensSchema = z.object({ refreshToken: z.string(), accessToken: z.string(), expiresAt: z.number(), scope: z.string() });
 export type StoredTokens = z.infer<typeof tokensSchema>;
 
-/** `secret_enc` of an OAuth row once decrypted: "" until the first login, else this as JSON. */
+/** `secret_enc` of an OAuth login once decrypted: "" until the first login, else this as JSON. */
 export const oauthSecretSchema = z.object({
   tokens: tokensSchema.optional(),
-  /** A login in progress. Its `state` lives in `integrations.oauth_state`. */
+  /** A login in progress. Its `state` lives in the same row's `oauth_state`. */
   pending: z.object({ verifier: z.string(), redirectUri: z.string() }).optional(),
 });
 export type OAuthSecret = z.infer<typeof oauthSecretSchema>;
@@ -76,7 +79,7 @@ export async function postTokenForm(endpoint: TokenEndpoint, form: Record<string
   const json = (await response.json().catch(() => ({}))) as Partial<TokenResponse> & { error?: string; error_description?: string };
   if (!response.ok || typeof json.access_token !== "string") {
     const detail = (json.error_description ?? "").split(/\r?\n/)[0]?.slice(0, 200);
-    if (json.error && endpoint.signinErrors.has(json.error)) throw new SigninRequiredError(`${endpoint.label} 로그인이 만료되었습니다 (${json.error}). 설정 → 연결에서 다시 로그인하세요.`);
+    if (json.error && endpoint.signinErrors.has(json.error)) throw new SigninRequiredError(`${endpoint.label} 로그인이 만료되었습니다 (${json.error}). ${signinPage(endpoint.label)}에서 다시 로그인하세요.`);
     throw new Error(`${endpoint.label} sign-in service refused the request (${json.error ?? response.status})${detail ? `: ${detail}` : ""}`);
   }
   return { access_token: json.access_token, expires_in: Number(json.expires_in) || 3600, ...(json.refresh_token ? { refresh_token: json.refresh_token } : {}), ...(json.scope ? { scope: json.scope } : {}) };
@@ -158,17 +161,22 @@ export async function bearerCall(getToken: (force: boolean) => Promise<string>, 
 export interface LoginProvider {
   /** Names the provider in messages: "Google". */
   name: string;
-  /** The `config` key that holds the signed-in account. */
-  accountKey: "upn" | "email" | "login";
   /** What the tokens' `scope` stands for when the token endpoint's reply omits it. */
   scopeIfUnstated: string;
-  authorizeUrl(input: { row: Integration; redirectUri: string; state: string; challenge: string; loginHint?: string }): string;
+  /** `config` is the integration row's; an account sign-in has none and passes `{}`. */
+  authorizeUrl(input: { config: Record<string, unknown>; redirectUri: string; state: string; challenge: string; loginHint?: string }): string;
   /** Trades the authorization code for tokens. */
-  redeem(row: Integration, input: { code: string; redirectUri: string; verifier: string }): Promise<TokenResponse>;
+  redeem(config: Record<string, unknown>, input: { code: string; redirectUri: string; verifier: string }): Promise<TokenResponse>;
   /** The signed-in account's name, or undefined when the provider does not give one. */
   identify(accessToken: string): Promise<string | undefined>;
   /** Throws when the tokens lack something the sync needs. */
   checkGrant?(issued: TokenResponse): void;
+}
+
+/** The sign-in of a provider whose tokens live on each integration row. */
+export interface RowLoginProvider extends LoginProvider {
+  /** The `config` key that holds the signed-in account. */
+  accountKey: "upn" | "email";
 }
 
 /** Reads the signed-in account's profile with a fresh access token. */

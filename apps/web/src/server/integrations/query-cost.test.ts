@@ -277,6 +277,6 @@ describe("github", () => {
 describe("the declared worst cases", () => {
   it("add up as derived in query-cost.ts and the provider comments, MIP session and per-part token refreshes included", () => {
     expect(MAIL_QUERIES).toBe(312);
-    expect({ github: github.maxQueries, google: google.maxQueries, ical: ical.maxQueries, notion: notion.maxQueries, imap: imap.maxQueries, m365: m365.maxQueries }).toEqual({ github: 241, google: 291, ical: 211, notion: 211, imap: 312, m365: 745 });
+    expect({ github: github.maxQueries, google: google.maxQueries, ical: ical.maxQueries, notion: notion.maxQueries, imap: imap.maxQueries, m365: m365.maxQueries }).toEqual({ github: 247, google: 291, ical: 211, notion: 211, imap: 312, m365: 745 });
   });
 });
