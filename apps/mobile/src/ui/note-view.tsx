@@ -4,6 +4,7 @@ import { RefreshControl, ScrollView, Share, StyleSheet, View } from "react-nativ
 import { toApiError } from "../core/api-error";
 import { bodyWithoutTitle, formatDue, fullDate } from "../core/format";
 import { containerKindLabel, kindLabel, linkLabel, sourceLabel, statusLabel } from "../core/labels";
+import { linkTarget } from "../core/links";
 import { suggestionOf } from "../core/suggestion";
 import { acceptSuggestion, restoreNote, setDone } from "../data/actions";
 import { useCanWrite, useNote, useWorkspaces } from "../data/query";
@@ -43,6 +44,7 @@ function Body({ detail, openNote }: { detail: NoteDetail; openNote: (id: string)
   const workspaces = useWorkspaces().data?.workspaces;
   const session = useStore(sessionStore);
   const origin = session.status === "signedIn" ? session.origin : "";
+  const source = note.url ? linkTarget(note.url, origin) : null;
   const suggestion = suggestionOf(note);
   const workspace = workspaces?.find((w) => w.slug === note.workspace)?.name ?? note.workspace;
   const meta = [kindLabel(note.kind), note.status === "canonical" ? "" : statusLabel(note.status), workspace, note.container ?? "인박스"];
@@ -130,11 +132,22 @@ function Body({ detail, openNote }: { detail: NoteDetail; openNote: (id: string)
 
       <Markdown source={bodyWithoutTitle(note.content, note.title)} origin={origin} openNote={openNote} />
 
-      {note.url ? (
+      {note.url && source ? (
         <>
           <Heading>출처</Heading>
           <View style={styles.rows}>
-            <Row icon="external" title={note.url} titleLines={2} tone="accent" accessibilityRole="link" onPress={() => openExternal(note.url!)} />
+            {source.type === "none" ? (
+              <Row icon="external" title={note.url} titleLines={2} />
+            ) : (
+              <Row
+                icon="external"
+                title={note.url}
+                titleLines={2}
+                tone="accent"
+                accessibilityRole="link"
+                onPress={() => (source.type === "note" ? openNote(source.id) : openExternal(source.url))}
+              />
+            )}
           </View>
         </>
       ) : null}
