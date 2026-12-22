@@ -4,15 +4,15 @@ import { db } from "../../db/client.ts";
 import { queriesLeft } from "../../db/query-budget.ts";
 import { notes } from "../../db/schema.ts";
 import { countHolders, MAX_RETAG_NOTES } from "./kinds.ts";
-import { dreamKeys, insertDream, QUERY_RESERVE } from "./proposals.ts";
+import { dreamKeys, insertDream, QUERY_RESERVE, recurringKey } from "./proposals.ts";
 
 const spellingKey = (tag: string) => tag.replace(/[-_\s]/g, "");
 
 /**
  * Groups the workspace's tags that differ only in separators (`meeting-notes`, `meeting_notes`, `meetingnotes`) and
  * proposes rewriting each group to its most used spelling. A group that would rewrite too many notes is left alone,
- * and so are the notes a sync owns: it resets their tags. Stops early when the night's D1 query budget runs low; the
- * rest is proposed the next night. Returns how many proposals it stored.
+ * and so are the notes a sync owns: it resets their tags. Stops early when the run's D1 query budget runs low; the next run proposes
+ * the rest. Returns how many proposals it stored.
  */
 export async function runRetags(workspaceId: string): Promise<number> {
   if (queriesLeft() < QUERY_RESERVE) return 0;
@@ -38,8 +38,8 @@ export async function runRetags(workspaceId: string): Promise<number> {
     const ranked = [...spellings].sort(([a, na], [b, nb]) => nb - na || a.length - b.length || a.localeCompare(b));
     const to = ranked[0]![0];
     const from = ranked.slice(1).map(([tag]) => tag).sort();
-    const key = `retag:${from.join(",")}|${to}`;
-    if (known.has(key) || (await countHolders(workspaceId, from)) > MAX_RETAG_NOTES) continue;
+    const key = recurringKey(known, `retag:${from.join(",")}|${to}`);
+    if (key === null || (await countHolders(workspaceId, from)) > MAX_RETAG_NOTES) continue;
     const stored = await insertDream({
       workspaceId,
       key,

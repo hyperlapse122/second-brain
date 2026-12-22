@@ -25,6 +25,7 @@ export const SERVER_FN_PARITY: Record<string, Parity> = {
   revokeOtherSessionsFn: { excluded: `${ownerAccount} A client must not be able to sign the owner out of every other device.` },
   getBriefFn: { tool: "brief" },
   listDreamProposalsFn: { tool: "list_proposals" },
+  runDreamsFn: { tool: "run_dreams" },
   resolveDreamProposalFn: { tool: "resolve_proposal" },
   listConnectionsFn: { excluded: "Owner-session only: OAuth connections are managed from the owner's dashboard session, never by a delegated client, like access tokens." },
   revokeConnectionFn: { excluded: "Owner-session only: a delegated client must not be able to disconnect other agents or itself." },

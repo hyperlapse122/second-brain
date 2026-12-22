@@ -14,15 +14,15 @@ beforeEach(() => vi.clearAllMocks());
 
 describe("runNightlyDreams", () => {
   it("pushes once, pointing at the queue, when the night added proposals", async () => {
-    mocks.runDreams.mockResolvedValue({ created: 3, judged: 7 });
+    mocks.runDreams.mockResolvedValue({ created: 3, judged: 7, failed: 0, more: false });
 
-    expect(await runNightlyDreams()).toEqual({ created: 3, judged: 7 });
+    expect(await runNightlyDreams()).toEqual({ created: 3, judged: 7, failed: 0, more: false });
     expect(mocks.broadcast).toHaveBeenCalledOnce();
     expect(mocks.broadcast).toHaveBeenCalledWith(expect.objectContaining({ title: "정리 제안 3건", url: "/dreams" }));
   });
 
   it("stays quiet when the night found nothing new", async () => {
-    mocks.runDreams.mockResolvedValue({ created: 0, judged: 4 });
+    mocks.runDreams.mockResolvedValue({ created: 0, judged: 4, failed: 0, more: false });
 
     await runNightlyDreams();
     expect(mocks.broadcast).not.toHaveBeenCalled();

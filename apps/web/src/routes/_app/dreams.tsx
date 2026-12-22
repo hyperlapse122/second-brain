@@ -1,20 +1,23 @@
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
 import { MoonStarIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PageHeader } from "@/components/page-header";
 import { WsDot } from "@/components/ws-dot";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Spinner } from "@/components/ui/spinner";
+import { toast } from "@/components/ui/toast";
 import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { dreamsQuery, noteKeys } from "@/lib/queries";
 import { useBrainMutation } from "@/lib/use-brain-mutation";
 import { useWorkspaceScope } from "@/lib/workspace";
+import { DREAM_LIST_LIMIT } from "@/shared/dream";
 import { isDreamInProgress, type DreamStatus } from "@/shared/enums";
-import { resolveDreamProposalFn, type listDreamProposalsFn } from "@/server/fns/dreams";
+import { resolveDreamProposalFn, runDreamsFn, type listDreamProposalsFn } from "@/server/fns/dreams";
 
 /** The second list: what was applied, and what is being applied or reverted right now. */
 const SHOWN_AFTER_PENDING: DreamStatus[] = ["applied", "applying", "reverting"];
@@ -37,6 +40,78 @@ const DONE = {
   revert: "되돌렸어요",
 } as const;
 
+function useDreamSweep(workspace: string | undefined) {
+  const qc = useQueryClient();
+  const runRound = useServerFn(runDreamsFn);
+  const stopped = useRef(false);
+  const [found, setFound] = useState(0);
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => {
+    stopped.current = false;
+    return () => {
+      stopped.current = true;
+    };
+  }, []);
+  const sweep = useMutation({
+    mutationFn: async () => {
+      stopped.current = false;
+      setStopping(false);
+      setFound(0);
+      const total = { created: 0, failed: false };
+      for (let more = true; more && !stopped.current; ) {
+        const round = await runRound({ data: { workspace } });
+        more = round.more;
+        total.created += round.created;
+        total.failed ||= round.failed > 0;
+        await Promise.all(["dreams", "brief"].map((key) => qc.invalidateQueries({ queryKey: [key] })));
+        setFound(total.created);
+      }
+      return total;
+    },
+    onSuccess: ({ created, failed }) =>
+      toast.add({
+        title: created > 0 ? `정리 제안을 ${created}건 찾았어요` : failed ? "비교하지 못한 노트가 있어요" : "새로 정리할 것이 없어요",
+        ...(failed ? { description: "일부 노트는 비교하지 못했어요. 다음 정리 때 다시 시도해요." } : {}),
+        type: failed ? "warning" : "success",
+        timeout: 4000,
+      }),
+    onError: (error) => toast.add({ title: "정리를 끝내지 못했어요", description: error.message, type: "error" }),
+  });
+  return {
+    start: () => sweep.mutate(),
+    stop: () => {
+      stopped.current = true;
+      setStopping(true);
+    },
+    running: sweep.isPending,
+    stopping,
+    found,
+  };
+}
+
+function SweepButton({ workspace }: { workspace: string | undefined }) {
+  const sweep = useDreamSweep(workspace);
+  if (!sweep.running) {
+    return (
+      <Button size="sm" onClick={sweep.start}>
+        <MoonStarIcon data-icon="inline-start" />
+        지금 정리
+      </Button>
+    );
+  }
+  return (
+    <>
+      <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
+        <Spinner />
+        {sweep.found > 0 ? `${sweep.found}건 찾음` : "찾는 중"}
+      </span>
+      <Button size="sm" variant="outline" disabled={sweep.stopping} onClick={sweep.stop}>
+        {sweep.stopping ? "멈추는 중" : "멈추기"}
+      </Button>
+    </>
+  );
+}
+
 function DreamsPage() {
   const { slug, current, wsById } = useWorkspaceScope();
   const { data: pending } = useSuspenseQuery(dreamsQuery(slug, "pending"));
@@ -54,7 +129,7 @@ function DreamsPage() {
 
   return (
     <>
-      <PageHeader title="정리 제안" description="밤사이 찾은 중복, 모순, 태그 표기, 보관할 프로젝트, 인박스에 머문 노트예요. 적용하기 전에는 아무것도 바뀌지 않아요" />
+      <PageHeader title="정리 제안" description="합칠 노트, 낡은 기록, 태그 표기, 보관할 프로젝트, 인박스에 머문 노트예요. 적용하기 전에는 아무것도 바뀌지 않아요" actions={<SweepButton key={slug} workspace={slug} />} />
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-12 px-4 py-6 md:px-6 lg:py-10">
         {pending.length === 0 ? (
           <Empty className="py-16">
@@ -63,11 +138,14 @@ function DreamsPage() {
                 <MoonStarIcon className="size-5" />
               </span>
               <EmptyTitle>기다리는 제안이 없어요</EmptyTitle>
-              <EmptyDescription>매일 새벽 3시 30분에 겹치거나 어긋난 기록과 오래 머문 프로젝트를 찾아봐요. 찾으면 알림으로 알려 드려요.</EmptyDescription>
+              <EmptyDescription>매일 새벽 3시 30분에 겹치거나 어긋난 기록과 오래 머문 프로젝트를 찾아봐요. 기다리지 않으려면 지금 정리를 누르세요.</EmptyDescription>
             </EmptyHeader>
           </Empty>
         ) : (
-          <ul className="flex flex-col gap-4">{pending.map(card)}</ul>
+          <div className="flex flex-col gap-4">
+            <ul className="flex flex-col gap-4">{pending.map(card)}</ul>
+            {pending.length === DREAM_LIST_LIMIT ? <p className="px-3 text-sm text-muted-foreground">한 번에 최근 제안 {DREAM_LIST_LIMIT}건까지 보여요. 더 있으면 처리한 만큼 이어서 나타나요.</p> : null}
+          </div>
         )}
         {applied.length > 0 ? (
           <section aria-labelledby="applied-dreams" className="flex flex-col gap-3">

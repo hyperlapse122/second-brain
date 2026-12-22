@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { DREAM_LIST_LIMIT } from "../../../shared/dream.ts";
 import { DREAM_STATUSES, isDreamInProgress } from "../../../shared/enums.ts";
 import { listAccessibleWorkspaces } from "../../domain/access.ts";
 import { DREAM_ACTIONS, listDreams, resolveDream, type DreamView } from "../../domain/dreams/proposals.ts";
+import { runDreamRound } from "../../domain/dreams/run.ts";
 import { oneLine } from "../../views.ts";
 import { workspace, type ToolContext } from "./shared.ts";
 
@@ -32,16 +34,36 @@ export function registerDreamTools({ access, tool }: ToolContext): void {
     {
       title: "List cleanup proposals",
       description:
-        "List the fixes the nightly dream pass proposed: merging duplicate notes, deprecating a note a newer one replaces, unifying spelling variants of a tag, archiving a project whose deadline passed or that went quiet, and moving an inbox note into the container its suggestion names. A pair of notes is judged again after either note changes, unless a proposal for it was already applied or dismissed. Nothing is applied until the owner or a client with write access calls resolve_proposal. Defaults to every status; pass status pending for the queue. A proposal that is applying or reverting is being worked on and cannot be resolved until it finishes.",
+        "List the fixes the dream pass, nightly or started with run_dreams, proposed: merging notes that belong together, deprecating a note a newer one replaces, unifying spelling variants of a tag, archiving a project whose deadline passed or that went quiet, and moving an inbox note into the container its suggestion names. A pair of notes is judged again after either note changes, unless a proposal for it was already applied or dismissed. Nothing is applied until the owner or a client with write access calls resolve_proposal. Defaults to every status; pass status pending for the queue. A proposal that is applying or reverting is being worked on and cannot be resolved until it finishes.",
       input: z.object({ workspace, status: z.enum(DREAM_STATUSES).optional() }),
     },
     async (a) => {
       const [views, workspaces] = await Promise.all([listDreams(access, a), listAccessibleWorkspaces(access)]);
       const slugs = new Map(workspaces.map((w) => [w.id, w.slug]));
       return {
-        text: views.length ? views.map((v) => describe(v, slugs.get(v.workspaceId) ?? v.workspaceId)).join("\n") : "No proposals.",
+        text: views.length ? [...views.map((v) => describe(v, slugs.get(v.workspaceId) ?? v.workspaceId)), ...(views.length === DREAM_LIST_LIMIT ? [`A listing shows at most the newest ${DREAM_LIST_LIMIT}; resolve some to see any others.`] : [])].join("\n") : "No proposals.",
         data: { proposals: views.map((v) => ({ id: v.id, workspace: slugs.get(v.workspaceId) ?? v.workspaceId, status: v.status, reason: v.reason, change: v.change, titles: v.titles, affected: v.affected, revertible: v.revertible })) },
       };
+    },
+  );
+
+  tool(
+    "run_dreams",
+    {
+      title: "Look for cleanups now",
+      description:
+        "Look for cleanups right now instead of waiting for the nightly dream pass, and queue what it finds as proposals. It changes no note; read the queue with list_proposals. Without a workspace it covers every active workspace you may access. One call judges up to 10 pairs of related notes with an LLM and can take a minute. When the result says more is true, work is left: call it again to go on. Use it when the user asks to clean up or tidy their notes.",
+      input: z.object({ workspace: z.string().optional().describe("Workspace slug or id. Omit for every active workspace you may access.") }),
+      write: true,
+    },
+    async (a) => {
+      const r = await runDreamRound(access, a.workspace);
+      const text = [
+        `Queued ${r.created} new proposal(s) after judging ${r.judged} pair(s).`,
+        r.failed > 0 ? `${r.failed} pair(s) could not be judged and stay for a later run.` : "",
+        r.more ? "More is waiting: call run_dreams again." : r.failed > 0 ? "" : "Nothing more to find now.",
+      ];
+      return { text: text.filter(Boolean).join(" "), data: { ...r } };
     },
   );
 

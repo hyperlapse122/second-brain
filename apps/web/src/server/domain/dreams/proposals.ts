@@ -1,5 +1,5 @@
-import { and, count, desc, eq, exists, inArray, lt, ne, or } from "drizzle-orm";
-import type { DreamChange, Versions } from "../../../shared/dream.ts";
+import { and, count, desc, eq, exists, inArray, like, lt, ne, or } from "drizzle-orm";
+import { DREAM_LIST_LIMIT, type DreamChange, type Versions } from "../../../shared/dream.ts";
 import { DREAM_IN_PROGRESS, isDreamInProgress, type DreamStatus } from "../../../shared/enums.ts";
 import { db } from "../../db/client.ts";
 import { containers, dreamProposals, notes, type DreamProposal } from "../../db/schema.ts";
@@ -9,7 +9,6 @@ import { conflict, DomainError, notFound } from "../errors.ts";
 import { wasUndone } from "../history.ts";
 import { countHolders, handlerOf, type Claim, type Release } from "./kinds.ts";
 
-const LIST_LIMIT = 50;
 const ID_CHUNK = 90;
 
 const chunks = <T>(values: readonly T[]): T[][] => {
@@ -26,7 +25,7 @@ export interface NewDream {
   basis: Versions;
 }
 
-/** One pair costs a handful of queries, a retag a few more; a nightly phase stops with this many D1 queries left so the rest of the run can finish. */
+/** A phase starts no more work with fewer D1 queries left than this. A batch of pairs costs about 12. */
 export const QUERY_RESERVE = 20;
 
 /**
@@ -49,24 +48,43 @@ export async function insertDream(dream: NewDream): Promise<boolean> {
 
 const notStale = ne(dreamProposals.status, "stale");
 
-/** The status of the live proposal under a key, or undefined when there is none. */
-export async function dreamStatus(workspaceId: string, key: string): Promise<Pick<DreamProposal, "id" | "status" | "basis"> | undefined> {
+const PAIR_PREFIX = "pair:";
+
+/** The key of the proposal about two notes, in whichever order they come. */
+export const pairKey = (a: string, b: string) => `${PAIR_PREFIX}${[a, b].sort().join(":")}`;
+
+export type PairDream = Pick<DreamProposal, "key" | "id" | "status" | "basis">;
+
+/** Every live proposal about a pair of notes in these workspaces. */
+export async function pairDreams(workspaceIds: readonly string[]): Promise<PairDream[]> {
   return db()
-    .select({ id: dreamProposals.id, status: dreamProposals.status, basis: dreamProposals.basis })
+    .select({ key: dreamProposals.key, id: dreamProposals.id, status: dreamProposals.status, basis: dreamProposals.basis })
     .from(dreamProposals)
-    .where(and(eq(dreamProposals.workspaceId, workspaceId), eq(dreamProposals.key, key), notStale))
-    .get();
+    .where(and(inArray(dreamProposals.workspaceId, [...workspaceIds]), like(dreamProposals.key, `${PAIR_PREFIX}%`), notStale));
 }
 
-/** Marks a pending proposal stale, as applying it would, so a night can propose afresh for notes that moved on. Returns whether it did. */
+/** Marks a pending proposal stale. Returns whether it did. */
 export async function staleIfPending(id: string): Promise<boolean> {
   return (await move(id, "pending", "stale")) !== undefined;
 }
 
-/** The keys a night need not propose again, in one query. */
-export async function dreamKeys(workspaceId: string): Promise<Set<string>> {
-  const rows = await db().select({ key: dreamProposals.key }).from(dreamProposals).where(and(eq(dreamProposals.workspaceId, workspaceId), notStale));
-  return new Set(rows.map((r) => r.key));
+/** The status of the live proposal under each key of the workspace, in one query. */
+export async function dreamKeys(workspaceId: string): Promise<Map<string, DreamStatus>> {
+  const rows = await db()
+    .select({ key: dreamProposals.key, status: dreamProposals.status })
+    .from(dreamProposals)
+    .where(and(eq(dreamProposals.workspaceId, workspaceId), notStale));
+  return new Map(rows.map((r) => [r.key, r.status]));
+}
+
+/**
+ * The key to propose a recurring fix under, or null when its proposal is pending, in progress, dismissed, or reverted. An
+ * applied proposal keeps its row for a revert, so the next fix takes a numbered key.
+ */
+export function recurringKey(known: ReadonlyMap<string, DreamStatus>, key: string): string | null {
+  let candidate = key;
+  for (let n = 2; known.get(candidate) === "applied"; n++) candidate = `${key}#${n}`;
+  return known.has(candidate) ? null : candidate;
 }
 
 export async function countPendingDreams(workspaceIds: readonly string[]): Promise<number> {
@@ -105,7 +123,7 @@ export async function listDreams(
     .from(dreamProposals)
     .where(and(inArray(dreamProposals.workspaceId, scope), statusFilter(filter.status)))
     .orderBy(desc(dreamProposals.createdAt))
-    .limit(LIST_LIMIT);
+    .limit(DREAM_LIST_LIMIT);
   const ids = [...new Set(rows.flatMap(revertNeeds))];
   const [titled, named] = ids.length
     ? await Promise.all([

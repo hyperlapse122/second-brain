@@ -165,7 +165,7 @@ export const links = sqliteTable(
 );
 
 /**
- * Fixes the nightly dream pass found, waiting for the owner. `key` is unique per workspace, so a rerun, or a pair the
+ * Fixes a dream pass found, waiting for the owner. `key` is unique per workspace, so a rerun, or a pair the
  * owner dismissed, never makes a second row. `basis` holds the versions the proposal read and `applied` the versions
  * applying it produced.
  */
