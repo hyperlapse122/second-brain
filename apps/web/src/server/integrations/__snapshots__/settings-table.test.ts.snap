@@ -112,7 +112,7 @@ exports[`settingsPatchShape > is the input schema the MCP tool and the server fu
     },
     "github": {
       "additionalProperties": false,
-      "description": "github rows only: replaces the whole scope. involvement is mine (what the account opened, is assigned to, was mentioned or asked for a review in, or commented on) or all; repos is required and lists owners (an organization or a user, the signed-in account included) or owner/name repositories; list_github_owners shows the owners. Notes already made stay.",
+      "description": "github rows only: replaces the whole scope. involvement is mine (what the account opened, is assigned to, was mentioned or asked for a review in, or commented on) or all; repos is required and lists owners (an organization or a user, the signed-in account included) or owner/name repositories; list_github_owners shows the owners. Notes already made stay, and those outside the new scope stop updating.",
       "properties": {
         "involvement": {
           "default": "mine",

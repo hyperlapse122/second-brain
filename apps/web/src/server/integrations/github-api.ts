@@ -94,8 +94,8 @@ const searchSchema = z.object({
   search: z.object({ issueCount: z.number(), discussionCount: z.number(), pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }), nodes: z.array(nodeSchema.nullable()) }),
 });
 
-const LOOKUP = `query($items:[ID!]!,$repos:[ID!]!){items:nodes(ids:$items){${FIELDS}} repos:nodes(ids:$repos){id}}`;
-const lookupSchema = z.object({ items: z.array(nodeSchema.nullable()), repos: z.array(z.object({ id: z.string() }).nullable()) });
+const LOOKUP = `query($items:[ID!]!,$repos:[ID!]!){items:nodes(ids:$items){${FIELDS}} repos:nodes(ids:$repos){id ...on Repository{nameWithOwner}}}`;
+const lookupSchema = z.object({ items: z.array(nodeSchema.nullable()), repos: z.array(z.object({ id: z.string(), nameWithOwner: z.string() }).nullable()) });
 const repositoryCountSchema = z.object({ total_count: z.number() });
 const accountSchema = z.object({ login: z.string(), type: z.string().optional() });
 const installationSchema = z.object({
@@ -163,10 +163,15 @@ export class GithubRefusal extends Error {
   constructor(
     readonly status: number,
     reason: string,
+    /** Whether it said no only for now, because of too many requests. */
+    readonly rateLimited: boolean,
   ) {
     super(`GitHub answered ${status}: ${reason}`);
   }
 }
+
+/** GitHub answers 403 for a rate limit too; a secondary limit may name itself only in the message. */
+const isRateLimit = ({ headers }: Response, reason: string) => headers.get("x-ratelimit-remaining") === "0" || headers.has("retry-after") || /rate limit/i.test(reason);
 
 /** One signed-in GitHub session. */
 export class GithubClient {
@@ -174,7 +179,10 @@ export class GithubClient {
 
   private call(url: string, init: RequestInit): Promise<Response> {
     return bearerCall((force) => this.tokens.access(force), url, { ...init, headers: { ...init.headers, "user-agent": USER_AGENT } }, {
-      fail: async (refused) => new GithubRefusal(refused.status, envelopeSchema.safeParse(await refused.json().catch(() => null)).data?.message ?? "no reason given"),
+      fail: async (refused) => {
+        const reason = envelopeSchema.safeParse(await refused.json().catch(() => null)).data?.message ?? "no reason given";
+        return new GithubRefusal(refused.status, reason, isRateLimit(refused, reason));
+      },
       provider: GITHUB_NAME,
     });
   }
@@ -216,11 +224,11 @@ export class GithubClient {
     return { items: search.nodes.filter((node) => node !== null).map(itemOf), count: search.issueCount + search.discussionCount, ...search.pageInfo };
   }
 
-  /** These items as GitHub has them now, in the order asked for, and which of the repositories the sign-in can see. */
-  async lookup(ids: { items: string[]; repos: string[] }): Promise<{ items: Lookup[]; repos: Set<string> }> {
+  /** These items as GitHub has them now, in the order asked for, and the name of each repository the sign-in can see, by id. */
+  async lookup(ids: { items: string[]; repos: string[] }): Promise<{ items: Lookup[]; repos: Map<string, string> }> {
     const { data, errors } = await this.query(LOOKUP, ids, lookupSchema);
     const hidden = new Set(errors.flatMap((error) => (error.type === "FORBIDDEN" && error.path[0] === "items" ? [error.path[1]] : [])));
-    return { items: data.items.map((node, i) => (node ? itemOf(node) : hidden.has(i) ? "hidden" : "missing")), repos: new Set(data.repos.flatMap((repo) => repo?.id ?? [])) };
+    return { items: data.items.map((node, i) => (node ? itemOf(node) : hidden.has(i) ? "hidden" : "missing")), repos: new Map(data.repos.flatMap((repo) => (repo ? [[repo.id, repo.nameWithOwner]] : []))) };
   }
 
   /** Where the app is installed, as text that changes when an installation is added, removed, edited, or suspended, or sees more or fewer repositories. */

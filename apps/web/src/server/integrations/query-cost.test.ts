@@ -259,7 +259,7 @@ describe("github", () => {
       vi.fn(async (url: unknown, init?: RequestInit) => {
         if (String(url).includes("/user/installations")) return Response.json({ installations: [] });
         const { variables } = JSON.parse(String(init?.body)) as { variables: { query?: string; items?: string[]; repos?: string[] } };
-        if (!variables.query) return Response.json({ data: { items: variables.items!.map(() => null), repos: variables.repos!.map((id) => ({ id })) } });
+        if (!variables.query) return Response.json({ data: { items: variables.items!.map(() => null), repos: variables.repos!.map((id) => ({ id, nameWithOwner: "o/r" })) } });
         const from = 25 * page++;
         return Response.json({ data: { search: { issueCount: 100, discussionCount: 0, pageInfo: { hasNextPage: page < 4, endCursor: "c" }, nodes: Array.from({ length: 25 }, (_, i) => (from < 75 ? bots(from + i) : issue(from + i))) } } });
       }),

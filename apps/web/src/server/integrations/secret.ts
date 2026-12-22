@@ -1,9 +1,8 @@
 import { env } from "cloudflare:workers";
 import { and, eq } from "drizzle-orm";
 import { db } from "../db/client.ts";
-import { accountConnections, integrations } from "../db/schema.ts";
+import { accountConnections, integrations, type AccountConnection } from "../db/schema.ts";
 import { decryptString, encryptString } from "../lib/crypto.ts";
-import type { AccountProvider } from "../../shared/enums.ts";
 
 /** Rewrites a stored login's decrypted secret. It sees the latest stored value and returns the new one. */
 export type PatchSecret = (change: (current: string) => string | Promise<string>) => Promise<string>;
@@ -57,23 +56,30 @@ export async function patchIntegrationSecret(id: string, change: (current: strin
   return (await swapSecret(cell, change, Object.keys(also).length > 0)).secret;
 }
 
-const accountCell = (provider: AccountProvider, also: Partial<typeof accountConnections.$inferInsert>): SecretCell => ({
+/** Disconnecting and signing in again makes another connection of the same provider, so the time it was made is part of which one it is. */
+export type ConnectionKey = Pick<AccountConnection, "provider" | "createdAt">;
+export const isConnection = ({ provider, createdAt }: ConnectionKey) => and(eq(accountConnections.provider, provider), eq(accountConnections.createdAt, createdAt));
+
+const accountCell = (key: ConnectionKey, also: Partial<typeof accountConnections.$inferInsert>): SecretCell => ({
   async read() {
-    const row = await db().select({ secretEnc: accountConnections.secretEnc }).from(accountConnections).where(eq(accountConnections.provider, provider)).get();
+    const row = await db().select({ secretEnc: accountConnections.secretEnc }).from(accountConnections).where(isConnection(key)).get();
     if (!row) throw new Error("This account was disconnected");
     return row.secretEnc;
   },
   async replace(expected, secretEnc) {
-    const match = and(eq(accountConnections.provider, provider), eq(accountConnections.secretEnc, expected));
+    const match = and(isConnection(key), eq(accountConnections.secretEnc, expected));
     return Boolean(await db().update(accountConnections).set({ secretEnc, ...also }).where(match).returning({ provider: accountConnections.provider }).get());
   },
 });
 
 /** Writes the start of a sign-in, with the `oauthState` that finds it again. */
-export const patchAccountSecret = (provider: AccountProvider, change: (current: string) => string | Promise<string>, also: Required<Also>) => swapSecret(accountCell(provider, also), change, true);
+export const patchAccountSecret = (key: ConnectionKey, change: (current: string) => string | Promise<string>, also: Required<Also>) => swapSecret(accountCell(key, also), change, true);
+
+/** Writes the tokens of a finished sign-in, with the account they belong to. */
+export const finishAccountSecret = (key: ConnectionKey, change: (current: string) => string, account: string) => swapSecret(accountCell(key, { account, status: "active", lastError: null }), change, true);
 
 /**
  * Saves tokens a refresh returned. They prove the sign-in works, so the write also takes back a `signin` that a
  * concurrent run set when GitHub refused it the same refresh token and these tokens came later than it waited.
  */
-export const rotateAccountSecret = (provider: AccountProvider, change: (current: string) => string | Promise<string>) => swapSecret(accountCell(provider, { status: "active", lastError: null }), change, false);
+export const rotateAccountSecret = (key: ConnectionKey, change: (current: string) => string | Promise<string>) => swapSecret(accountCell(key, { status: "active", lastError: null }), change, false);

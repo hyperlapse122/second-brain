@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Spinner } from "@/components/ui/spinner";
 import { listGithubOwnersFn } from "@/server/fns/integrations";
-import { MAX_GITHUB_REPOS, parseRepoOf, reposFromSelection, sameGithubName, selectionFromRepos, type GithubOwner, type OwnerSelection } from "@/shared/github";
+import { MAX_GITHUB_REPOS, parseGithubRef, parseRepoOf, reposFromSelection, sameGithubName, selectionFromRepos, type GithubOwner, type OwnerSelection } from "@/shared/github";
 import { RefList } from "./ref-list";
 
 /** One line of the list: an owner GitHub listed, or one the row already names that it did not. */
@@ -66,7 +66,7 @@ function OwnerRow({ row, picked, unlisted, installUrl, onPick, onNarrow }: Owner
       </label>
       {hasNote ? (
         <p id={note} className="pl-6 text-xs text-muted-foreground">
-          {unlisted ? "지금 로그인한 계정의 목록에는 없어요." : <Reach installed={row.installed!} installUrl={installUrl} />}
+          {unlisted ? "지금 로그인한 계정의 목록에는 없어서 공개 저장소만 보여요." : <Reach installed={row.installed!} installUrl={installUrl} />}
         </p>
       ) : null}
       {picked ? (
@@ -142,9 +142,18 @@ export function GithubOwnerPicker({ value, onChange }: { value: string[]; onChan
           ))}
         </ul>
       ) : null}
+      <RefList
+        label="목록에 없는 조직이나 저장소 추가 (선택)"
+        placeholder="조직, 조직/저장소 또는 GitHub 주소"
+        hint="내가 속하지 않은 조직의 공개 저장소도 가져올 수 있어요. 추가하면 위 목록에 나타나요."
+        invalidHint="GitHub 조직이나 저장소의 이름 또는 주소로 읽을 수 없어요."
+        parse={parseGithubRef}
+        value={[]}
+        onChange={(added) => change(selectionFromRepos([...value, ...added]))}
+      />
       {listed ? (
         <p className="text-xs text-muted-foreground">
-          찾는 조직이 없으면 그 조직에 GitHub 앱을 설치해 주세요. 비공개 앱은 앱을 만든 계정에만 설치할 수 있어서, 다른 곳에 설치하려면 앱을 공개로 바꿔야 해요.{" "}
+          비공개 저장소까지 보려면 그 조직에 GitHub 앱을 설치해 주세요. 비공개 앱은 앱을 만든 계정에만 설치할 수 있어서, 다른 곳에 설치하려면 앱을 공개로 바꿔야 해요.{" "}
           {installUrl ? <InstallLink url={installUrl}>앱 설치하기</InstallLink> : null}
         </p>
       ) : null}
