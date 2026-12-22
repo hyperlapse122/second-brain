@@ -1,8 +1,10 @@
 import { env } from "cloudflare:workers";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
+import type { SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
 import { db } from "../db/client.ts";
 import { accountConnections, integrations, type AccountConnection } from "../db/schema.ts";
 import { decryptString, encryptString } from "../lib/crypto.ts";
+import type { RowLoginProvider } from "./oauth.ts";
 
 /** Rewrites a stored login's decrypted secret. It sees the latest stored value and returns the new one. */
 export type PatchSecret = (change: (current: string) => string | Promise<string>) => Promise<string>;
@@ -41,19 +43,37 @@ async function swapSecret(cell: SecretCell, change: (current: string) => string 
   throw new Error("Another run kept changing this login; try again");
 }
 
+const integrationCell = (id: string, also: SQLiteUpdateSetSource<typeof integrations>): SecretCell => ({
+  async read() {
+    const row = await db().select({ secretEnc: integrations.secretEnc }).from(integrations).where(eq(integrations.id, id)).get();
+    if (!row) throw new Error("This integration was deleted");
+    return row.secretEnc;
+  },
+  async replace(expected, secretEnc) {
+    const match = and(eq(integrations.id, id), eq(integrations.secretEnc, expected));
+    return Boolean(await db().update(integrations).set({ secretEnc, ...also }).where(match).returning({ id: integrations.id }).get());
+  },
+});
+
 export async function patchIntegrationSecret(id: string, change: (current: string) => string | Promise<string>, also: Also = {}): Promise<string> {
-  const cell: SecretCell = {
-    async read() {
-      const row = await db().select({ secretEnc: integrations.secretEnc }).from(integrations).where(eq(integrations.id, id)).get();
-      if (!row) throw new Error("This integration was deleted");
-      return row.secretEnc;
-    },
-    async replace(expected, secretEnc) {
-      const match = and(eq(integrations.id, id), eq(integrations.secretEnc, expected));
-      return Boolean(await db().update(integrations).set({ secretEnc, ...also }).where(match).returning({ id: integrations.id }).get());
-    },
+  return (await swapSecret(integrationCell(id, also), change, Object.keys(also).length > 0)).secret;
+}
+
+/**
+ * Writes the tokens of a finished sign-in, with the account they belong to. The other columns are worked out from the
+ * row as it is at the write, because another sign-in, a settings change, or a pause may have come since it was read.
+ */
+export async function finishIntegrationSecret(id: string, change: (current: string) => string, { account, accountKey }: { account: string; accountKey: RowLoginProvider["accountKey"] }): Promise<void> {
+  const path = `$.${accountKey}`;
+  const also: SQLiteUpdateSetSource<typeof integrations> = {
+    // A paused row stays paused: signing in again is not the owner asking to resume.
+    status: sql`CASE WHEN ${integrations.status} = 'paused' THEN 'paused' ELSE 'active' END`,
+    lastError: null,
+    config: sql`json_set(${integrations.config}, ${path}, ${account}, '$.label', ${account})`,
+    // Another account has another inbox, chats, and files, so the old positions mean nothing.
+    cursor: sql`CASE WHEN coalesce(json_extract(${integrations.config}, ${path}), '') IN ('', ${account}) THEN ${integrations.cursor} ELSE '{}' END`,
   };
-  return (await swapSecret(cell, change, Object.keys(also).length > 0)).secret;
+  await swapSecret(integrationCell(id, also), change, true);
 }
 
 /** Disconnecting and signing in again makes another connection of the same provider, so the time it was made is part of which one it is. */
