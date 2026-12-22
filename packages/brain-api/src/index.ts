@@ -26,6 +26,8 @@ export const noteRow = z.object({
   updated: timestamp,
   source: z.string(),
   pinned: z.boolean(),
+  /** The classifier's container for an Inbox note: one that exists, or a new one that accepting creates. */
+  suggested: z.union([z.object({ id: z.string(), name: z.string() }), z.object({ new: z.literal(true), kind: z.string(), name: z.string() })]).nullable(),
   summary: z.string(),
   highlights: z.array(z.string()),
   /** Cut short in lists; whole in `noteDetail`. */
@@ -89,6 +91,7 @@ export type FileCaptureMeta = z.infer<typeof fileCaptureMeta>;
 export const captureResult = z.object({ id: z.string() });
 
 export const resolveRequest = z.object({ action: z.enum(["done", "reopen"]) });
+export const moveRequest = z.object({ workspace: z.string().optional(), container: z.string().nullable() });
 
 /** `unavailable` and `internal` are worth a retry; the others fail the same way again. */
 export const apiError = z.object({ error: z.object({ code: z.string(), message: z.string() }) });
