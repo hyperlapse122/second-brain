@@ -277,9 +277,9 @@ describe("pair candidates", () => {
     await chain(ROUND.judgments + 3);
     vi.mocked(chat).mockResolvedValue(distinct);
 
-    expect(await runDreams(ROUND)).toEqual({ created: 0, judged: ROUND.judgments, failed: 0, more: true });
-    expect(await runDreams(ROUND)).toEqual({ created: 0, judged: 2, failed: 0, more: false });
-    expect(await runDreams(ROUND)).toEqual({ created: 0, judged: 0, failed: 0, more: false });
+    expect(await runDreams(ROUND)).toEqual({ created: 0, applied: 0, judged: ROUND.judgments, failed: 0, more: true });
+    expect(await runDreams(ROUND)).toEqual({ created: 0, applied: 0, judged: 2, failed: 0, more: false });
+    expect(await runDreams(ROUND)).toEqual({ created: 0, applied: 0, judged: 0, failed: 0, more: false });
   });
 
   it("starts no judgment once its time is up", async () => {
@@ -305,8 +305,8 @@ describe("pair candidates", () => {
     await chain(4);
     vi.mocked(chat).mockRejectedValueOnce(new Error("overloaded")).mockResolvedValue(distinct);
 
-    expect(await runDreams()).toEqual({ created: 0, judged: 2, failed: 1, more: false });
-    expect(await runDreams()).toEqual({ created: 0, judged: 1, failed: 0, more: false });
+    expect(await runDreams()).toEqual({ created: 0, applied: 0, judged: 2, failed: 1, more: false });
+    expect(await runDreams()).toEqual({ created: 0, applied: 0, judged: 1, failed: 0, more: false });
   });
 
   it("does not let pairs that always fail keep the others from being judged", async () => {
@@ -326,7 +326,7 @@ describe("pair candidates", () => {
     for (let i = 1; i < 20; i += 2) await addLink(`n${i}`, `n${i + 1}`);
     vi.mocked(chat).mockRejectedValue(new Error("overloaded"));
 
-    expect(await runDreams()).toEqual({ created: 0, judged: 0, failed: 4, more: false });
+    expect(await runDreams()).toEqual({ created: 0, applied: 0, judged: 0, failed: 4, more: false });
   });
 });
 
@@ -1634,8 +1634,7 @@ describe("claims", () => {
 describe("the queue", () => {
   it("lists proposals with the titles of the notes they name and how many notes a retag rewrites", async () => {
     await addNote("n1", { title: "VPN 설정" });
-    await addNote("n2", { title: "VPN 메모", tags: ["x-y"] });
-    await addNote("n3", { tags: ["xy"] });
+    await addNote("n2", { title: "VPN 메모" });
     await addLink("n1", "n2");
     vi.mocked(chat).mockResolvedValue(duplicate);
     await runDreams();

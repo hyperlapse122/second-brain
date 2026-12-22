@@ -54,12 +54,12 @@ A `container` argument takes a container id, an exact container name, or `inbox`
 
 ## Cleanup proposals (CODE: Organize)
 
-The dream pass, nightly or on request, queues fixes instead of making them. See "Dreaming" in `architecture.md`.
+The dream pass, nightly or on request, unifies tag spellings by itself and queues every other fix instead of making it. See "Dreaming" in `architecture.md`.
 
 | Tool | Access | Purpose |
 | --- | --- | --- |
 | `list_proposals` | read | Merge, supersede, tag-spelling, project-archive, and inbox-move proposals, filtered by workspace or status (`pending` is the queue). |
-| `run_dreams` | write | Look for cleanups now, one round of up to 10 judged pairs (LLM). Call it again while `more` is true. |
+| `run_dreams` | write | Look for cleanups now, one round of up to 10 judged pairs (LLM). Unifies tag spellings at once (`applied` counts them) and queues the rest (`created`). Call it again while `more` is true. |
 | `resolve_proposal` | write | `apply`, `dismiss`, or `revert` one proposal. A proposal whose notes or containers changed turns stale and changes nothing; a revert is refused once a touched note or container was edited, or once the trash purged a note. A note pair judged `distinct`, or whose pending proposal went out of date, is judged again after either note changes. A proposal that is `applying` or `reverting` is in progress and refuses any other action until it finishes. |
 
 `brief` also reports how many proposals wait.

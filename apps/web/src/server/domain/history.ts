@@ -59,6 +59,7 @@ export async function undoNote(access: Access, id: string, expectedVersion?: num
       workspaceId: target.workspaceId,
       dueAt: target.dueAt,
       doneAt: target.doneAt,
+      ...(target.pinned === null ? {} : { pinned: target.pinned }),
       ...(target.highlights ? { summary: target.summary ?? "", highlights: target.highlights } : {}),
     },
     REVERT,

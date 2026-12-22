@@ -190,13 +190,20 @@ async function judge(older: PairNote, newer: PairNote): Promise<Judgment> {
   });
 }
 
+/** The merged text with the trashed note's link, which would otherwise go with that note, unless the text or the kept note has it. */
+function withLink(content: string, older: PairNote, newer: PairNote): string {
+  const link = newer.externalUrl;
+  if (!link || link === older.externalUrl || content.split(/[\s<>()[\]"']+/).includes(link)) return content;
+  return `${content.slice(0, MAX_CONTENT_CHARS - link.length - 2)}\n\n${link}`;
+}
+
 /** The proposal a verdict stands for, or null when it asks for nothing or answers without what the proposal needs. */
 export function proposalOf(older: PairNote, newer: PairNote, j: Judgment): NewDream | null {
   const base = { workspaceId: older.workspaceId, key: pairKey(older.id, newer.id), reason: j.reason.trim().slice(0, 500), basis: { [older.id]: older.version, [newer.id]: newer.version } };
   if (j.verdict === "duplicate") {
     const content = j.merged?.content.trim().slice(0, MAX_CONTENT_CHARS);
     if (!j.merged || !content || !canMerge(older, newer)) return null;
-    return { ...base, change: { kind: "merge", keepId: older.id, absorbIds: [newer.id], title: j.merged.title.trim().slice(0, 200), content, tags: normalizeTags(j.merged.tags) } };
+    return { ...base, change: { kind: "merge", keepId: older.id, absorbIds: [newer.id], title: j.merged.title.trim().slice(0, 200), content: withLink(content, older, newer), tags: normalizeTags(j.merged.tags) } };
   }
   if (j.verdict === "supersedes" && j.newer) {
     const [winner, loser] = j.newer === "A" ? [older, newer] : [newer, older];
@@ -225,7 +232,7 @@ async function judgePair(candidate: Candidate): Promise<Outcome> {
     if (candidate.outdatedProposalId && !(await staleIfPending(candidate.outdatedProposalId))) return "taken";
     const pair = byAge(candidate);
     const proposal = proposalOf(...pair, await judge(...pair));
-    const stored = proposal !== null && (await insertDream(proposal));
+    const stored = proposal && (await insertDream(proposal));
     await recordPair(candidate, true);
     return stored ? "proposed" : "nothing";
   } catch (error) {

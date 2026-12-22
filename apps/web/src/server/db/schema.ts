@@ -141,6 +141,8 @@ export const noteVersions = sqliteTable(
     workspaceId: text("workspace_id").notNull(),
     dueAt: timestamp("due_at"),
     doneAt: timestamp("done_at"),
+    /** Null in versions stored before this column existed; undoing one leaves the pin as it is. */
+    pinned: integer("pinned", { mode: "boolean" }),
     summary: text("summary"),
     highlights: text("highlights", { mode: "json" }).$type<string[]>(),
     reason: text("reason").notNull(),
@@ -159,6 +161,8 @@ export const links = sqliteTable(
     provenance: text("provenance", { enum: LINK_PROVENANCES }).notNull(),
     weight: real("weight").notNull().default(0.5),
     note: text("note").notNull().default(""),
+    /** The merged-away note this link was copied from, so reverting the merge removes the copy. */
+    carriedFrom: text("carried_from"),
     createdAt: timestamp("created_at").notNull().default(now),
   },
   (t) => [primaryKey({ columns: [t.sourceId, t.targetId, t.type] }), index("links_target").on(t.targetId)],

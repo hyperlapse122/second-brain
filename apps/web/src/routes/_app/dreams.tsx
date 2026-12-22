@@ -40,11 +40,14 @@ const DONE = {
   revert: "되돌렸어요",
 } as const;
 
+const foundText = ({ created, applied }: { created: number; applied: number }) =>
+  [created > 0 ? `새 제안 ${created}건` : "", applied > 0 ? `태그 통일 ${applied}건` : ""].filter(Boolean).join(" · ");
+
 function useDreamSweep(workspace: string | undefined) {
   const qc = useQueryClient();
   const runRound = useServerFn(runDreamsFn);
   const stopped = useRef(false);
-  const [found, setFound] = useState(0);
+  const [found, setFound] = useState({ created: 0, applied: 0 });
   const [stopping, setStopping] = useState(false);
   useEffect(() => {
     stopped.current = false;
@@ -56,21 +59,22 @@ function useDreamSweep(workspace: string | undefined) {
     mutationFn: async () => {
       stopped.current = false;
       setStopping(false);
-      setFound(0);
-      const total = { created: 0, failed: false };
+      setFound({ created: 0, applied: 0 });
+      const total = { created: 0, applied: 0, failed: false };
       for (let more = true; more && !stopped.current; ) {
         const round = await runRound({ data: { workspace } });
         more = round.more;
         total.created += round.created;
+        total.applied += round.applied;
         total.failed ||= round.failed > 0;
-        await Promise.all(["dreams", "brief"].map((key) => qc.invalidateQueries({ queryKey: [key] })));
-        setFound(total.created);
+        await Promise.all((round.applied > 0 ? noteKeys() : [["dreams"], ["brief"]]).map((queryKey) => qc.invalidateQueries({ queryKey })));
+        setFound({ created: total.created, applied: total.applied });
       }
       return total;
     },
-    onSuccess: ({ created, failed }) =>
+    onSuccess: ({ failed, ...found }) =>
       toast.add({
-        title: created > 0 ? `정리 제안을 ${created}건 찾았어요` : failed ? "비교하지 못한 노트가 있어요" : "새로 정리할 것이 없어요",
+        title: found.created + found.applied > 0 ? foundText(found) : failed ? "비교하지 못한 노트가 있어요" : "새로 정리할 것이 없어요",
         ...(failed ? { description: "일부 노트는 비교하지 못했어요. 다음 정리 때 다시 시도해요." } : {}),
         type: failed ? "warning" : "success",
         timeout: 4000,
@@ -103,7 +107,7 @@ function SweepButton({ workspace }: { workspace: string | undefined }) {
     <>
       <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
         <Spinner />
-        {sweep.found > 0 ? `${sweep.found}건 찾음` : "찾는 중"}
+        {foundText(sweep.found) || "찾는 중"}
       </span>
       <Button size="sm" variant="outline" disabled={sweep.stopping} onClick={sweep.stop}>
         {sweep.stopping ? "멈추는 중" : "멈추기"}
@@ -129,7 +133,7 @@ function DreamsPage() {
 
   return (
     <>
-      <PageHeader title="정리 제안" description="합칠 노트, 낡은 기록, 태그 표기, 보관할 프로젝트, 인박스에 머문 노트예요. 적용하기 전에는 아무것도 바뀌지 않아요" actions={<SweepButton key={slug} workspace={slug} />} />
+      <PageHeader title="정리 제안" description="합칠 노트, 낡은 기록, 보관할 프로젝트, 인박스에 머문 노트는 적용해야 바뀌어요. 갈라진 태그 표기는 바로 통일하고, 아래에서 되돌릴 수 있어요" actions={<SweepButton key={slug} workspace={slug} />} />
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-12 px-4 py-6 md:px-6 lg:py-10">
         {pending.length === 0 ? (
           <Empty className="py-16">
@@ -209,7 +213,7 @@ function Preview({ proposal }: { proposal: Proposal }) {
               <NoteLink id={id} titles={titles} />
             </span>
           ))}
-          <span className="text-muted-foreground"> 노트는 휴지통으로 옮겨요.</span>
+          <span className="text-muted-foreground"> 노트는 휴지통으로 옮겨요. 직접 만든 연결과 고정은 남는 노트로 옮겨요.</span>
         </p>
         <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/40 p-3">
           <span className="font-medium">{change.title || "제목 없음"}</span>
@@ -264,7 +268,9 @@ function Preview({ proposal }: { proposal: Proposal }) {
       ))}
       <span className="text-muted-foreground">→</span>
       <Badge variant="secondary">#{change.to}</Badge>
-      <span className="text-muted-foreground">노트 {proposal.affected ?? 0}개의 태그가 바뀌어요.</span>
+      <span className="text-muted-foreground">
+        {proposal.status === "pending" ? `노트 ${proposal.affected ?? 0}개의 태그가 바뀌어요.` : `노트 ${Object.keys(proposal.applied ?? {}).length}개의 태그를 바꿨어요.`}
+      </span>
     </p>
   );
 }
