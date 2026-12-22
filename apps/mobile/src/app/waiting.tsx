@@ -1,7 +1,7 @@
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import { router, Stack, useLocalSearchParams } from "expo-router";
-import { useState } from "react";
+import { router, Stack, useCanGoBack, useLocalSearchParams } from "expo-router";
+import { useEffect, useState } from "react";
 import { AccessibilityInfo, Alert, Platform, StyleSheet } from "react-native";
 import { formatSize, fullDate } from "../core/format";
 import type { OutboxItem } from "../core/outbox";
@@ -88,6 +88,12 @@ function WaitingItem({ item }: { item: OutboxItem }) {
 export default function Waiting() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const item = useStore(outboxStore).find((candidate) => candidate.key === id);
+  const signedIn = useStore(sessionStore).status === "signedIn";
+  const canGoBack = useCanGoBack();
+  // A session that ends takes the screens below this one away, and with them the way out.
+  useEffect(() => {
+    if (!canGoBack) router.replace(signedIn ? "/" : "/sign-in");
+  }, [canGoBack, signedIn]);
   return (
     <>
       {/* Android already has a back arrow on the bar. */}
