@@ -34,7 +34,8 @@ jobs:
       - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
         with:
           install_args: node pnpm
-      - run: pnpm install --frozen-lockfile
+      # The mobile app's dependencies are the `mobile` job's to install.
+      - run: pnpm install --frozen-lockfile --filter "@h82/brain-web..."
         working-directory: .
       - run: pnpm typecheck
       - run: pnpm db:check
@@ -78,3 +79,17 @@ jobs:
                   GOOGLE_AGENT_CLIENT_SECRET: env.GOOGLE_AGENT_CLIENT_SECRET,
                   GH_APP_CLIENT_ID: env.GH_APP_CLIENT_ID, GH_APP_CLIENT_SECRET: env.GH_APP_CLIENT_SECRET}' > "$secrets_file"
           pnpm exec cf deploy --prebuilt --secrets-file "$secrets_file" --message "$GITHUB_SHA"
+
+  # The mobile app is built on a developer's machine (docs/mobile.md). This checks its code, needs no secrets,
+  # and nothing waits for it.
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca
+        with:
+          install_args: node pnpm
+      - run: pnpm install --frozen-lockfile --filter "@h82/brain-mobile..."
+      - run: pnpm --filter @h82/brain-api --filter @h82/brain-mobile run --if-present typecheck
+      - run: pnpm --filter @h82/brain-api --filter @h82/brain-mobile run --if-present test

@@ -68,3 +68,18 @@ pnpm exec cf build
 pnpm exec cf d1 migrations apply "$BRAIN_D1_ID" --dir migrations
 pnpm exec cf deploy --prebuilt --secrets-file "$secrets"
 '''
+
+[tasks."mobile:ios"]
+description = "Build and run the iOS app (flags go to expo run:ios, such as --device --configuration Release; see docs/mobile.md)"
+dir = "apps/mobile"
+run = "pnpm run ios"
+
+[tasks."mobile:android"]
+description = "Build and run the Android app (flags go to expo run:android, such as --device --variant release)"
+dir = "apps/mobile"
+run = "pnpm run android"
+
+[tasks."mobile:apk"]
+description = "Build a release APK of the Android app with Gradle"
+dir = "apps/mobile"
+run = "pnpm run apk"
