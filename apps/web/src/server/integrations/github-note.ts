@@ -21,13 +21,17 @@ const speaks = (remark: Remark) => remark.body.trim() !== "" || remark.about ===
 
 const remarkText = (remark: Remark) => `### ${nameOf(remark.author)} · ${minute(remark.at)}${remark.about ? ` · ${remark.about}` : ""}\n\n${clean(remark.body, MAX_REMARK_CHARS)}`.trim();
 
+const remarksOfPeople = (item: GithubItem) => item.remarks.filter((remark) => !isBot(remark.author) && speaks(remark));
+
+/** Whether a bot opened the item and no person has said anything. */
+export const isBotNoise = (item: GithubItem) => isBot(item.author) && remarksOfPeople(item).length === 0;
+
 /**
- * The note of an item, or null for bot noise: a bot opened it and no person has said anything. What bots say is left
- * out of every note. The update time is left out too, so a bot's comment does not make the note look changed.
+ * The note of an item. What bots say is left out, and so is the update time, so a bot's comment does not make the note
+ * look changed.
  */
-export function noteFor(item: GithubItem): Omit<MirrorItem, "version"> | null {
-  const remarks = item.remarks.filter((remark) => !isBot(remark.author) && speaks(remark));
-  if (isBot(item.author) && remarks.length === 0) return null;
+export function noteFor(item: GithubItem): Omit<MirrorItem, "version"> {
+  const remarks = remarksOfPeople(item);
   const ref = `${item.repo.nameWithOwner}#${item.number}`;
   const header = [
     `- 종류: ${KIND_LABEL[item.kind]} (${ref})`,

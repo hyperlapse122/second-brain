@@ -5,7 +5,7 @@ import { sha256Hex } from "../lib/crypto.ts";
 import { GithubClient, PAGE_SIZE, STREAMS, type GithubItem, type Stream } from "./github-api.ts";
 import { githubApp, GithubTokens } from "./github-auth.ts";
 import { githubConfigSchema } from "./github-config.ts";
-import { noteFor } from "./github-note.ts";
+import { isBotNoise, noteFor } from "./github-note.ts";
 import type { Mirror } from "./mirror.ts";
 import { parseOAuthSecret } from "./oauth.ts";
 import { QUERIES, UPSERT } from "./query-cost.ts";
@@ -62,8 +62,9 @@ interface Run {
 
 /** Brings one item's note up to date. `deferred` means the note changed but this run has no writes left. */
 async function writeNote(run: Run, item: GithubItem, known: string | undefined): Promise<"done" | "deferred"> {
+  // Bot noise gets no note, but a note that exists is kept true even after the last person's comment is gone.
+  if (known === undefined && isBotNoise(item)) return "done";
   const note = noteFor(item);
-  if (!note) return "done";
   const version = await sha256Hex(`${note.title}\n${note.content}`);
   if (known === version) return "done";
   if (run.writesLeft === 0) return "deferred";

@@ -257,7 +257,7 @@ Building a Second Brain method:
     - **Notes.** One `reference` note per item, source `github`, tags `github` and `github:<issue|pull|discussion>`. The
       version is a hash of the note's text, so an update that changes nothing in it writes nothing. A closed or merged
       item updates its note in place. Bots' comments are left out, and an item that a bot opened and no person answered
-      makes no note; there is no model triage. A diff is never stored, so a force push has nothing to correct. A deleted
+      makes no new note; there is no model triage. A diff is never stored, so a force push has nothing to correct. A deleted
       comment leaves the note at the next recheck.
     - **Recheck.** Each run reads the items of the 10 notes checked longest ago again by id, so a note stays current after
       its item stops involving the account, such as when a review request is withdrawn. An item GitHub no longer has

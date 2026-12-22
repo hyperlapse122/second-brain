@@ -40,6 +40,7 @@ interface GithubTokenDeps {
  */
 export class GithubTokens {
   private secret: OAuthSecret;
+  private refreshing: Promise<OAuthSecret> | undefined;
 
   constructor(private readonly deps: GithubTokenDeps) {
     this.secret = deps.secret;
@@ -50,7 +51,9 @@ export class GithubTokens {
     const tokens = this.secret.tokens;
     if (!tokens) throw notSignedIn(GITHUB_NAME);
     if (!force && tokens.expiresAt - EXPIRY_SKEW_MS > this.deps.now()) return tokens.accessToken;
-    this.secret = await this.refresh(tokens);
+    // Requests of one run that find the token expired together share one refresh.
+    this.refreshing ??= this.refresh(tokens).finally(() => (this.refreshing = undefined));
+    this.secret = await this.refreshing;
     return this.secret.tokens!.accessToken;
   }
 

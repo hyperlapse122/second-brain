@@ -97,7 +97,7 @@ const searchSchema = z.object({
 const LOOKUP = `query($items:[ID!]!,$repos:[ID!]!){items:nodes(ids:$items){${FIELDS}} repos:nodes(ids:$repos){id}}`;
 const lookupSchema = z.object({ items: z.array(nodeSchema.nullable()), repos: z.array(z.object({ id: z.string() }).nullable()) });
 const repositoryCountSchema = z.object({ total_count: z.number() });
-const installationsSchema = z.object({ installations: z.array(z.object({ id: z.number(), updated_at: z.string(), repository_selection: z.string() })) });
+const installationsSchema = z.object({ installations: z.array(z.object({ id: z.number(), updated_at: z.string(), suspended_at: z.string().nullish(), repository_selection: z.string() })) });
 
 const remark = (comment: z.infer<typeof commentSchema>, about: string | null = null): Remark => ({ author: comment.author, at: comment.createdAt, about, body: comment.body });
 
@@ -181,12 +181,12 @@ export class GithubClient {
     return { items: data.items.map((node, i) => (node ? itemOf(node) : hidden.has(i) ? "hidden" : "missing")), repos: new Set(data.repos.flatMap((repo) => repo?.id ?? [])) };
   }
 
-  /** Where the app is installed, as text that changes when an installation is added, removed, or edited, or sees more or fewer repositories. */
+  /** Where the app is installed, as text that changes when an installation is added, removed, edited, or suspended, or sees more or fewer repositories. */
   async installations(): Promise<string> {
     const { installations } = installationsSchema.parse(await this.rest("user/installations?per_page=100"));
     const seen = installations.map(async (i) => {
       const repos = i.repository_selection === "selected" ? repositoryCountSchema.parse(await this.rest(`user/installations/${i.id}/repositories?per_page=1`)).total_count : "all";
-      return `${i.id}@${i.updated_at}:${repos}`;
+      return `${i.id}@${i.updated_at}:${repos}${i.suspended_at ? ":suspended" : ""}`;
     });
     return (await Promise.all(seen)).sort().join(" ");
   }

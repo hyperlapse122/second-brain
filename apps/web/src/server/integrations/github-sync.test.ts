@@ -181,6 +181,16 @@ describe("keeping up", () => {
     expect(await mirrored()).toHaveLength(41);
   });
 
+  it("keeps a bot's pull request current after the only person's comment is gone", async () => {
+    world.items = [pull("P1", undefined, { author: bot("renovate"), comments: list(comment(person("ann"), "Hold this")) })];
+    await run();
+    world.items = [pull("P1", NOW, { author: bot("renovate"), pullState: "MERGED" })];
+    expect((await run(NOW + HOUR)).updated).toBe(1);
+    const { content } = (await noteOf("P1"))!;
+    expect(content).toContain("MERGED");
+    expect(content).not.toContain("Hold this");
+  });
+
   it("reads the past again when the app gains a repository", async () => {
     await run();
     world.items = [issue("I1", NOW - 50 * HOUR)];

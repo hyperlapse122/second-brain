@@ -49,6 +49,13 @@ describe("GithubTokens", () => {
     expect(shared.stored().tokens).toMatchObject({ refreshToken: "r2" });
   });
 
+  it("refreshes once for requests that find the token stale together", async () => {
+    github("r1");
+    const run = row(login(1)).run();
+    expect(await Promise.all([run.access(), run.access()])).toEqual(["a2", "a2"]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("asks for a sign-in, naming GitHub, when the refresh token is refused and nobody replaced it", async () => {
     github("something-else");
     await expect(row(login(1)).run().access()).rejects.toThrow(SigninRequiredError);
