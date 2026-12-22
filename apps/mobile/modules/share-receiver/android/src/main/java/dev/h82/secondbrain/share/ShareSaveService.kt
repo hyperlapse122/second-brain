@@ -1,11 +1,16 @@
 package dev.h82.secondbrain.share
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.Service
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -37,7 +42,8 @@ class ShareOutcome(private val saved: Int, private val problems: Set<ShareProble
 
 /**
  * Copies what was shared into the queue. The permission to read the shared files is handed on to this service, so the
- * copy survives the owner leaving the share screen. Everything but the copy itself runs on the main thread.
+ * copy survives the owner leaving the share screen. It runs in the foreground, because Android freezes an app that has
+ * shown a screen ten seconds after that screen is gone. Everything but the copy itself runs on the main thread.
  */
 class ShareSaveService : Service() {
   private val main = Handler(Looper.getMainLooper())
@@ -49,12 +55,35 @@ class ShareSaveService : Service() {
   override fun onStartCommand(intent: Intent, flags: Int, startId: Int): Int {
     running += 1
     lastStartId = startId
+    goForeground()
     thread(name = "share-save") {
       val outcome = save(intent)
       main.post { finished(intent.getStringExtra(SHARE).orEmpty(), outcome) }
     }
     // Keeps the start, and with it the permission, until stopSelf. A killed process gets the same share again.
     return START_REDELIVER_INTENT
+  }
+
+  /** About three minutes after the start. What is half copied stays behind, and the app says so (`share-import.ts`). */
+  override fun onTimeout(startId: Int) = stopSelf()
+
+  private fun goForeground() {
+    val builder =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        getSystemService(NotificationManager::class.java)
+          .createNotificationChannel(NotificationChannel(CHANNEL, "공유한 내용 저장", NotificationManager.IMPORTANCE_LOW))
+        Notification.Builder(this, CHANNEL)
+      } else {
+        @Suppress("DEPRECATION") Notification.Builder(this)
+      }
+    // Required, but shown only with the permission for notifications, which this app does not ask for.
+    val notification = builder.setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("공유한 내용을 저장하는 중이에요").build()
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) startForeground(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE)
+      else startForeground(1, notification)
+    } catch (error: IllegalStateException) {
+      // Not allowed when the share screen is gone already. The copy goes on for as long as Android lets it.
+    }
   }
 
   private fun finished(share: String, outcome: ShareOutcome) {
@@ -125,6 +154,7 @@ class ShareSaveService : Service() {
   companion object {
     const val MAX_ITEMS = 10
     private const val SHARE = "share"
+    private const val CHANNEL = "share-save"
 
     /** Who shows how a share ended. Main thread only. */
     private val watchers = mutableMapOf<String, (ShareOutcome) -> Unit>()

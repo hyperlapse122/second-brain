@@ -80,7 +80,7 @@ files at once. The app sends the rest, one at a time, the next time it runs.
 
 On Android the app sends in the background right after saving. Without a network the item waits for the next time
 the app or its background task runs. You can leave the share screen while a slow file is still being copied. Android
-stops that copy about a minute after you left, and 보내기 대기 then says so.
+stops a copy that takes more than about three minutes, and 보내기 대기 then says so.
 
 ## What waits on the device
 

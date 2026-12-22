@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
   <!-- React Native holds a wake lock while the headless send runs. -->
   <uses-permission android:name="android.permission.WAKE_LOCK" />
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
 
   <application>
     <!-- Translucent and in a task of its own, so finishing it shows the app the owner shared from. -->
@@ -52,7 +53,8 @@
     </activity>
     <service
       android:name=".ShareSaveService"
-      android:exported="false" />
+      android:exported="false"
+      android:foregroundServiceType="shortService" />
     <service
       android:name=".ShareDrainService"
       android:exported="false" />
