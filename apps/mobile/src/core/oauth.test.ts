@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authorizationUrl, needsRefresh, parseCallback, parseMetadata, parseTokens, REDIRECT_URI } from "./oauth";
+import { authorizationUrl, codeGrant, needsRefresh, parseCallback, parseMetadata, parseTokens, REDIRECT_URI, refreshGrant } from "./oauth";
 
 const origin = "https://brain.example.com";
 const metadata = {
@@ -32,7 +32,13 @@ describe("sign-in request and answer", () => {
       code_challenge_method: "S256",
       resource: `${origin}/mcp`,
       state: "st",
+      scope: "memory:read memory:write offline_access",
     });
+  });
+
+  it("proves it asked for the code, and asks for tokens for the same resource", () => {
+    expect(codeGrant(origin, { clientId: "c1", code: "abc", verifier: "v" })).toMatchObject({ code_verifier: "v", redirect_uri: REDIRECT_URI, resource: `${origin}/mcp` });
+    expect(refreshGrant(origin, { clientId: "c1", refreshToken: "r" })).toMatchObject({ refresh_token: "r", resource: `${origin}/mcp` });
   });
 
   const expected = { state: "st", issuer: `${origin}/api/auth` };
