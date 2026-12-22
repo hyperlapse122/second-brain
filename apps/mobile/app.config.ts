@@ -19,12 +19,16 @@ const config: ExpoConfig = {
     ...(appleTeamId ? { appleTeamId } : {}),
     icon: { light: "./assets/icon.png", dark: "./assets/icon-dark.png", tinted: "./assets/icon-tinted.png" },
     entitlements: { "com.apple.security.application-groups": [`group.${ID}`] },
+    // What the system's sign-in prompt calls the app.
+    infoPlist: { CFBundleName: "Second Brain" },
   },
   android: {
     package: ID,
     adaptiveIcon: { foregroundImage: "./assets/adaptive-foreground.png", monochromeImage: "./assets/adaptive-monochrome.png", backgroundColor: INK },
     // Notes and the session stay out of device backups.
     allowBackup: false,
+    // The template asks to draw over other apps for its debug overlay. Nothing here needs that.
+    blockedPermissions: ["android.permission.SYSTEM_ALERT_WINDOW"],
     predictiveBackGestureEnabled: true,
   },
   plugins: [
