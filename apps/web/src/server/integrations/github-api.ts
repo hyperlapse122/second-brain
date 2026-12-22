@@ -32,7 +32,6 @@ export interface GithubItem {
   url: string;
   body: string;
   createdAt: string;
-  updatedAt: string;
   author: Actor;
   repo: { id: string; nameWithOwner: string };
   state: string;
@@ -52,7 +51,6 @@ const common = {
   url: z.string(),
   body: z.string(),
   createdAt: z.string(),
-  updatedAt: z.string(),
   author: actorSchema,
   repository: z.object({ id: z.string(), nameWithOwner: z.string() }),
   labels: nodes(z.object({ name: z.string() })),
@@ -82,27 +80,24 @@ const nodeSchema = z.discriminatedUnion("__typename", [
 ]);
 type Node = z.output<typeof nodeSchema>;
 
-const ITEM = `__typename id number title url body createdAt updatedAt author{__typename login} repository{id nameWithOwner} labels(first:20){nodes{name}}`;
+const ITEM = `__typename id number title url body createdAt author{__typename login} repository{id nameWithOwner} labels(first:20){nodes{name}}`;
 const COMMENT = `author{__typename login} createdAt body`;
-const SEARCH = `query($query:String!,$type:SearchType!,$first:Int!,$after:String){
-  search(query:$query,type:$type,first:$first,after:$after){
-    pageInfo{hasNextPage endCursor}
-    nodes{
-      __typename
+const FIELDS = `__typename
       ...on Issue{${ITEM} assignees(first:10){nodes{login}} issueState:state issueReason:stateReason comments(last:30){nodes{${COMMENT}}}}
       ...on PullRequest{${ITEM} assignees(first:10){nodes{login}} pullState:state isDraft reviewDecision comments(last:30){nodes{${COMMENT}}}
         reviews(last:20){nodes{${COMMENT} reviewState:state comments(first:10){nodes{${COMMENT} path}}}}}
-      ...on Discussion{${ITEM} closed isAnswered category{name} comments(last:30){nodes{${COMMENT} isAnswer replies(last:10){nodes{${COMMENT}}}}}}
-    }
-  }
+      ...on Discussion{${ITEM} closed isAnswered category{name} comments(last:30){nodes{${COMMENT} isAnswer replies(last:10){nodes{${COMMENT}}}}}}`;
+const SEARCH = `query($query:String!,$type:SearchType!,$first:Int!,$after:String){
+  search(query:$query,type:$type,first:$first,after:$after){issueCount discussionCount pageInfo{hasNextPage endCursor} nodes{${FIELDS}}}
 }`;
 const searchSchema = z.object({
-  search: z.object({ pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }), nodes: z.array(nodeSchema.nullable()) }),
+  search: z.object({ issueCount: z.number(), discussionCount: z.number(), pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }), nodes: z.array(nodeSchema.nullable()) }),
 });
 
-const PRESENT = `query($items:[ID!]!,$repos:[ID!]!){items:nodes(ids:$items){id} repos:nodes(ids:$repos){id}}`;
-const idNode = z.object({ id: z.string() }).nullable();
-const presentSchema = z.object({ items: z.array(idNode), repos: z.array(idNode) });
+const LOOKUP = `query($items:[ID!]!,$repos:[ID!]!){items:nodes(ids:$items){${FIELDS}} repos:nodes(ids:$repos){id}}`;
+const lookupSchema = z.object({ items: z.array(nodeSchema.nullable()), repos: z.array(z.object({ id: z.string() }).nullable()) });
+const repositoryCountSchema = z.object({ total_count: z.number() });
+const installationsSchema = z.object({ installations: z.array(z.object({ id: z.number(), updated_at: z.string(), repository_selection: z.string() })) });
 
 const remark = (comment: z.infer<typeof commentSchema>, about: string | null = null): Remark => ({ author: comment.author, at: comment.createdAt, about, body: comment.body });
 
@@ -129,48 +124,70 @@ function detailsOf(node: Node): Pick<GithubItem, "kind" | "state" | "assignees" 
 }
 
 function itemOf(node: Node): GithubItem {
-  const { id, number, title, url, body, createdAt, updatedAt, author, repository, labels } = node;
+  const { id, number, title, url, body, createdAt, author, repository, labels } = node;
   const details = detailsOf(node);
-  return { id, number, title, url, body, createdAt, updatedAt, author, repo: repository, labels: labels.map((l) => l.name), ...details, remarks: details.remarks.sort((a, b) => a.at.localeCompare(b.at)) };
+  return { id, number, title, url, body, createdAt, author, repo: repository, labels: labels.map((l) => l.name), ...details, remarks: details.remarks.sort((a, b) => a.at.localeCompare(b.at)) };
 }
 
-const envelopeSchema = z.object({ data: z.unknown(), message: z.string().optional(), errors: z.array(z.object({ type: z.string().optional(), message: z.string() })).default([]) });
+const envelopeSchema = z.object({ data: z.unknown(), message: z.string().optional(), errors: z.array(z.object({ type: z.string().optional(), message: z.string(), path: z.array(z.union([z.string(), z.number()])).default([]) })).default([]) });
 
 /** The errors that say one node is out of reach, which GitHub reports next to usable data. Any other means the answer is incomplete. */
 const NODE_ERRORS = new Set(["NOT_FOUND", "FORBIDDEN"]);
 
 export interface SearchPage {
   items: GithubItem[];
+  /** Of the whole search, not this page. */
+  count: number;
   hasNextPage: boolean;
   endCursor: string | null;
 }
+
+/** What a lookup by id says about an item. `hidden` is one GitHub has but refuses to show; `missing` is one it does not find. */
+export type Lookup = GithubItem | "hidden" | "missing";
 
 /** One signed-in GitHub session. */
 export class GithubClient {
   constructor(private readonly tokens: Pick<GithubTokens, "access">) {}
 
-  private async query<T>(query: string, variables: Record<string, unknown>, schema: z.ZodType<T>): Promise<T> {
-    const response = await bearerCall(
-      (force) => this.tokens.access(force),
-      GRAPHQL,
-      { method: "POST", headers: { "content-type": "application/json", "user-agent": USER_AGENT }, body: JSON.stringify({ query, variables }) },
-      { fail: async (refused) => new Error(`GitHub answered ${refused.status}: ${envelopeSchema.safeParse(await refused.json().catch(() => null)).data?.message ?? "no reason given"}`), provider: GITHUB_NAME },
-    );
+  private call(url: string, init: RequestInit): Promise<Response> {
+    return bearerCall((force) => this.tokens.access(force), url, { ...init, headers: { ...init.headers, "user-agent": USER_AGENT } }, {
+      fail: async (refused) => new Error(`GitHub answered ${refused.status}: ${envelopeSchema.safeParse(await refused.json().catch(() => null)).data?.message ?? "no reason given"}`),
+      provider: GITHUB_NAME,
+    });
+  }
+
+  private async rest(path: string): Promise<unknown> {
+    return (await this.call(`https://api.github.com/${path}`, {})).json();
+  }
+
+  private async query<T>(query: string, variables: Record<string, unknown>, schema: z.ZodType<T>) {
+    const response = await this.call(GRAPHQL, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ query, variables }) });
     const { data, errors } = envelopeSchema.parse(await response.json());
     const fatal = errors.find((error) => !NODE_ERRORS.has(error.type ?? ""));
     if (fatal) throw new Error(`GitHub refused the query: ${fatal.message}`);
-    return schema.parse(data);
+    return { data: schema.parse(data), errors };
   }
 
   /** One page of a search, each item with its latest comments and reviews. An item the sign-in may not read is left out. */
   async search(stream: Stream, query: string, after?: string): Promise<SearchPage> {
-    const { search } = await this.query(SEARCH, { query, type: SEARCH_TYPE[stream], first: PAGE_SIZE, after: after ?? null }, searchSchema);
-    return { items: search.nodes.filter((node) => node !== null).map(itemOf), ...search.pageInfo };
+    const { search } = (await this.query(SEARCH, { query, type: SEARCH_TYPE[stream], first: PAGE_SIZE, after: after ?? null }, searchSchema)).data;
+    return { items: search.nodes.filter((node) => node !== null).map(itemOf), count: search.issueCount + search.discussionCount, ...search.pageInfo };
   }
 
-  /** Which of these items and repositories GitHub still shows to the sign-in. */
-  async visible(ids: { items: string[]; repos: string[] }): Promise<Set<string>> {
-    const { items, repos } = await this.query(PRESENT, ids, presentSchema);
-    return new Set([...items, ...repos].flatMap((node) => (node ? [node.id] : [])));
+  /** These items as GitHub has them now, in the order asked for, and which of the repositories the sign-in can see. */
+  async lookup(ids: { items: string[]; repos: string[] }): Promise<{ items: Lookup[]; repos: Set<string> }> {
+    const { data, errors } = await this.query(LOOKUP, ids, lookupSchema);
+    const hidden = new Set(errors.flatMap((error) => (error.type === "FORBIDDEN" && error.path[0] === "items" ? [error.path[1]] : [])));
+    return { items: data.items.map((node, i) => (node ? itemOf(node) : hidden.has(i) ? "hidden" : "missing")), repos: new Set(data.repos.flatMap((repo) => repo?.id ?? [])) };
+  }
+
+  /** Where the app is installed, as text that changes when an installation is added, removed, or edited, or sees more or fewer repositories. */
+  async installations(): Promise<string> {
+    const { installations } = installationsSchema.parse(await this.rest("user/installations?per_page=100"));
+    const seen = installations.map(async (i) => {
+      const repos = i.repository_selection === "selected" ? repositoryCountSchema.parse(await this.rest(`user/installations/${i.id}/repositories?per_page=1`)).total_count : "all";
+      return `${i.id}@${i.updated_at}:${repos}`;
+    });
+    return (await Promise.all(seen)).sort().join(" ");
   }
 }

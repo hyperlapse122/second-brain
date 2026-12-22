@@ -12,11 +12,9 @@ const isBot = (actor: Actor) => actor?.__typename === "Bot";
 const nameOf = (actor: Actor) => `@${actor?.login ?? "ghost"}`;
 const minute = (iso: string) => iso.slice(0, 16).replace("T", " ");
 
+const clip = (text: string, limit: number) => (text.length > limit ? `${text.slice(0, limit)}\n\n…(이하 생략)` : text);
 /** Text as a person reads it on GitHub: templates hide their instructions in HTML comments. */
-const clean = (text: string, limit: number) => {
-  const visible = text.replace(/<!--[\s\S]*?-->/g, "").replaceAll("\u0000", "").trim();
-  return visible.length > limit ? `${visible.slice(0, limit)}\n\n…(이하 생략)` : visible;
-};
+const clean = (text: string, limit: number) => clip(text.replace(/<!--[\s\S]*?-->/g, "").replaceAll("\u0000", "").trim(), limit);
 
 /** Whether a remark says something: a review left only to carry its line comments does not. */
 const speaks = (remark: Remark) => remark.body.trim() !== "" || remark.about === "APPROVED" || remark.about === "CHANGES_REQUESTED";
@@ -44,7 +42,7 @@ export function noteFor(item: GithubItem): Omit<MirrorItem, "version"> | null {
     externalId: item.id,
     title: `${item.title.trim() || "(제목 없음)"} (${ref})`,
     kind: "reference",
-    content: clean(sections.filter(Boolean).join("\n\n"), MAX_CONTENT_CHARS - 100),
+    content: clip(sections.filter(Boolean).join("\n\n"), MAX_CONTENT_CHARS - 100),
     externalUrl: item.url,
     tags: ["github", `github:${item.kind}`],
     createdAt: Date.parse(item.createdAt),

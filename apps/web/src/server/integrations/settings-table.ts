@@ -32,8 +32,8 @@ const DEFAULT_DRIVE_SOURCES: DriveSource[] = [{ kind: "shared" }];
 /**
  * Every settings block, keyed by the name it has in a view, an `updateIntegration` patch, the server function and the
  * MCP tool. A new block is one entry here plus a fields component in the dashboard. A patch that changes Drive selectors
- * or the GitHub scope
- * needs no cursor reset: the cursor carries a fingerprint of them, so the next sync starts over by itself.
+ * or the GitHub scope needs no cursor reset: the cursor carries a fingerprint of them, so the next sync starts over by
+ * itself.
  */
 export const SETTINGS = {
   /** The triage and attachment policy of a mail integration (IMAP, Microsoft 365). */

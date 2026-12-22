@@ -8,6 +8,7 @@ describe("parseGithubRef", () => {
     ["https://github.com/octo", "octo"],
     ["https://github.com/octo/hello/", "octo/hello"],
     ["github.com/octo/hello.git", "octo/hello"],
+    ["https://github.com/orgs/octo/repositories", "octo"],
     ["https://github.com/octo/hello/pull/12#discussion", "octo/hello"],
   ])("reads %s as %s", (input, ref) => expect(parseGithubRef(input)).toBe(ref));
 

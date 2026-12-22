@@ -24,7 +24,7 @@ export const DEFAULT_GITHUB_SCOPE: GithubScope = { involvement: "mine", repos: [
 /** The owner or repository in what the owner pasted: `owner`, `owner/name`, or a github.com URL of either or of a page inside a repository. */
 export function parseGithubRef(input: string): string | null {
   const text = input.trim();
-  const url = /^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/?#]+(?:\/[^/?#]+)?)/i.exec(text);
-  const parsed = githubRefSchema.safeParse((url?.[1] ?? text).replace(/\.git$/, ""));
+  const url = /^(?:https?:\/\/)?(?:www\.)?github\.com\/(?:orgs\/([^/?#]+)|([^/?#]+(?:\/[^/?#]+)?))/i.exec(text);
+  const parsed = githubRefSchema.safeParse((url?.[1] ?? url?.[2] ?? text).replace(/\.git$/, ""));
   return parsed.success ? parsed.data : null;
 }

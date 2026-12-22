@@ -256,11 +256,12 @@ describe("github", () => {
     let page = 0;
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (_url: unknown, init?: RequestInit) => {
-        const { variables } = JSON.parse(String(init?.body)) as { variables: { query?: string; repos?: string[] } };
-        if (!variables.query) return Response.json({ data: { items: [], repos: variables.repos!.map((id) => ({ id })) } });
+      vi.fn(async (url: unknown, init?: RequestInit) => {
+        if (String(url).includes("/user/installations")) return Response.json({ installations: [] });
+        const { variables } = JSON.parse(String(init?.body)) as { variables: { query?: string; items?: string[]; repos?: string[] } };
+        if (!variables.query) return Response.json({ data: { items: variables.items!.map(() => null), repos: variables.repos!.map((id) => ({ id })) } });
         const from = 25 * page++;
-        return Response.json({ data: { search: { pageInfo: { hasNextPage: true, endCursor: "c" }, nodes: Array.from({ length: 25 }, (_, i) => (from < 75 ? bots(from + i) : issue(from + i))) } } });
+        return Response.json({ data: { search: { issueCount: 100, discussionCount: 0, pageInfo: { hasNextPage: page < 4, endCursor: "c" }, nodes: Array.from({ length: 25 }, (_, i) => (from < 75 ? bots(from + i) : issue(from + i))) } } });
       }),
     );
     const secret = JSON.stringify({ tokens: { refreshToken: "r", accessToken: "a", expiresAt: NOW + 365 * DAY, scope: "" } });
@@ -276,6 +277,6 @@ describe("github", () => {
 describe("the declared worst cases", () => {
   it("add up as derived in query-cost.ts and the provider comments, MIP session and per-part token refreshes included", () => {
     expect(MAIL_QUERIES).toBe(312);
-    expect({ github: github.maxQueries, google: google.maxQueries, ical: ical.maxQueries, notion: notion.maxQueries, imap: imap.maxQueries, m365: m365.maxQueries }).toEqual({ github: 240, google: 291, ical: 211, notion: 211, imap: 312, m365: 745 });
+    expect({ github: github.maxQueries, google: google.maxQueries, ical: ical.maxQueries, notion: notion.maxQueries, imap: imap.maxQueries, m365: m365.maxQueries }).toEqual({ github: 241, google: 291, ical: 211, notion: 211, imap: 312, m365: 745 });
   });
 });

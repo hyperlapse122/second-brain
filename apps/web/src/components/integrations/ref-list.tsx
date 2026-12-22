@@ -1,5 +1,5 @@
 import { XIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -21,13 +21,19 @@ export function RefList({ label, placeholder, hint, invalidHint, parse, value, o
   const id = useId();
   const [text, setText] = useState("");
   const [invalid, setInvalid] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
 
+  // Text that is typed but not added blocks the form: an empty list can mean "everything", so a save must not drop it.
+  const type = (next: string) => {
+    setText(next);
+    input.current?.setCustomValidity(next.trim() ? "추가를 눌러 목록에 넣거나 지워 주세요." : "");
+  };
   const add = () => {
     const ref = parse(text);
     setInvalid(ref === null);
     if (!ref) return;
     if (!value.includes(ref)) onChange([...value, ref]);
-    setText("");
+    type("");
   };
 
   return (
@@ -35,9 +41,10 @@ export function RefList({ label, placeholder, hint, invalidHint, parse, value, o
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <div className="flex gap-2">
         <Input
+          ref={input}
           id={id}
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => type(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();

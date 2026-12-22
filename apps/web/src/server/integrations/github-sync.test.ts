@@ -30,31 +30,34 @@ const pull = (id: string, updated = NOW - 2 * HOUR, over: Record<string, unknown
 const discussion = (id: string, updated = NOW - 2 * HOUR, over: Record<string, unknown> = {}): Item => ({ __typename: "Discussion", ...base(id, updated), closed: false, isAnswered: null, category: { name: "Q&A" }, comments: list(), ...over });
 
 /** What GitHub holds, answered the way its search does: by the time the index has, in pages, oldest update first. */
-const world = { items: [] as Item[], indexed: new Map<string, string>(), hiddenRepos: new Set<string>(), errors: [] as { type?: string; message: string }[] };
+const world = { items: [] as Item[], indexed: new Map<string, string>(), unsearched: new Set<string>(), hiddenRepos: new Set<string>(), forbidden: false, installations: [{ id: 1, updated_at: "2026-12-01T00:00:00Z", repository_selection: "selected" }], installedRepos: 1, errors: [] as { type?: string; message: string }[] };
 
-async function graphql(_url: unknown, init?: RequestInit): Promise<Response> {
+async function github(url: unknown, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
   if (!headers.get("user-agent")) return new Response("Request forbidden by administrative rules", { status: 403 });
+  if (String(url).includes("/user/installations/1/repositories")) return Response.json({ total_count: world.installedRepos });
+  if (String(url).includes("/user/installations")) return Response.json({ installations: world.installations });
   const { variables: v } = JSON.parse(String(init?.body)) as { variables: { query?: string; type?: string; first: number; after: string | null; items: string[]; repos: string[] } };
   if (!v.query) {
-    const repoOf = (id: string) => !world.hiddenRepos.has(REPO.id) && world.items.some((i) => i.id === id);
-    return Response.json({ data: { items: v.items.map((id) => (repoOf(id) ? { id } : null)), repos: v.repos.map((id) => (world.hiddenRepos.has(id) ? null : { id })) }, errors: [{ type: "NOT_FOUND", message: "Could not resolve to a node" }] });
+    const items = v.items.map((id) => (world.hiddenRepos.has(REPO.id) || world.forbidden ? null : (world.items.find((i) => i.id === id) ?? null)));
+    const errors = items.flatMap((item, i) => (item ? [] : [{ type: world.forbidden ? "FORBIDDEN" : "NOT_FOUND", message: "No such node", path: ["items", i] }]));
+    return Response.json({ data: { items, repos: v.repos.map((id) => (world.hiddenRepos.has(id) ? null : { id })) }, errors });
   }
-  if (world.errors.length) return Response.json({ data: { search: { pageInfo: { hasNextPage: true, endCursor: "x" }, nodes: [null] } }, errors: world.errors });
+  if (world.errors.length) return Response.json({ data: { search: { issueCount: 1, discussionCount: 0, pageInfo: { hasNextPage: true, endCursor: "x" }, nodes: [null] } }, errors: world.errors });
   const [, from, to] = /updated:(\S+)\.\.(\S+)/.exec(v.query)!;
   const time = (i: Item) => world.indexed.get(i.id) ?? i.updatedAt;
-  const hits = world.items.filter((i) => (i.__typename === "Discussion") === (v.type === "DISCUSSION") && time(i) >= from! && time(i) <= to!).sort((a, b) => time(a).localeCompare(time(b)));
+  const hits = world.items.filter((i) => !world.unsearched.has(i.id)).filter((i) => (i.__typename === "Discussion") === (v.type === "DISCUSSION") && time(i) >= from! && time(i) <= to!).sort((a, b) => time(a).localeCompare(time(b)));
   const start = Number(v.after ?? 0);
   const end = start + v.first;
-  return Response.json({ data: { search: { pageInfo: { hasNextPage: end < hits.length, endCursor: String(Math.min(end, hits.length)) }, nodes: hits.slice(start, end) } } });
+  return Response.json({ data: { search: { issueCount: v.type === "DISCUSSION" ? 0 : hits.length, discussionCount: v.type === "DISCUSSION" ? hits.length : 0, pageInfo: { hasNextPage: end < hits.length, endCursor: String(Math.min(end, hits.length)) }, nodes: hits.slice(start, end) } } });
 }
 
 let store: ReturnType<typeof testDb>;
 let cursor: Record<string, unknown>;
 
 beforeEach(async () => {
-  Object.assign(world, { items: [], indexed: new Map(), hiddenRepos: new Set(), errors: [] });
-  vi.stubGlobal("fetch", vi.fn(graphql));
+  Object.assign(world, { items: [], indexed: new Map(), unsearched: new Set(), hiddenRepos: new Set(), forbidden: false, installedRepos: 1, errors: [] });
+  vi.stubGlobal("fetch", vi.fn(github));
   store = testDb();
   state.db = store.db;
   cursor = {};
@@ -127,12 +130,37 @@ describe("keeping up", () => {
     expect(await mirrored()).toHaveLength(61);
   });
 
-  it("waits until an item is quiet, then updates its note in place when it closes", async () => {
+  it("passes a single second that holds more items than a run can read", async () => {
+    world.items = [...Array.from({ length: 130 }, (_, i) => issue(`I${i}`, NOW - 5 * HOUR)), issue("I999", NOW - 4 * HOUR)];
+    for (let i = 0; i < 40; i++) await run(NOW + i * MINUTE);
+    expect(await mirrored()).toHaveLength(131);
+  });
+
+  it("misses nothing when an item leaves the window between two pages", async () => {
+    world.items = Array.from({ length: 60 }, (_, i) => issue(`I${i}`, NOW - (100 - i) * HOUR, { author: bot("b") }));
+    world.items[25] = issue("I25", NOW - 75 * HOUR);
+    const moved = world.items[0]!;
+    vi.stubGlobal("fetch", vi.fn(async (url: unknown, init?: RequestInit) => {
+      const answer = await github(url, init);
+      if (String(init?.body).includes('"first"')) moved.updatedAt = iso(NOW);
+      return answer;
+    }));
+    await run();
+    await run(NOW + MINUTE);
+    expect(await mirrored()).toEqual(["I25"]);
+  });
+
+  it("waits until a new item is quiet", async () => {
+    world.items = [issue("I1", NOW - 10 * MINUTE)];
+    expect((await run()).created).toBe(0);
+    expect((await run(NOW + 25 * MINUTE)).created).toBe(1);
+  });
+
+  it("updates a note in place when its item closes", async () => {
     world.items = [issue("I1")];
     await run();
     const before = (await noteOf("I1"))!;
     world.items = [issue("I1", NOW + 10 * MINUTE, { issueState: "CLOSED", issueReason: "COMPLETED" })];
-    expect(await run(NOW + 20 * MINUTE)).toMatchObject({ updated: 0 });
     expect(await run(NOW + 45 * MINUTE)).toMatchObject({ created: 0, updated: 1 });
     const after = (await noteOf("I1"))!;
     expect(after).toMatchObject({ id: before.id, status: "canonical" });
@@ -146,13 +174,28 @@ describe("keeping up", () => {
     expect(await run(NOW + HOUR)).toMatchObject({ created: 0, updated: 0 });
   });
 
-  it("does not skip ahead when the index lists an item by an older update than it has now", async () => {
-    world.items = [issue("I0", NOW - 5 * MINUTE), ...Array.from({ length: 40 }, (_, i) => issue(`I${i + 1}`, NOW - (60 - i) * HOUR))];
-    world.indexed.set("I0", iso(NOW - 100 * HOUR));
-    await run();
-    world.indexed.clear();
-    for (let i = 1; i < 8; i++) await run(NOW + i * 10 * MINUTE);
+  it("does not skip ahead when the index lists quiet items by older updates than they show", async () => {
+    world.items = Array.from({ length: 41 }, (_, i) => issue(`I${i}`, NOW - (60 - i) * HOUR));
+    for (const [i, hours] of [[40, 100], [39, 59], [38, 45]]) world.indexed.set(`I${i}`, iso(NOW - hours! * HOUR));
+    for (let i = 0; i < 8; i++) await run(NOW + i * 10 * MINUTE);
     expect(await mirrored()).toHaveLength(41);
+  });
+
+  it("reads the past again when the app gains a repository", async () => {
+    await run();
+    world.items = [issue("I1", NOW - 50 * HOUR)];
+    expect((await run(NOW + MINUTE)).created).toBe(0);
+    world.installedRepos = 2;
+    expect((await run(NOW + 2 * MINUTE)).created).toBe(1);
+  });
+
+  it("still updates the note of an item that no longer involves the account", async () => {
+    world.items = [pull("P1")];
+    await run();
+    world.items = [pull("P1", NOW, { pullState: "MERGED" })];
+    world.unsearched.add("P1");
+    expect((await run(NOW + HOUR)).updated).toBe(1);
+    expect((await noteOf("P1"))!.content).toContain("MERGED");
   });
 
   it("fails without moving on when GitHub's answer is incomplete", async () => {
@@ -174,6 +217,15 @@ describe("keeping up", () => {
 });
 
 describe("items GitHub no longer shows", () => {
+  it("leaves notes alone when the app may no longer read issues", async () => {
+    world.items = [issue("I1")];
+    await run();
+    world.forbidden = true;
+    world.unsearched.add("I1");
+    expect((await run(NOW + HOUR)).removed).toBe(0);
+    expect((await noteOf("I1"))!.status).toBe("canonical");
+  });
+
   it("deprecates the note of a deleted item and restores it when the item is back", async () => {
     world.items = [issue("I1")];
     await run();

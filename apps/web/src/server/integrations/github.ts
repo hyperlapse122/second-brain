@@ -2,36 +2,40 @@ import { env } from "cloudflare:workers";
 import { z } from "zod";
 import type { GithubScope } from "../../shared/github.ts";
 import { sha256Hex } from "../lib/crypto.ts";
-import { GithubClient, STREAMS, type Stream } from "./github-api.ts";
+import { GithubClient, PAGE_SIZE, STREAMS, type GithubItem, type Stream } from "./github-api.ts";
 import { githubApp, GithubTokens } from "./github-auth.ts";
 import { githubConfigSchema } from "./github-config.ts";
 import { noteFor } from "./github-note.ts";
 import type { Mirror } from "./mirror.ts";
 import { parseOAuthSecret } from "./oauth.ts";
 import { QUERIES, UPSERT } from "./query-cost.ts";
-import { MAX_ITEMS_PER_RUN, type MailPresence, type Provider, type SyncContext, type SyncOutcome } from "./types.ts";
+import { MAX_ITEMS_PER_RUN, type MailRef, type Provider, type SyncContext, type SyncOutcome } from "./types.ts";
 
 const MINUTE = 60_000;
-/** How far back a new row, or one whose scope changed, starts reading. */
 const LOOKBACK_MS = 14 * 24 * 60 * MINUTE;
-/**
- * An item is read once nothing has happened to it for this long. A busy pull request then becomes one write instead of
- * one per comment, and the search index, which trails GitHub's data, has caught up with what the search asks for.
- */
+/** An item is read once nothing has happened to it for this long, so a busy pull request is one write, not one per comment. */
 const QUIET_MS = 30 * MINUTE;
 const MAX_PAGES_PER_RUN = 4;
-/** Mirrored items a run checks for deletion. */
-const PROBES_PER_RUN = 10;
+const RECHECKS_PER_RUN = 10;
 
-/** Where one search goes on: items updated at `since` or later. `after` is set only inside a run of items that share that very second. */
-const markSchema = z.object({ since: z.string(), after: z.string().optional() });
+/** What one run can read. Windows aim for half of it, so a busier stretch still fits. */
+const MAX_WINDOW_ITEMS = MAX_PAGES_PER_RUN * PAGE_SIZE;
+const TARGET_WINDOW_ITEMS = MAX_WINDOW_ITEMS / 2;
+
+/**
+ * Where one search goes on: everything updated before `since` is done. `to` ends the window being read when it is
+ * short of now, and `after` is the place inside a single second that holds more items than one run can read.
+ */
+const markSchema = z.object({ since: z.string(), to: z.string().optional(), after: z.string().optional() });
 type Mark = z.infer<typeof markSchema>;
-/** One mark per search. The fingerprint names the scope they were made for; another scope starts over. */
+/** One mark per search. The fingerprint names what they were made for: the scope, and where the app is installed. */
 const cursorSchema = z.object({ fingerprint: z.string(), issues: markSchema, discussions: markSchema });
 type Cursor = z.infer<typeof cursorSchema>;
 
-/** GitHub's own timestamp format, so marks and `updatedAt` compare as strings. */
+/** GitHub's own timestamp format, whose texts compare in time order. */
 const stamp = (ms: number) => `${new Date(ms).toISOString().slice(0, 19)}Z`;
+const secondsBetween = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 1000;
+const plusSeconds = (from: string, seconds: number) => stamp(Date.parse(from) + seconds * 1000);
 
 /**
  * The search for one stream between two times, oldest update first. The discussion search reads `OR` as a word and
@@ -44,7 +48,6 @@ export function searchQuery(stream: Stream, scope: GithubScope, since: string, u
   return [where, who, `updated:${since}..${until}`, "sort:updated-asc"].filter(Boolean).join(" ");
 }
 
-/** The part of a mirror a GitHub sync uses. */
 type GithubMirror = Pick<Mirror, "versions" | "upsert" | "stalest" | "recordPresence">;
 
 interface Run {
@@ -57,57 +60,95 @@ interface Run {
   tally: { created: number; updated: number; removed: number };
 }
 
-/** The mark that goes on from an item: the item's own second is read again, because others may share it. */
-const reached = (mark: Mark, updatedAt: string): Mark => (updatedAt > mark.since ? { since: updatedAt } : mark);
+/** Brings one item's note up to date. `deferred` means the note changed but this run has no writes left. */
+async function writeNote(run: Run, item: GithubItem, known: string | undefined): Promise<"done" | "deferred"> {
+  const note = noteFor(item);
+  if (!note) return "done";
+  const version = await sha256Hex(`${note.title}\n${note.content}`);
+  if (known === version) return "done";
+  if (run.writesLeft === 0) return "deferred";
+  run.writesLeft--;
+  const result = await run.ctx.mirror.upsert({ ...note, version }, run.ctx.now);
+  if (result === "created" || result === "updated") run.tally[result]++;
+  return "done";
+}
 
-/** Reads one page of a search and writes the notes that changed. `more` is whether this search has work left that this run may still do. */
-async function readPage(run: Run, stream: Stream, mark: Mark): Promise<{ mark: Mark; more: boolean }> {
-  const page = await run.client.search(stream, searchQuery(stream, run.scope, mark.since, run.until), mark.after);
-  run.pagesLeft--;
-  // The index can still list an item by an older update than GitHub now reports. That item is not quiet, and going on from its time would skip the ones between.
-  const items = page.items.filter((item) => item.updatedAt <= run.until);
-  const known = await run.ctx.mirror.versions(items.map((item) => item.id));
-  let next = mark;
-  for (const item of items) {
-    const note = noteFor(item);
-    const version = note && (await sha256Hex(`${note.title}\n${note.content}`));
-    if (note && version && known.get(item.id) !== version) {
-      if (run.writesLeft === 0) return { mark: next, more: false };
-      run.writesLeft--;
-      const result = await run.ctx.mirror.upsert({ ...note, version }, run.ctx.now);
-      if (result === "created" || result === "updated") run.tally[result]++;
+/** The end of a window from `since` that should hold about `TARGET_WINDOW_ITEMS`, given that `width` seconds held `count`. */
+const windowEnd = (since: string, width: number, count: number) => plusSeconds(since, Math.floor((width * TARGET_WINDOW_ITEMS) / Math.max(count, 1)));
+
+/**
+ * Reads one time window of a search and writes the notes that changed. The mark passes a window only when this run
+ * read all of it, wrote every note that changed, and the window held the same number of items throughout: an item
+ * that is updated meanwhile leaves the window and moves the rest up a place, past the next page. The mark never goes
+ * by the items' own times: the index orders items by times that can be days older than the ones they show, so a mark
+ * taken from an item would skip others. `more` is whether this search may go on in this run.
+ */
+async function readWindow(run: Run, stream: Stream, mark: Mark): Promise<{ mark: Mark; more: boolean }> {
+  const to = mark.to && mark.to < run.until ? mark.to : run.until;
+  const width = secondsBetween(mark.since, to);
+  const query = searchQuery(stream, run.scope, mark.since, to);
+  let after = mark.after;
+  let count: number | undefined;
+  while (run.pagesLeft > 0) {
+    run.pagesLeft--;
+    const page = await run.client.search(stream, query, after);
+    const tooMany = page.count > MAX_WINDOW_ITEMS;
+    if (tooMany && width > 0) return { mark: { since: mark.since, to: windowEnd(mark.since, width, page.count) }, more: true };
+    const known = await run.ctx.mirror.versions(page.items.map((item) => item.id));
+    let deferred = false;
+    for (const item of page.items) if ((await writeNote(run, item, known.get(item.id))) === "deferred") deferred = true;
+
+    // One second that holds more than a run can read is the only window whose place is kept between runs.
+    const again: Mark = { since: mark.since, to, ...(tooMany && after && { after }) };
+    if (deferred || (count !== undefined && page.count !== count)) return { mark: again, more: false };
+    if (!page.hasNextPage || !page.endCursor) {
+      const since = plusSeconds(to, 1);
+      return since > run.until ? { mark: { since }, more: false } : { mark: { since, to: windowEnd(since, width + 1, page.count) }, more: true };
     }
-    next = reached(next, item.updatedAt);
+    count = page.count;
+    after = page.endCursor;
   }
-  if (!page.hasNextPage) return { mark: { since: run.until }, more: false };
-  // A whole page inside one second cannot be passed by time, so the search's own position passes it.
-  return { mark: next.since > mark.since ? next : { since: mark.since, ...(page.endCursor ? { after: page.endCursor } : {}) }, more: true };
+  return { mark: { since: mark.since, to, ...((count ?? 0) > MAX_WINDOW_ITEMS && after && { after }) }, more: false };
 }
 
 /**
- * Deprecates the notes of items GitHub no longer has. An item out of sight counts as gone only while its repository is
- * still in sight; otherwise the app was uninstalled or the owner lost access, which says nothing about the item.
+ * Reads the notes checked longest ago again by id. This corrects what no search shows: an item that no longer involves
+ * the account, a deleted comment, a deleted item. An item counts as gone, and its note is deprecated, only when GitHub
+ * does not find it while its repository is in sight; anything else can be lost access, which says nothing about it.
  */
-async function checkPresence(run: Run): Promise<void> {
-  const refs = (await run.ctx.mirror.stalest(PROBES_PER_RUN, run.ctx.now)).map((ref) => ({ ...ref, repo: typeof ref.locator?.repo === "string" ? ref.locator.repo : null }));
+async function recheck(run: Run): Promise<void> {
+  const refs = await run.ctx.mirror.stalest(RECHECKS_PER_RUN, run.ctx.now);
   if (refs.length === 0) return;
-  const visible = await run.client.visible({ items: refs.map((ref) => ref.externalId), repos: [...new Set(refs.flatMap((ref) => ref.repo ?? []))] });
-  for (const { externalId, locator, repo } of refs) {
-    const presence: MailPresence = visible.has(externalId) ? { state: "present", at: { locator: locator ?? {}, url: null } } : { state: repo && visible.has(repo) ? "gone" : "unknown" };
-    await run.ctx.mirror.recordPresence(externalId, presence, run.ctx.now);
-    if (presence.state === "gone") run.tally.removed++;
+  const ids = refs.map((ref) => ref.externalId);
+  const repoOf = (ref: MailRef) => (typeof ref.locator?.repo === "string" ? ref.locator.repo : null);
+  const [found, known] = await Promise.all([run.client.lookup({ items: ids, repos: [...new Set(refs.flatMap((ref) => repoOf(ref) ?? []))] }), run.ctx.mirror.versions(ids)]);
+  for (const [i, ref] of refs.entries()) {
+    const item = found.items[i] ?? "hidden";
+    if (typeof item === "object") {
+      // Unwritten news keeps its place in line, so the next run comes back to it first.
+      if ((await writeNote(run, item, known.get(item.id))) === "deferred") continue;
+      await run.ctx.mirror.recordPresence(ref.externalId, { state: "present", at: { locator: { repo: item.repo.id }, url: item.url } }, run.ctx.now);
+      continue;
+    }
+    const gone = item === "missing" && found.repos.has(repoOf(ref) ?? "");
+    await run.ctx.mirror.recordPresence(ref.externalId, { state: gone ? "gone" : "unknown" }, run.ctx.now);
+    if (gone) run.tally.removed++;
   }
 }
 
 export async function syncGithub(ctx: Run["ctx"]): Promise<SyncOutcome> {
   const { scope } = githubConfigSchema.parse(ctx.config);
-  const fingerprint = await sha256Hex(JSON.stringify([scope.involvement, [...scope.repos].sort()]));
+  const client = new GithubClient(new GithubTokens({ app: githubApp(env), secret: parseOAuthSecret(ctx.secret), patch: ctx.patchSecret, now: () => Date.now() }));
+  // A repository the app gains later has a past the marks already went by, so a changed installation starts over like a changed scope.
+  const fingerprint = await sha256Hex(JSON.stringify([scope.involvement, [...scope.repos].sort(), await client.installations()]));
   const saved = cursorSchema.safeParse(ctx.cursor).data;
-  const start: Mark = { since: stamp(ctx.now - LOOKBACK_MS) };
-  let cursor: Cursor = saved?.fingerprint === fingerprint ? saved : { fingerprint, issues: start, discussions: start };
+  const lookback = stamp(ctx.now - LOOKBACK_MS);
+  // Starting over never moves a mark forward: a row that was paused for a month still owes that month.
+  const startOf = (stream: Stream): Mark => ({ since: saved && saved[stream].since < lookback ? saved[stream].since : lookback });
+  let cursor: Cursor = saved?.fingerprint === fingerprint ? saved : { fingerprint, issues: startOf("issues"), discussions: startOf("discussions") };
   const run: Run = {
     ctx,
-    client: new GithubClient(new GithubTokens({ app: githubApp(env), secret: parseOAuthSecret(ctx.secret), patch: ctx.patchSecret, now: () => Date.now() })),
+    client,
     scope,
     until: stamp(ctx.now - QUIET_MS),
     pagesLeft: MAX_PAGES_PER_RUN,
@@ -116,21 +157,21 @@ export async function syncGithub(ctx: Run["ctx"]): Promise<SyncOutcome> {
   };
   // The search that is further behind goes first, so a long import of one never starves the other.
   for (const stream of STREAMS.toSorted((a, b) => cursor[a].since.localeCompare(cursor[b].since))) {
-    for (let more = true; more && run.pagesLeft > 0; ) {
-      const step = await readPage(run, stream, cursor[stream]);
+    for (let more = cursor[stream].since <= run.until; more && run.pagesLeft > 0; ) {
+      const step = await readWindow(run, stream, cursor[stream]);
       more = step.more;
       cursor = { ...cursor, [stream]: step.mark };
       await ctx.saveCursor(cursor);
     }
   }
-  await checkPresence(run);
+  await recheck(run);
   return { cursor, ...run.tally };
 }
 
 export const provider: Provider = {
-  // Per page a version lookup and a cursor save; the writes; the deletion check; a token refresh, and the re-read of a refresh another run won.
-  // 4 * 2 + 10 * 15 + 1 + 10 * 7 + 10 + 1 = 240.
-  maxQueries: MAX_PAGES_PER_RUN * (QUERIES.read + QUERIES.cursorSave) + MAX_ITEMS_PER_RUN * UPSERT + QUERIES.read + PROBES_PER_RUN * QUERIES.presence + QUERIES.secretRotation + QUERIES.read,
+  // Per page a version lookup and a cursor save; the writes; the recheck; a token refresh, and the re-read of a refresh another run won.
+  // 4 * 2 + 10 * 15 + 2 + 10 * 7 + 10 + 1 = 241.
+  maxQueries: MAX_PAGES_PER_RUN * (QUERIES.read + QUERIES.cursorSave) + MAX_ITEMS_PER_RUN * UPSERT + 2 * QUERIES.read + RECHECKS_PER_RUN * QUERIES.presence + QUERIES.secretRotation + QUERIES.read,
   parseConfig: (raw) => githubConfigSchema.parse(raw ?? {}),
 
   async validate(_secret, raw) {

@@ -2,7 +2,6 @@ import { env } from "cloudflare:workers";
 import { notSignedIn, parseOAuthSecret, postTokenForm, readProfile, SigninRequiredError, storeRefreshedTokens, type LoginProvider, type OAuthSecret, type StoredTokens, type TokenResponse } from "./oauth.ts";
 import type { PatchSecret } from "./secret.ts";
 
-/** How a GitHub sign-in is named in what the owner reads. */
 export const GITHUB_NAME = "GitHub";
 
 const AUTHORIZE_URL = "https://github.com/login/oauth/authorize";

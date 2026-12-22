@@ -245,19 +245,24 @@ Building a Second Brain method:
     access tokens, so the sync finds the same threads by search.
     - **Scope.** `config.scope` is `involvement` (`mine`: what the account opened, is assigned to, was mentioned or
       asked for a review in, or commented on; or `all`) and `repos`, a list of `owner` or `owner/name`. `all` needs at
-      least one of them. A changed scope starts over; notes already made stay.
-    - **Reading.** Two GraphQL searches, one for issues and pull requests and one for discussions, each oldest update
-      first with its own mark (`since`) in the cursor. An answer carries each item with its latest comments and reviews,
-      so an item costs no request of its own. A new row starts 14 days back. A run reads at most 4 pages of 25 and writes
+      least one of them. A changed scope, or repositories added to the app's installations, starts over from 14 days back;
+      notes already made stay.
+    - **Reading.** Two GraphQL searches, one for issues and pull requests and one for discussions, each with its own mark
+      in the cursor. A mark moves through time in windows of at most 100 items, and passes a window only when one run read
+      all of it and wrote what changed. It never follows the items' own `updatedAt`, because the search index can order an item by a
+      time days older than that. An answer carries each item with its latest comments and reviews, so an item costs no
+      request of its own. A new row starts 14 days back. A run reads at most 4 pages of 25 and writes
       at most 10 notes. An item is read once it has been quiet for 30 minutes, so a busy pull request is written once, not
       once per comment, and the search index has caught up.
     - **Notes.** One `reference` note per item, source `github`, tags `github` and `github:<issue|pull|discussion>`. The
       version is a hash of the note's text, so an update that changes nothing in it writes nothing. A closed or merged
       item updates its note in place. Bots' comments are left out, and an item that a bot opened and no person answered
       makes no note; there is no model triage. A diff is never stored, so a force push has nothing to correct. A deleted
-      comment leaves the note when the item is next updated.
-    - **Deletion.** Each run asks GitHub about the 10 notes checked longest ago. An item GitHub no longer has deprecates
-      its note, as with mail, but only while its repository is still visible; an uninstalled app changes nothing.
+      comment leaves the note at the next recheck.
+    - **Recheck.** Each run reads the items of the 10 notes checked longest ago again by id, so a note stays current after
+      its item stops involving the account, such as when a review request is withdrawn. An item GitHub no longer has
+      deprecates its note, as with mail, but only while its repository is still visible; an uninstalled app or a lost
+      permission changes nothing.
     - **Sign-in.** A refresh token works once, so a run whose refresh is refused adopts the tokens another run stored
       before it asks the owner to sign in again.
   - **Teams chats (part of Microsoft 365).** Read through the same sign-in as mail, with delegated `Chat.Read` (add it
@@ -324,7 +329,7 @@ Building a Second Brain method:
       (the queries spent when the loop began plus each admitted row's declared cost), so the enrichment a finished
       row still has in flight is never mistaken for free budget. A row that does not fit is skipped with a warning, a
       cheaper one after it may still run, and the skipped row stays first in the due list. A provider that cannot be
-      loaded is a failed run: it is stamped and its error written. Worst cases: Drive 291, GitHub 240, iCal and Notion 211, IMAP
+      loaded is a failed run: it is stamped and its error written. Worst cases: Drive 291, GitHub 241, iCal and Notion 211, IMAP
       312 (including the MIP session a protected mail opens), Microsoft 365 745 (mail 312, chats 180, calendar 212,
       a token refresh for the sync and one per part, and a cursor save); each note a run writes counts 7 more for its
       enrichment. The items a run writes are capped, a note that is gone included, and the Teams day cap holds inside
@@ -388,7 +393,7 @@ One Worker serves everything. It is built with TanStack Start and `@cloudflare/v
 | Path | Handler |
 | --- | --- |
 | `/mcp` | MCP Streamable HTTP (`@modelcontextprotocol/server`). better-auth OAuth access tokens protect it; personal access tokens also work. |
-| `/api/integration-oauth/callback` | The owner's Microsoft 365, Google, or GitHub sign-in: the redirect target (owner session required, single-use `oauth_state`). Registered on the Entra app as a public-client redirect URI on the Google sync client, and on the GitHub App. |
+| `/api/integration-oauth/callback` | The owner's Microsoft 365, Google, or GitHub sign-in: the redirect target (owner session required, single-use `oauth_state`). Registered on the Entra app as a public-client redirect URI, on the Google sync client, and on the GitHub App. |
 | `/api/mcp-oauth/callback`, `/api/mcp-oauth/client-metadata` | The owner's OAuth login to a remote MCP server: the redirect target (owner session required) and the public CIMD JSON. |
 | `/api/auth/*`, `/.well-known/oauth-*` | better-auth: owner sign-in with a password or a passkey, and the OAuth 2.1 provider of `@better-auth/mcp` with Dynamic Client Registration, PKCE, refresh tokens, and Client ID Metadata Documents. The `/consent` page chooses which workspaces a client may access and whether it is read-only. |
 | `/api/v1/*` | REST for CLI tools, shortcuts, and bookmarklets. It takes a bearer personal access token. |
