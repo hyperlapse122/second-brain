@@ -206,7 +206,7 @@ describe("m365", () => {
     const chat = { id: "chat-1", chatType: "group", topic: "t", members: [], lastMessagePreview: { createdDateTime: dayOf(14).toISOString() } };
 
     // Calendar: twelve events, ten already mirrored under an older version, and ten mirrored ones that are gone.
-    const start = (i: number) => `2026-12-1${i % 10}T0${i % 10}:00:00.0000000`;
+    const start = (i: number) => `2026-12-${10 + i}T00:00:00.0000000`;
     const events = Array.from({ length: 12 }, (_, i) => ({ id: `ev${i}`, subject: `event ${i}`, start: { dateTime: start(i) }, end: { dateTime: start(i) }, changeKey: "new" }));
     await seed(calendar, [
       ...events.slice(0, 10).map((e) => ({ externalId: `outlook:${e.id}|${Date.parse(`${e.start.dateTime.slice(0, 19)}Z`)}`, dueAt: NOW + DAY })),

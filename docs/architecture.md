@@ -307,13 +307,16 @@ Building a Second Brain method:
   - **Outlook calendar (part of Microsoft 365).** Read through the same sign-in with delegated `Calendars.Read` (add it
     to the Entra app's API permissions). Only the authorize request asks for it, so a login from before it keeps
     syncing mail and chats, and the calendar part fails the row with a sign-in-again message until the owner consents.
-    Each run reads Graph `calendarView` (recurring events already expanded, immutable ids, UTC times) from two days back
-    to thirty days ahead, the same window as an iCal feed, and writes one `meeting` note per occurrence under source
-    `outlook-calendar` (`outlook:<eventId>|<startMs>`, version `changeKey`). A future occurrence that was cancelled or
-    left the window trashes its note; a window cut short by the page cap removes nothing. The cursor is
-    `cursor.calendar = { syncedAt }`. While the workspace has a live iCal row on an Outlook host, the calendar part
-    fails with a message asking the owner to remove that row, so one event never lands in two notes; removing the iCal
-    row keeps the notes it made.
+    Each run reads Graph `calendarView` (recurring events already expanded, immutable ids, UTC times) from fourteen days
+    back to thirty days ahead, and writes one `meeting` note per occurrence under source `outlook-calendar`
+    (`outlook:<eventId>|<startMs>`, version `changeKey`). The lookback is fourteen days so that the first sync after a
+    sign-in imports the recent meetings. An iCal feed keeps a lookback of two days. A run writes a limited number of
+    notes. It writes upcoming events first, soonest first, and then past events, most recent first. So past events never
+    delay upcoming ones. The brief never lists a past calendar event, from either calendar source, as overdue. A future
+    occurrence that was cancelled or left the window trashes its note; a window cut short by the page cap removes
+    nothing. The cursor is `cursor.calendar = { syncedAt }`. While the workspace has a live iCal row on an Outlook host,
+    the calendar part fails with a message asking the owner to remove that row, so one event never lands in two notes;
+    removing the iCal row keeps the notes it made.
   - **One mail pipeline.** IMAP and Microsoft 365 both produce raw RFC 822 bytes (Graph `/me/messages/{id}/$value`) and
     share `integrations/mail/`: parse, triage, attachments, summary, note text. `config.mail` holds the `MailPolicy`:
     - **Triage.** `heuristic` skips mail that looks automated. `model` asks a Workers AI Clef decision model
