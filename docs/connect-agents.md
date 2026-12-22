@@ -143,8 +143,34 @@ token costs you one revoke.
 
 ## REST API
 
-All routes need `Authorization: Bearer sb_…` and return JSON. Errors look like
-`{"ok": false, "error": {"code": "forbidden", "message": "…"}}`.
+Every route needs `Authorization: Bearer …` with one of two tokens, and returns JSON.
+
+- A personal access token (`sb_…`). Use it for scripts and shortcuts.
+- An OAuth access token. An app signs in as an agent does (see "Any other MCP client") and asks for the resource
+  `https://<host>/mcp`. The token then has the grant's workspaces and default workspace. It needs `memory:read`, and it
+  changes notes only when both the grant and the token allow writing (`memory:write`). A revoked grant answers 401.
+
+A successful answer has `"ok": true`. An error looks like
+`{"ok": false, "error": {"code": "forbidden", "message": "…"}}`. `unavailable` (503) and `internal` (500) are worth a
+retry. Other errors fail the same way again, except `unauthorized` (401), which needs a new token.
+`packages/brain-api` holds the request and response schemas.
+
+| Route | Answer |
+| --- | --- |
+| `GET /api/v1/workspaces` | The workspaces the token reaches, the default one, and `canWrite` |
+| `GET /api/v1/containers?workspace=` | Active projects, areas, and resources |
+| `GET /api/v1/brief?workspace=` | Overdue and coming tasks, the Inbox, the latest weekly review |
+| `GET /api/v1/notes?workspace=&container=&kind=&cursor=&limit=` | A page of notes, newest first. `container=inbox` lists unfiled notes. `limit` is 30 unless set, at most 100. Send `next` back as `cursor` |
+| `GET /api/v1/notes/:id` | One note in full, with its links |
+| `GET /api/v1/recall?q=&workspace=` | Notes found by meaning and keywords |
+| `POST /api/v1/capture` | Saves a note |
+| `POST /api/v1/capture/file` | Saves the text of a file |
+| `POST /api/v1/notes/:id/resolve` | `{"action": "done"}` or `"reopen"` |
+| `POST /api/v1/notes/:id/accept-suggestion` | Files an Inbox note where the classifier suggested |
+| `POST /api/v1/notes/:id/move` | `{"container": "…" or null, "workspace": "…"}`. Null is the Inbox. Without `workspace` the note stays in its own |
+| `POST /api/v1/notes/:id/trash`, `/restore` | Trashes a note or brings it back. Safe to repeat |
+
+The routes under `/notes/:id/` answer with the changed note.
 
 ```sh
 export BRAIN_URL=https://<host>
@@ -159,6 +185,10 @@ curl -sS -X POST "$BRAIN_URL/api/v1/capture" \
 # Recall
 curl -sS "$BRAIN_URL/api/v1/recall?q=billing%20database&workspace=personal&limit=5" -H "Authorization: Bearer $BRAIN_TOKEN"
 
+# A file. "meta" is optional JSON: content (your own words), title, workspace, source, once.
+curl -sS -X POST "$BRAIN_URL/api/v1/capture/file" -H "Authorization: Bearer $BRAIN_TOKEN" \
+  -F 'meta={"content":"The signed lease","workspace":"personal"}' -F "file=@lease.pdf"
+
 # What needs attention
 curl -sS "$BRAIN_URL/api/v1/brief?workspace=personal" -H "Authorization: Bearer $BRAIN_TOKEN"
 
@@ -169,8 +199,23 @@ curl -sS "$BRAIN_URL/api/v1/notes/n_…" -H "Authorization: Bearer $BRAIN_TOKEN"
 curl -sS "$BRAIN_URL/api/v1/workspaces" -H "Authorization: Bearer $BRAIN_TOKEN"
 ```
 
-`capture` accepts `content`, `title`, `workspace`, `container`, `kind`, `tags`, `due` (ISO 8601), `url`, and
-`source`.
+`capture` accepts `content`, `title`, `workspace`, `container`, `kind`, `tags`, `due` (ISO 8601), `url`, `source`,
+and `once`.
+
+### Sending a capture again
+
+A client that may lose the answer sends `"once": {"key": "<uuid>", "at": "<ISO 8601 time>"}` with a capture or a file.
+`at` is when the user captured it and becomes the note's date. It may not be more than five minutes in the future. The
+first request with a key answers 201. Every later one answers 200 with the same id and changes nothing, even when the
+note was edited or trashed since. After the trash purges that note, 30 days on, the key makes a new one.
+
+### Files
+
+The server reads a file's text and keeps the text, not the file. The note holds your words, the file name, and the text,
+cut to 100,000 characters. A file may be at most 10,000,000 bytes. It reads plain text, PDF, Office and OpenDocument
+files, CSV, Numbers, HTML, XML, and JPEG, PNG, WebP, SVG, GIF, and BMP images. The type is judged by the file name's
+extension, so send a name that has one. Other types answer 415 `unsupported`. A conversion that fails answers 503
+`unavailable`. A protected (MIP) file is not decrypted on this route.
 
 ### iOS Shortcuts
 
@@ -263,7 +308,7 @@ Check your Codex version's hook documentation if an event name differs.
 
 - **OAuth connections.** Each connected agent holds a grant: the workspaces and write permission you chose. Open
   Settings in the dashboard to see every connected agent and disconnect one. Disconnecting deletes the grant, forgets
-  your consent, and revokes the agent's stored tokens. Its next MCP request fails with 401, and connecting it again
+  your consent, and revokes the agent's stored tokens. Its next MCP or REST request fails with 401, and connecting it again
   shows the consent page. An unused connection also lapses on its own when its refresh token expires after 180 days.
 - **Tokens.** Revoke in the dashboard. A revoked token fails on its next request.
 
