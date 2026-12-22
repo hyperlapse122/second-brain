@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "e2c6f870-925b-4e33-a5ef-eb1b4a35deb7",
+  "id": "d1728da8-f48a-43d8-891f-0e4873fb7d10",
   "prevId": "37d474c6-7762-4261-8152-178cdaa8b177",
   "tables": {
     "access_tokens": {
@@ -422,6 +422,13 @@
         },
         "resolved_at": {
           "name": "resolved_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "revert_requested_at": {
+          "name": "revert_requested_at",
           "type": "integer",
           "primaryKey": false,
           "notNull": false,

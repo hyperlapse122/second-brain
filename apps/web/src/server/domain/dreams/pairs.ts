@@ -190,8 +190,7 @@ async function judge(older: PairNote, newer: PairNote): Promise<Judgment> {
   });
 }
 
-/** The merged text with the trashed note's link, which would otherwise go with that note, unless the text or the kept note has it. */
-function withLink(content: string, older: PairNote, newer: PairNote): string {
+function withExternalUrl(content: string, older: PairNote, newer: PairNote): string {
   const link = newer.externalUrl;
   if (!link || link === older.externalUrl || content.split(/[\s<>()[\]"']+/).includes(link)) return content;
   return `${content.slice(0, MAX_CONTENT_CHARS - link.length - 2)}\n\n${link}`;
@@ -203,7 +202,7 @@ export function proposalOf(older: PairNote, newer: PairNote, j: Judgment): NewDr
   if (j.verdict === "duplicate") {
     const content = j.merged?.content.trim().slice(0, MAX_CONTENT_CHARS);
     if (!j.merged || !content || !canMerge(older, newer)) return null;
-    return { ...base, change: { kind: "merge", keepId: older.id, absorbIds: [newer.id], title: j.merged.title.trim().slice(0, 200), content: withLink(content, older, newer), tags: normalizeTags(j.merged.tags) } };
+    return { ...base, change: { kind: "merge", keepId: older.id, absorbIds: [newer.id], title: j.merged.title.trim().slice(0, 200), content: withExternalUrl(content, older, newer), tags: normalizeTags(j.merged.tags) } };
   }
   if (j.verdict === "supersedes" && j.newer) {
     const [winner, loser] = j.newer === "A" ? [older, newer] : [newer, older];

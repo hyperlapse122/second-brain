@@ -66,9 +66,10 @@ Building a Second Brain method:
     - **retag** needs no model. Tags that differ only in `-`, `_`, or spaces are grouped, and the most used spelling
       wins (ties: shortest, then alphabetical). It needs no approval, and no setting turns it off: `runRetags` stores the proposal and
       applies it through `resolveDream`, so it can be reverted like any other. The latest decision on a group outranks usage. After an
-      applied unification its spelling stays the target, so two spellings never take turns. After a dismissed or reverted one
-      the group is left alone, whichever direction or spellings the proposal named. A proposal already waiting is applied when it still fits, and
-      turns stale when another replaces it. One whose apply fails stays `pending`, and the next run tries it again.
+      applied unification its spelling stays the target, so two spellings never take turns. After a dismissed one, or one the
+      owner asked to revert (`revert_requested_at`, set even when the revert is refused or fails), the group is left alone, whichever direction or spellings the proposal named. A proposal already waiting is applied when it still fits, and
+      turns stale when another replaces it. One whose apply fails before any write stays `pending`, and the next run tries it again.
+      After a later failure it is `applied` for the notes it wrote, and the next run unifies the others.
       A rewrite raises note versions, so `rebaseOnTags` moves the `basis` of waiting proposals and the versions in `dream_pairs`
       along with it, and `retagWaitingMerges` rewrites the tags of waiting merges. An applied proposal does not move along: once a later
       unification rewrites one of its notes, it can no longer be reverted. A group that would rewrite more than 100 notes is skipped, and so are
@@ -416,7 +417,7 @@ notes(id, workspace_id → workspaces, container_id → containers NULL = inbox,
       version, created_at, updated_at, deleted_at NULL = live)
 note_versions(id, note_id, version, title, content, tags, status, container_id, pinned | NULL = stored before the column, reason, actor, created_at)
 dream_proposals(id, workspace_id → workspaces, key, change JSON: merge|supersede|retag|archive|move, reason, basis JSON, applied JSON | NULL,
-                status: pending|applying|applied|reverting|dismissed|reverted|stale, created_at, resolved_at = decision or claim time) UNIQUE(workspace_id, key)
+                status: pending|applying|applied|reverting|dismissed|reverted|stale, created_at, resolved_at = decision or claim time, revert_requested_at) UNIQUE(workspace_id, key)
 dream_pairs(low_id, high_id, low_version, high_version, checked_at) PK(low_id, high_id)  — note versions a candidate pair was last looked at
 links(source_id, target_id, type: relates_to|supersedes|duplicate_of|part_of|follows, provenance: explicit|inferred,
       weight, carried_from = the merged-away note it was copied from | NULL, created_at) PK(source_id, target_id, type)

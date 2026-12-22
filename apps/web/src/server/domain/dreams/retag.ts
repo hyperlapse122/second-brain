@@ -9,14 +9,11 @@ import { insertDream, QUERY_RESERVE, recurringKey, resolveDream, retagDreams, st
 
 const spellingKey = (tag: string) => tag.replace(/[-_\s]/g, "");
 
-/** Left for the container rules and the pairs that follow in the same run. */
-const LATER_PHASES = 200;
-/** The most queries one note write makes: a batch of 4, and 3 more when it conflicts. */
-const QUERIES_PER_NOTE = 7;
+const QUERIES_FOR_LATER_PHASES = 200;
+const MAX_QUERIES_PER_NOTE_WRITE = 7;
 
 type Spellings = Map<string, number>;
 
-/** How many notes hold each spelling, by what the spellings share. */
 function spellingGroups(rows: ReadonlyArray<{ tags: string[] }>): Map<string, Spellings> {
   const groups = new Map<string, Spellings>();
   for (const { tags } of rows) {
@@ -35,54 +32,47 @@ const mostUsed = (spellings: Spellings): string => [...spellings].sort(([a, na],
 
 type Decision = { kind: "none" } | { kind: "chosen"; to: string } | { kind: "leave" };
 
-/**
- * What the latest decision on a group of spellings says. An applied unification fixes its spelling, so two spellings
- * never take turns. A reverted or dismissed one leaves the group alone, whichever direction or spellings it named.
- */
 function decisionOn(history: readonly RetagDream[]): Decision {
   if (history.some((dream) => isDreamInProgress(dream.status))) return { kind: "leave" };
   const last = history
     .filter((dream) => dream.status !== "pending")
-    .sort((a, b) => (a.resolvedAt ?? 0) - (b.resolvedAt ?? 0) || Number(a.status !== "applied") - Number(b.status !== "applied"))
+    .map((dream) => ({ to: dream.change.to, accepted: dream.status === "applied" && dream.revertRequestedAt === null, at: Math.max(dream.resolvedAt ?? 0, dream.revertRequestedAt ?? 0) }))
+    .sort((a, b) => a.at - b.at || Number(b.accepted) - Number(a.accepted))
     .at(-1);
   if (!last) return { kind: "none" };
-  return last.status === "applied" ? { kind: "chosen", to: last.change.to } : { kind: "leave" };
+  return last.accepted ? { kind: "chosen", to: last.to } : { kind: "leave" };
 }
 
 export interface RetagRun {
   applied: number;
-  /** The query budget left a group for the next run. */
-  cutShort: boolean;
+  budgetCutShort: boolean;
 }
 
-/**
- * Unifies the workspace's tags that differ only in separators (`meeting-notes`, `meeting_notes`, `meetingnotes`), each
- * group to the spelling chosen before or else its most used one. It needs no approval: each unification is stored as a
- * proposal and applied at once, so the owner can revert it. A group that would rewrite too many notes is left alone,
- * and so are the notes a sync owns: it resets their tags. One that fails stays pending for the next run.
- */
 export async function runRetags(access: Access, workspaceId: string): Promise<RetagRun> {
-  const run: RetagRun = { applied: 0, cutShort: false };
-  if (queriesLeft() < QUERY_RESERVE) return { ...run, cutShort: true };
+  const run: RetagRun = { applied: 0, budgetCutShort: false };
+  if (queriesLeft() < QUERY_RESERVE) return { ...run, budgetCutShort: true };
   const rows = await db()
     .select({ tags: notes.tags })
     .from(notes)
     .where(and(eq(notes.workspaceId, workspaceId), isNull(notes.deletedAt), notInArray(notes.source, [...UNTRUSTED_NOTE_SOURCES])));
   const dreams = await retagDreams(workspaceId);
-  const known = new Map(dreams.map((dream) => [dream.key, dream.status]));
   for (const [group, spellings] of spellingGroups(rows)) {
     if (spellings.size < 2) continue;
-    const history = dreams.filter((dream) => spellingKey(dream.change.to) === group);
-    const decision = decisionOn(history);
+    const inGroup = (dream: RetagDream) => spellingKey(dream.change.to) === group;
+    const decision = decisionOn(dreams.filter(inGroup));
     if (decision.kind === "leave") continue;
     const to = decision.kind === "chosen" ? decision.to : mostUsed(spellings);
     const from = [...spellings.keys()].filter((tag) => tag !== to).sort();
     const holders = rows.filter(({ tags }) => tags.some((tag) => from.includes(tag))).length;
     if (holders > MAX_RETAG_NOTES) continue;
-    if (queriesLeft() < LATER_PHASES + QUERY_RESERVE + QUERIES_PER_NOTE * holders) {
-      run.cutShort = true;
+    if (queriesLeft() < QUERIES_FOR_LATER_PHASES + QUERY_RESERVE + MAX_QUERIES_PER_NOTE_WRITE * holders) {
+      run.budgetCutShort = true;
       continue;
     }
+    const latest = await retagDreams(workspaceId);
+    const history = latest.filter(inGroup);
+    if (decisionOn(history).kind !== decision.kind) continue;
+    const known = new Map(latest.map((dream) => [dream.key, dream.status]));
     const waiting = history.filter((dream) => dream.status === "pending");
     const same = waiting.find((dream) => dream.change.to === to && dream.change.from.join() === from.join());
     for (const other of waiting) if (other !== same) await staleIfPending(other.id);

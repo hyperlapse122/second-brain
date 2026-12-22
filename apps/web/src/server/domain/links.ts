@@ -32,7 +32,7 @@ export async function linkNotes(access: Access, sourceId: string, targetId: stri
     : undefined;
   const insert = db().insert(links).values({ sourceId: a.id, targetId: b.id, type, provenance: "explicit", weight: 1, note, createdAt: Date.now() });
   const write = keepExisting
-    ? insert.onConflictDoNothing({ target })
+    ? insert.onConflictDoUpdate({ target, set: { carriedFrom: null } })
     : insert.onConflictDoUpdate({ target, set: { provenance: "explicit", weight: 1, note, carriedFrom: null } });
   const statements = existing
     ? [write]
@@ -59,11 +59,7 @@ export async function linkMentionedNotes(access: Access, sourceId: string, conte
   });
 }
 
-/**
- * Copies the explicit links of the note `fromId`, both ways, to the note `toId`, which replaces it. A link `toId`
- * already has stays, unless it is only inferred. `carriedFrom` marks each copy, so `dropCarriedLinks` finds it again.
- */
-export async function carryLinks(fromId: string, toId: string, guard: SQL): Promise<void> {
+export async function carryExplicitLinks(fromId: string, toId: string, guard: SQL): Promise<void> {
   const copy = (end: "sourceId" | "targetId", other: "sourceId" | "targetId") =>
     db()
       .insert(links)
@@ -81,7 +77,6 @@ export async function carryLinks(fromId: string, toId: string, guard: SQL): Prom
   await db().batch([copy("sourceId", "targetId"), copy("targetId", "sourceId")]);
 }
 
-/** Undoes `carryLinks`. A link the owner has written again since is theirs and stays. */
 export async function dropCarriedLinks(fromId: string, toId: string): Promise<void> {
   await db()
     .delete(links)

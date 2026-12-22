@@ -3,12 +3,8 @@ import type { Versions } from "../../../shared/dream.ts";
 import { db } from "../../db/client.ts";
 import { dreamPairs, dreamProposals } from "../../db/schema.ts";
 
-/**
- * Moves waiting proposals and pair judgments on to the versions a tag rewrite `wrote`, so a changed spelling neither
- * makes a proposal stale nor has a pair judged again. Each write raised its note by one version, so a row that read an
- * older one, from before an edit, stays behind and still goes stale.
- */
 export async function rebaseOnTags(wrote: Versions): Promise<void> {
+  if (Object.keys(wrote).length === 0) return;
   const versions = JSON.stringify(wrote);
   const basis = dreamProposals.basis;
   await db().batch([
@@ -34,7 +30,6 @@ export async function rebaseOnTags(wrote: Versions): Promise<void> {
   ]);
 }
 
-/** Rewrites the tags waiting merges would write, so applying one does not bring an old spelling back. */
 export async function retagWaitingMerges(workspaceId: string, from: readonly string[], to: string): Promise<void> {
   const change = dreamProposals.change;
   const old = sql`t.value IN (SELECT value FROM json_each(${JSON.stringify(from)}))`;

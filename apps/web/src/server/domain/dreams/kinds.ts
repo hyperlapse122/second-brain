@@ -7,7 +7,7 @@ import { containers, notes, type Note } from "../../db/schema.ts";
 import { newId } from "../../lib/ids.ts";
 import type { Access } from "../access.ts";
 import { conflict, DomainError } from "../errors.ts";
-import { carryLinks, dropCarriedLinks, linkNotes, unlinkNotes } from "../links.ts";
+import { carryExplicitLinks, dropCarriedLinks, linkNotes, unlinkNotes } from "../links.ts";
 import { undoNote, wasUndone } from "../history.ts";
 import { loadNote, normalizeTags, restoreNote, trashNote, writeNote, type WriteGuard } from "../notes.ts";
 import { rebaseOnTags, retagWaitingMerges } from "./rebase.ts";
@@ -23,8 +23,8 @@ type ChangeOf<K extends DreamKind> = Extract<DreamChange, { kind: K }>;
 /**
  * The apply's hold on its proposal. Every note write passes `guard`: it lands only while the proposal is still applying
  * under this claim, and records the version it produced in the same batch, so the proposal always says what was
- * changed even if the worker dies, and a worker whose claim was settled writes no further note. The links an
- * apply writes pass `guard.holds` too. A guarded write that conflicts calls `stopIfLost`, which throws once the claim is gone.
+ * changed even if the worker dies, and a worker whose claim was settled writes no further note. A guarded write
+ * that conflicts calls `stopIfLost`, which throws once the claim is gone.
  */
 export interface Claim {
   guard: WriteGuard;
@@ -101,7 +101,7 @@ const merge: DreamKindHandler<ChangeOf<"merge">> = {
       expectedVersion: basis[c.keepId],
       guard: claim.guard,
     });
-    for (const id of c.absorbIds) await carryLinks(id, c.keepId, claim.guard.holds);
+    for (const id of c.absorbIds) await carryExplicitLinks(id, c.keepId, claim.guard.holds);
     await claim.stopIfLost();
     for (const id of c.absorbIds) await trashNote(access, id, { expectedVersion: basis[id], guard: claim.guard });
     for (const id of c.absorbIds) await linkDream(access, c.keepId, id, claim);
@@ -140,26 +140,34 @@ const retag: DreamKindHandler<ChangeOf<"retag">> = {
     const holders = await notesHoldingTags(workspaceId, c.from);
     if (holders.length === 0 || holders.length > MAX_RETAG_NOTES) return false;
     const wrote: Versions = {};
-    for (const note of holders) {
-      const tags = normalizeTags(note.tags.map((t) => (c.from.includes(t) ? c.to : t)));
-      try {
-        wrote[note.id] = (await writeNote(access, note, { tags }, DREAM, { guard: claim.guard })).version;
-      } catch (error) {
-        if (!(error instanceof DomainError && error.code === "conflict")) throw error;
-        await claim.stopIfLost();
+    try {
+      for (const note of holders) {
+        const tags = normalizeTags(note.tags.map((t) => (c.from.includes(t) ? c.to : t)));
+        try {
+          wrote[note.id] = (await writeNote(access, note, { tags }, DREAM, { guard: claim.guard })).version;
+        } catch (error) {
+          if (!(error instanceof DomainError && error.code === "conflict")) throw error;
+          await claim.stopIfLost();
+        }
       }
+    } finally {
+      await rebaseOnTags(wrote);
     }
     if (Object.keys(wrote).length === 0) return false;
-    await rebaseOnTags(wrote);
     await retagWaitingMerges(workspaceId, c.from, c.to);
     return true;
   },
   async revert(access, _c, applied, { forget }) {
-    for (const [id, version] of Object.entries(applied)) {
-      await undoWrite(access, id, version);
-      await forget(id);
+    const undone: Versions = {};
+    try {
+      for (const [id, version] of Object.entries(applied)) {
+        await undoWrite(access, id, version);
+        undone[id] = version + 1;
+        await forget(id);
+      }
+    } finally {
+      await rebaseOnTags(undone);
     }
-    await rebaseOnTags(Object.fromEntries(Object.entries(applied).map(([id, version]) => [id, version + 1])));
   },
 };
 

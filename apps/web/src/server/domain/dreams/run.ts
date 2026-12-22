@@ -10,7 +10,6 @@ import { QUERY_RESERVE, settleStuckDreams } from "./proposals.ts";
 import { runRetags } from "./retag.ts";
 
 export interface DreamRun extends PairsRun {
-  /** Tags unified without approval, which `created` leaves out. */
   applied: number;
 }
 
@@ -20,8 +19,8 @@ export const NIGHTLY: PairLimits = { judgments: 60, startWithinMs: 8 * 60_000 };
 export const ROUND: PairLimits = { judgments: 10, startWithinMs: 30_000 };
 
 /**
- * One pass over the active workspaces, or those among `scope`. It unifies tag spellings, writing as
- * `access`, and queues every other fix as a proposal. Safe to rerun, and safe beside another run.
+ * One pass over the active workspaces, or those among `scope`. Safe to rerun, and safe beside
+ * another run.
  */
 export async function runDreams(limits: PairLimits = NIGHTLY, scope?: readonly string[], access: Access = ownerAccess("system", "dream")): Promise<DreamRun> {
   await settleStuckDreams(scope);
@@ -31,15 +30,15 @@ export async function runDreams(limits: PairLimits = NIGHTLY, scope?: readonly s
     .where(and(eq(workspaces.status, "active"), scope && inArray(workspaces.id, [...scope])));
   const ids = active.map((w) => w.id);
   let created = 0;
-  const retags = { applied: 0, cutShort: false };
+  const retags = { applied: 0, budgetCutShort: false };
   for (const id of ids) {
-    const { applied, cutShort } = await runRetags(access, id);
+    const { applied, budgetCutShort } = await runRetags(access, id);
     retags.applied += applied;
-    retags.cutShort ||= cutShort;
+    retags.budgetCutShort ||= budgetCutShort;
     created += await runContainers(id);
   }
   const pairs = hasLlm() ? await runPairs(ids, limits) : { created: 0, judged: 0, failed: 0, more: false };
-  const rulesCutShort = (retags.applied > 0 && retags.cutShort) || (created + retags.applied > 0 && queriesLeft() < QUERY_RESERVE);
+  const rulesCutShort = (retags.applied > 0 && retags.budgetCutShort) || (created + retags.applied > 0 && queriesLeft() < QUERY_RESERVE);
   return { ...pairs, applied: retags.applied, created: created + pairs.created, more: pairs.more || rulesCutShort };
 }
 

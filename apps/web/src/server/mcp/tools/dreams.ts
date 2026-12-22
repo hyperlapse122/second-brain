@@ -16,7 +16,7 @@ function describe(view: DreamView, slug: string): string {
       : c.kind === "supersede"
         ? `${titled(c.newerId)} replaces ${titled(c.olderId)}, which becomes deprecated`
         : c.kind === "retag"
-          ? `rewrite ${c.from.map((t) => `#${t}`).join(", ")} to #${c.to} on ${view.affected ?? "?"} notes`
+          ? `rewrite ${c.from.map((t) => `#${t}`).join(", ")} to #${c.to} on ${view.status === "pending" ? (view.affected ?? "?") : Object.keys(view.applied ?? {}).length} notes`
           : c.kind === "archive"
             ? `archive container ${titled(c.containerId)}`
             : `move note ${titled(c.noteId)} into container ${titled(c.containerId)}`;
@@ -73,7 +73,7 @@ export function registerDreamTools({ access, tool }: ToolContext): void {
     {
       title: "Apply, dismiss, or revert a proposal",
       description:
-        "apply makes a pending proposal's change (merge writes the merged note and trashes the duplicate, whose pin and links the kept note takes over; supersede deprecates the outdated note; retag rewrites tags), dismiss drops it for good, revert undoes an applied one. A tag whose unification was dismissed or reverted is never unified again on its own. A proposal whose notes changed since it was made turns stale and changes nothing; a revert is refused once a note it touched was edited, or once the trash purged one. Applying twice does nothing the second time, and a proposal that is applying or reverting refuses any other action until it finishes. Ask the owner before you apply.",
+        "apply makes a pending proposal's change (merge writes the merged note and trashes the duplicate, whose pin and links the kept note takes over; supersede deprecates the outdated note; retag rewrites tags), dismiss drops it for good, revert undoes an applied one. A tag whose unification was dismissed, or that someone asked to revert, is never unified again on its own. A proposal whose notes changed since it was made turns stale and changes nothing; a revert is refused once a note it touched was edited, or once the trash purged one. Applying twice does nothing the second time, and a proposal that is applying or reverting refuses any other action until it finishes. Ask the owner before you apply.",
       input: z.object({ id: z.string(), action: z.enum(DREAM_ACTIONS) }),
       write: true,
     },

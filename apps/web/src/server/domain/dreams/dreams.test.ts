@@ -68,7 +68,6 @@ const addLink = (sourceId: string, targetId: string, over: Partial<typeof links.
 const noteOf = (id: string) => db().select().from(notes).where(eq(notes.id, id)).get() as Promise<Note>;
 const proposals = () => db().select().from(dreamProposals);
 
-/** A retag waiting for the owner, as one whose automatic apply failed is. */
 async function waitingRetag(from: string[], to: string, over: Partial<typeof dreamProposals.$inferInsert> = {}) {
   const [row] = await db()
     .insert(dreamProposals)
@@ -529,6 +528,73 @@ describe("retag", () => {
     expect((await only()).status).toBe("reverted");
   });
 
+  it("does not redo a revert that failed partway, also after its claim was settled", async () => {
+    await tagged([["x-y"], ["x-y"], ["xy"], ["xy"], ["xy"]]);
+    await runDreams();
+    const { id } = await only();
+    let writes = 0;
+    hooks.failWrite = () => ++writes === 2;
+    await expect(resolveDream(owner, id, "revert")).rejects.toThrow("write failed");
+    hooks.failWrite = undefined;
+    const half = await tags();
+    expect(half.filter((t) => t === "x-y")).toHaveLength(1);
+
+    expect((await runDreams()).applied).toBe(0);
+    await db().update(dreamProposals).set({ status: "reverting", resolvedAt: Date.now() - 11 * 60 * 1000 });
+    expect((await runDreams()).applied).toBe(0);
+    expect(await tags()).toEqual(half);
+
+    await resolveDream(owner, id, "revert");
+    expect(await tags()).toEqual(["x-y", "x-y", "xy", "xy", "xy"]);
+  });
+
+  it("lets the owner change the tags back by hand after a revert was refused because a note was edited", async () => {
+    await tagged([["x-y"], ["xy"], ["xy"]]);
+    await runDreams();
+    await db().update(notes).set({ content: "edited", version: 3 }).where(eq(notes.id, "t0"));
+    await expect(resolveDream(owner, (await only()).id, "revert")).rejects.toThrow("not unified again");
+    await db().update(notes).set({ tags: ["x-y"], version: 4 }).where(eq(notes.id, "t0"));
+
+    expect((await runDreams()).applied).toBe(0);
+    expect(await tags()).toEqual(["x-y", "xy", "xy"]);
+  });
+
+  it("respects a revert made while the run was on an earlier tag", async () => {
+    await tagged([["x-y"], ["xy"], ["xy"]]);
+    await runDreams();
+    const { id } = await only();
+    await addNote("t3", { tags: ["a-b"], createdAt: 1 });
+    await addNote("t4", { tags: ["ab"] });
+    await addNote("t5", { tags: ["ab"] });
+    await addNote("t6", { tags: ["x-y"] });
+    hooks.afterWrite = async (noteId) => {
+      if (noteId !== "t3") return;
+      hooks.afterWrite = undefined;
+      await resolveDream(owner, id, "revert");
+    };
+    await db().update(notes).set({ createdAt: 1 });
+
+    const rows = await db().select().from(notes);
+    await db().delete(notes);
+    await db().insert(notes).values([...rows.filter((n) => ["t3", "t4", "t5"].includes(n.id)), ...rows.filter((n) => !["t3", "t4", "t5"].includes(n.id))]);
+    expect((await runDreams()).applied).toBe(1);
+    expect((await noteOf("t6")).tags).toEqual(["x-y"]);
+    expect((await proposals()).find((p) => p.id === id)?.status).toBe("reverted");
+  });
+
+  it("keeps a waiting proposal current when the rewrite fails partway", async () => {
+    await addNote("n1", { tags: ["x-y"] });
+    await addNote("n2", { tags: ["x-y"] });
+    for (const id of ["n3", "n4", "n5"]) await addNote(id, { tags: ["xy"] });
+    await db().insert(dreamProposals).values(["n1", "n2"].map((id) => ({ id: `dr_${id}`, workspaceId: "ws_1", key: `pair:${id}:n3`, change: { kind: "supersede" as const, newerId: "n3", olderId: id }, reason: "", basis: { [id]: 1, n3: 1 } })));
+    let writes = 0;
+    hooks.failWrite = () => ++writes === 2;
+    await runDreams();
+    hooks.failWrite = undefined;
+
+    for (const id of ["n1", "n2"]) expect((await resolveDream(owner, `dr_${id}`, "apply")).status).toBe("applied");
+  });
+
   it("never unifies a tag whose proposal the owner dismissed", async () => {
     const row = await waitingRetag(["x-y"], "xy");
     await resolveDream(owner, row.id, "dismiss");
@@ -772,6 +838,17 @@ describe("applying and reverting", () => {
 
       await resolveDream(owner, row.id, "revert");
       expect(await linksOf("n1")).toEqual(["n1 relates_to n3 mine now"]);
+    });
+
+    it("on revert leaves a carried link that a mention the owner wrote since also asks for", async () => {
+      await addNote("n3");
+      await addLink("n3", "n2", { type: "relates_to", provenance: "explicit", weight: 1, note: "why" });
+      const row = await propose(duplicate);
+      await resolveDream(owner, row.id, "apply");
+      await linkNotes(owner, "n3", "n1", "relates_to", "", { keepExisting: true });
+
+      await resolveDream(owner, row.id, "revert");
+      expect(await linksOf("n1")).toEqual(["n3 relates_to n1 why"]);
     });
 
     it("pins the kept note when the trashed one was pinned, and unpins it on revert", async () => {

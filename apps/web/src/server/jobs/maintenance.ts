@@ -37,7 +37,7 @@ export async function purgeTrash(now = Date.now()): Promise<number> {
   return purged;
 }
 
-/** Looks for fixes overnight. Tag spellings are unified at once and the rest is queued; the owner is told only when either happened. */
+/** Looks for fixes overnight. */
 export async function runNightlyDreams(): Promise<DreamRun> {
   const run = await runDreams();
   if (run.created > 0 || run.applied > 0) {
