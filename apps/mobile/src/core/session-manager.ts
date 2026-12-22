@@ -34,21 +34,37 @@ const signedOut = () => new ApiError({ status: 401, code: SIGNED_OUT, message: "
 export function createSessionManager(deps: SessionDeps): SessionManager {
   let loaded: Promise<Session | null> | null = null;
   let refreshing: Promise<Session> | null = null;
+  /** The newest session is not in storage yet: writing it failed. */
+  let unsaved = false;
   /** Grows on every sign-in and sign-out, so a refresh that started before one cannot undo it. */
   let generation = 0;
 
-  const current = () => {
+  const store = async (session: Session | null) => {
+    try {
+      await deps.save(session);
+      unsaved = false;
+    } catch {
+      unsaved = true;
+    }
+  };
+
+  const current = async () => {
     loaded ??= deps.load().catch((error: unknown) => {
       loaded = null;
       throw error;
     });
-    return loaded;
+    const asked = loaded;
+    const session = await asked;
+    // Not when a sign-in or sign-out came in between: that one has written what is newest.
+    if (unsaved && loaded === asked) await store(session);
+    return session;
   };
 
+  /** Memory first: the server has already spent the old refresh token, so a failed write must not lose the new one. */
   const replace = async (session: Session | null) => {
-    await deps.save(session);
     loaded = Promise.resolve(session);
     deps.changed(session);
+    await store(session);
   };
 
   const refresh = async (session: Session, startedAt: number): Promise<Session> => {

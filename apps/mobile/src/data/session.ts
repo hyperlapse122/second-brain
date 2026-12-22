@@ -48,7 +48,8 @@ export const sessions = createSessionManager({
   async save(session) {
     if (session) await SecureStore.setItemAsync(KEY, JSON.stringify(session), OPTIONS);
     else await SecureStore.deleteItemAsync(KEY, OPTIONS);
-    await publish(session);
+    // What the share target knows is written again when the app opens. The session itself is safe by now.
+    await publish(session).catch(() => {});
   },
   async refresh({ origin, clientId, tokens }) {
     const metadata = await fetchMetadata(origin);
