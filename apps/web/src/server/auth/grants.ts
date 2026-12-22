@@ -36,7 +36,7 @@ export async function saveGrant(choice: GrantChoice): Promise<void> {
     });
 }
 
-export async function callerFromToken(claims: { sub?: string; azp?: unknown; scope?: unknown }, channel: Channel = "mcp"): Promise<McpCaller | null> {
+export async function callerFromToken(claims: { sub?: string; azp?: unknown; scope?: unknown }, channel: Channel): Promise<McpCaller | null> {
   const clientId = typeof claims.azp === "string" ? claims.azp : null;
   if (!claims.sub || !clientId) return null;
   const grant = await db()

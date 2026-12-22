@@ -46,7 +46,6 @@ export type NoteDetail = z.infer<typeof noteDetail>;
 
 /** `next` is opaque: pass it back as `cursor`. Null on the last page. */
 export const notePage = z.object({ notes: z.array(noteRow), next: z.string().nullable() });
-export type NotePage = z.infer<typeof notePage>;
 
 export const recallResult = z.object({ hits: z.array(noteRow) });
 
@@ -57,7 +56,6 @@ export const briefResult = z.object({
   latestReview: noteRow.nullable(),
   capturedThisWeek: z.number(),
 });
-export type BriefResult = z.infer<typeof briefResult>;
 
 export const workspaceList = z.object({
   /** Workspace id. */
@@ -65,7 +63,6 @@ export const workspaceList = z.object({
   canWrite: z.boolean(),
   workspaces: z.array(z.object({ id: z.string(), slug: z.string(), name: z.string(), kind: z.string(), color: z.string(), status: z.string() })),
 });
-export type WorkspaceList = z.infer<typeof workspaceList>;
 
 export const containerList = z.object({
   containers: z.array(

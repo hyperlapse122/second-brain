@@ -19,8 +19,7 @@ const { handleRest } = await import("./handler.ts");
 const { handleMcpEndpoint } = await import("../auth/mcp-endpoint.ts");
 const { handleAuth } = await import("../auth/http.ts");
 const { getAuth } = await import("../auth/auth.ts");
-const { saveGrant } = await import("../auth/grants.ts");
-const { revokeConnection } = await import("../auth/grants.ts");
+const { revokeConnection, saveGrant } = await import("../auth/grants.ts");
 const { ownerAccess } = await import("../domain/access.ts");
 const { noteHistory } = await import("../domain/history.ts");
 
