@@ -59,10 +59,7 @@ export async function patchIntegrationSecret(id: string, change: (current: strin
   return (await swapSecret(integrationCell(id, also), change, Object.keys(also).length > 0)).secret;
 }
 
-/**
- * Writes the tokens of a finished sign-in, with the account they belong to. The other columns are worked out from the
- * row as it is at the write, because another sign-in, a settings change, or a pause may have come since it was read.
- */
+/** Writes the tokens of a finished sign-in, with the account they belong to. SQL works out the other columns, because the row may have changed since it was read. */
 export async function finishIntegrationSecret(id: string, change: (current: string) => string, { account, accountKey }: { account: string; accountKey: RowLoginProvider["accountKey"] }): Promise<void> {
   const path = `$.${accountKey}`;
   const also: SQLiteUpdateSetSource<typeof integrations> = {

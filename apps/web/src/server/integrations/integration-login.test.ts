@@ -225,4 +225,23 @@ describe("sign-ins of one row that overlap", () => {
 
     expect(await rowOf(id)).toMatchObject({ status: "active", lastError: null, config: { email: "b@example.com" } });
   });
+
+  it("records why a sign-in failed when a newer one has only started", async () => {
+    const id = await addRow();
+    accounts(async () => void (await started(id)));
+
+    await expect(finishLogin(access, { state: await started(id), code: "refused" })).rejects.toThrow(/invalid_request/);
+
+    expect(await rowOf(id)).toMatchObject({ status: "signin", lastError: expect.stringMatching(/invalid_request/) });
+  });
+
+  it("keeps a pause and a settings change made while the code was redeemed, and the cursor of a row that named no account", async () => {
+    const id = await addRow({ status: "active", cursor: { pageToken: "7" } });
+    const sources = [{ kind: "folder", id: "f1" }];
+    accounts(async () => void (await db().update(integrations).set({ status: "paused", config: { sources } }).where(eq(integrations.id, id))));
+
+    await finishLogin(access, { state: await started(id), code: "a" });
+
+    expect(await rowOf(id)).toMatchObject({ status: "paused", config: { sources, email: "a@example.com" }, cursor: { pageToken: "7" } });
+  });
 });

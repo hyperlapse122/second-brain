@@ -9,8 +9,7 @@ const migrations = new URL("../../../migrations/", import.meta.url);
 /**
  * The app's real schema, built by running every migration on an in-memory SQLite, behind the same Drizzle API `db()`
  * returns. A test that mocks `db/client.ts` with this runs the real queries and constraints; only the D1 transport
- * differs; a batch runs its statements in order, each counted as one query like D1 does. `hooks.beforeQuery` runs
- * ahead of every query, so a test can put another request's writes between two queries of the code under test.
+ * differs; a batch runs its statements in order, each counted as one query like D1 does.
  */
 export function testDb() {
   const sqlite = new DatabaseSync(":memory:");

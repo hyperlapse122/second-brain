@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { accountConnections, integrations, workspaces, type AccountConnection, type Integration } from "../db/schema.ts";
 import { assertFullAccess, type Access } from "../domain/access.ts";
@@ -118,8 +118,7 @@ export async function finishLogin(access: Access, input: { state: string; code: 
 
 /**
  * The callback page shows only a fixed code, so a failed sign-in records its reason where the owner sees the login.
- * `record` writes only while the stored secret is the one the callback claimed: once a newer sign-in or a token refresh
- * has changed it, the reason no longer describes the login.
+ * A login that works by now, through a secret stored since the callback claimed its own, takes no error.
  */
 async function recordFailure(name: string, error: unknown, record: (lastError: string) => Promise<unknown>): Promise<never> {
   const message = (error instanceof Error ? error.message : String(error)).slice(0, 300);
@@ -137,7 +136,7 @@ async function finishRowLogin(row: Integration, code: string): Promise<{ name: s
     await finishIntegrationSecret(row.id, settle, { account, accountKey: login.accountKey });
     return { name: row.name };
   } catch (error) {
-    return recordFailure(name, error, (lastError) => db().update(integrations).set({ lastError }).where(and(eq(integrations.id, row.id), eq(integrations.secretEnc, row.secretEnc))));
+    return recordFailure(name, error, (lastError) => db().update(integrations).set({ lastError }).where(and(eq(integrations.id, row.id), or(eq(integrations.secretEnc, row.secretEnc), eq(integrations.status, "signin")))));
   }
 }
 
@@ -156,6 +155,6 @@ async function finishAccountLogin(connection: AccountConnection, code: string): 
     await finishAccountSecret(connection, settle, account);
     return { name };
   } catch (error) {
-    return recordFailure(name, error, (lastError) => db().update(accountConnections).set({ lastError }).where(and(isConnection(connection), eq(accountConnections.secretEnc, connection.secretEnc))));
+    return recordFailure(name, error, (lastError) => db().update(accountConnections).set({ lastError }).where(and(isConnection(connection), or(eq(accountConnections.secretEnc, connection.secretEnc), eq(accountConnections.status, "signin")))));
   }
 }
