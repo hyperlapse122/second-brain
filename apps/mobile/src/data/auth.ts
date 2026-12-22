@@ -11,6 +11,12 @@ const base64Url = (base64: string) => base64.replace(/\+/g, "-").replace(/\//g, 
 
 const randomToken = () => base64Url(btoa(String.fromCharCode(...Crypto.getRandomBytes(32))));
 
+/** A sign-in after this registers a new client. */
+function forgetClientId(origin: string) {
+  const { [origin]: _dropped, ...clientIds } = prefsStore.get().clientIds;
+  setPrefs({ clientIds });
+}
+
 /** One client per install and server. */
 async function clientId(origin: string, metadata: ServerMetadata): Promise<string> {
   const known = prefsStore.get().clientIds[origin];
@@ -35,15 +41,16 @@ export async function signIn(origin: string): Promise<boolean> {
   const state = randomToken();
   const challenge = base64Url(await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, { encoding: Crypto.CryptoEncoding.BASE64 }));
   const result = await WebBrowser.openAuthSessionAsync(authorizationUrl(metadata, origin, { clientId: id, challenge, state }), REDIRECT_URI);
-  if (result.type !== "success") return false;
+  if (result.type !== "success") {
+    // A server that lost this client only says so on its own page, which the owner can only close.
+    forgetClientId(origin);
+    return false;
+  }
   const { code } = parseCallback(result.url, { state, issuer: metadata.issuer });
   const response = await send(metadata.tokenEndpoint, formBody(codeGrant(origin, { clientId: id, code, verifier })));
   if (response.status !== 200) {
     const failure = failureFromResponse(response.status, response.body);
-    if (failure.code === "invalid_client") {
-      const { [origin]: _dropped, ...clientIds } = prefsStore.get().clientIds;
-      setPrefs({ clientIds });
-    }
+    if (failure.code === "invalid_client") forgetClientId(origin);
     throw failure;
   }
   // Workspace slugs belong to a server: another one starts from its defaults.
