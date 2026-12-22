@@ -5,3 +5,6 @@
 .expo/
 expo-env.d.ts
 .env*.local
+
+# Written by fastlane
+/fastlane/report.xml

@@ -80,8 +80,8 @@ jobs:
                   GH_APP_CLIENT_ID: env.GH_APP_CLIENT_ID, GH_APP_CLIENT_SECRET: env.GH_APP_CLIENT_SECRET}' > "$secrets_file"
           pnpm exec cf deploy --prebuilt --secrets-file "$secrets_file" --message "$GITHUB_SHA"
 
-  # The mobile app is built on a developer's machine (docs/mobile.md). This checks its code, needs no secrets,
-  # and nothing waits for it.
+  # This checks the mobile app's code, needs no secrets, and nothing waits for it. testflight.yml builds the iOS app
+  # for TestFlight; other builds are made on a developer's machine (docs/mobile.md).
   mobile:
     runs-on: ubuntu-latest
     timeout-minutes: 15
