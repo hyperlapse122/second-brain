@@ -37,6 +37,7 @@ export const SERVER_FN_PARITY: Record<string, Parity> = {
   pauseIntegrationFn: { tool: "set_integration_paused" },
   deleteIntegrationFn: { tool: "delete_integration" },
   startIntegrationLoginFn: { excluded: integrationLogin },
+  listGithubOwnersFn: { tool: "list_github_owners" },
   startAccountLoginFn: { excluded: integrationLogin },
   disconnectAccountFn: { excluded: integrationLogin },
   listAccountsFn: { excluded: "Owner-session only: the account page's view of the owner's sign-ins. list_integrations shows each connection's account and whether it waits for sign-in." },

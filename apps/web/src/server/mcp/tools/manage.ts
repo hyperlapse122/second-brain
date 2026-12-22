@@ -83,11 +83,30 @@ export function registerManageTools({ access, tool }: ToolContext): void {
   );
 
   tool(
+    "list_github_owners",
+    {
+      title: "List GitHub owners",
+      description:
+        "List the GitHub owners a github integration can mirror, as the account signed in under 설정 → 계정 sees them: the account itself and its organizations, each with whether the GitHub App is installed there (all or selected repositories, suspended, or none, which leaves only public repositories). Owner-only. Use an owner's login in config.scope.repos of create_integration, or in github.repos of update_integration.",
+      input: z.object({}),
+      manage: true,
+    },
+    async () => {
+      const { listGithubOwners } = await import("../../integrations/github-owners.ts");
+      const result = await listGithubOwners(access);
+      if (!result.signedIn) return { text: result.reason, data: { ...result } };
+      const lines = result.owners.map((o) => `${o.login} — ${o.kind} · app installed: ${o.installed}`);
+      if (result.installUrl) lines.push(`Install the app on another account: ${result.installUrl}`);
+      return { text: lines.join("\n"), data: { ...result } };
+    },
+  );
+
+  tool(
     "create_integration",
     {
       title: "Connect an integration",
       description:
-        "Connect an external source that mirrors into notes of one workspace: notion (secret = integration token), ical (secret = the feed URL), imap (secret = the mailbox password; config needs host, port, username), google (Google Drive: files shared with the owner, chosen folders, or shared drives become reference notes that each sync keeps current; no secret, config.sources lists selectors, each {kind: shared} or {kind: folder or drive, id}, default shared; the row starts as signin and the owner presses 로그인 in the dashboard), github (GitHub issues, pull requests with their reviews, and discussions become one reference note each, kept current; no secret, config.scope is {involvement: mine or all, repos: [owner or owner/name]}, default everything that involves the account; no secret and no sign-in of its own: the owner signs in to GitHub once under 설정 → 계정 and every workspace's github row reads through it, showing signin until then), or m365 (Microsoft 365: one sign-in mirrors Outlook mail, Teams chats (one note per chat per day), and calendar events; no secret, config needs tenantId and clientId; the row starts as signin and the owner presses 로그인 in the dashboard). Owner-only. The credential is passed in this tool call's arguments, so it appears in the conversation transcript; only call this when the user has chosen to hand it over. The credential is validated against the live service before saving. Run sync_integration afterward for a first import (m365 and google: after the owner signs in; github: once the owner is signed in under 설정 → 계정).",
+        "Connect an external source that mirrors into notes of one workspace: notion (secret = integration token), ical (secret = the feed URL), imap (secret = the mailbox password; config needs host, port, username), google (Google Drive: files shared with the owner, chosen folders, or shared drives become reference notes that each sync keeps current; no secret, config.sources lists selectors, each {kind: shared} or {kind: folder or drive, id}, default shared; the row starts as signin and the owner presses 로그인 in the dashboard), github (GitHub issues, pull requests with their reviews, and discussions become one reference note each, kept current; config.scope is {involvement: mine or all, repos: [owner or owner/name]}, and repos is required: at least one owner (list_github_owners shows them) or repository, so one workspace never collects another's; involvement defaults to mine, what involves the account; no secret and no sign-in of its own: the owner signs in to GitHub once under 설정 → 계정 and every workspace's github row reads through it, showing signin until then), or m365 (Microsoft 365: one sign-in mirrors Outlook mail, Teams chats (one note per chat per day), and calendar events; no secret, config needs tenantId and clientId; the row starts as signin and the owner presses 로그인 in the dashboard). Owner-only. The credential is passed in this tool call's arguments, so it appears in the conversation transcript; only call this when the user has chosen to hand it over. The credential is validated against the live service before saving. Run sync_integration afterward for a first import (m365 and google: after the owner signs in; github: once the owner is signed in under 설정 → 계정).",
       input: z.object({
         provider: z.enum(INTEGRATION_PROVIDERS),
         name: z.string().trim().max(80).default("").describe("Display name; empty uses the account label."),

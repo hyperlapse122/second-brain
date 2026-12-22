@@ -135,6 +135,8 @@ creates an app, so to make another one, create it in the browser:
 4. Install the app on each account whose private repositories you want to mirror, and choose the repositories. A
    private app installs only on the account that owns it. To install it on an organization, make the app public under
    Advanced. A public app gives other people no access to the brain.
+5. Under each workspace's 설정 → 연동, pick the owners that workspace mirrors. Every GitHub row needs at least one. A
+   row made before this was required shows an error until its owners are picked; its notes stay.
 
 The secrets are named `GH_APP_*` because GitHub Actions refuses a secret name that starts with `GITHUB_`.
 

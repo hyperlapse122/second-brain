@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { drivePatchSchema, type DriveSource } from "../../shared/drive.ts";
 import { hasChatPolicy, hasDriveSources, hasGithubScope, isMailSource } from "../../shared/enums.ts";
-import { DEFAULT_GITHUB_SCOPE, githubScopeSchema } from "../../shared/github.ts";
+import { EMPTY_GITHUB_SCOPE, githubScopeSchema } from "../../shared/github.ts";
 import { githubConfigSchema } from "./github-config.ts";
 import { googleConfigSchema } from "./google-config.ts";
 import { applyMailPolicyPatch, mailPolicyPatchSchema, readMailPolicy } from "./mail/policy.ts";
@@ -69,9 +69,9 @@ export const SETTINGS = {
     configKey: "scope",
     noun: "GitHub scope",
     applies: hasGithubScope,
-    read: (config) => githubConfigSchema.safeParse(config).data?.scope ?? DEFAULT_GITHUB_SCOPE,
+    read: (config) => githubConfigSchema.safeParse(config).data?.scope ?? EMPTY_GITHUB_SCOPE,
     patchSchema: githubScopeSchema,
-    patchHint: "github rows only: replaces the whole scope. involvement is mine (what the account opened, is assigned to, was mentioned or asked for a review in, or commented on) or all; repos limits it to owners or owner/name repositories, and all needs at least one. Notes already made stay.",
+    patchHint: "github rows only: replaces the whole scope. involvement is mine (what the account opened, is assigned to, was mentioned or asked for a review in, or commented on) or all; repos is required and lists owners (an organization or a user, the signed-in account included) or owner/name repositories; list_github_owners shows the owners. Notes already made stay.",
     apply: (_config, patch) => patch,
   }),
 };

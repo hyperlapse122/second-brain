@@ -97,7 +97,20 @@ const searchSchema = z.object({
 const LOOKUP = `query($items:[ID!]!,$repos:[ID!]!){items:nodes(ids:$items){${FIELDS}} repos:nodes(ids:$repos){id}}`;
 const lookupSchema = z.object({ items: z.array(nodeSchema.nullable()), repos: z.array(z.object({ id: z.string() }).nullable()) });
 const repositoryCountSchema = z.object({ total_count: z.number() });
-const installationsSchema = z.object({ installations: z.array(z.object({ id: z.number(), updated_at: z.string(), suspended_at: z.string().nullish(), repository_selection: z.string() })) });
+const accountSchema = z.object({ login: z.string(), type: z.string().optional() });
+const installationSchema = z.object({
+  id: z.number(),
+  updated_at: z.string(),
+  suspended_at: z.string().nullish(),
+  repository_selection: z.string(),
+  app_slug: z.string().optional(),
+  // An enterprise account has no login, and is no owner of repositories.
+  account: accountSchema.nullish().catch(null),
+});
+export type Installation = z.infer<typeof installationSchema>;
+const installationsSchema = z.object({ installations: z.array(installationSchema) });
+const organizationsSchema = z.array(accountSchema);
+const REST_PAGE_SIZE = 100;
 
 const remark = (comment: z.infer<typeof commentSchema>, about: string | null = null): Remark => ({ author: comment.author, at: comment.createdAt, about, body: comment.body });
 
@@ -129,7 +142,7 @@ function itemOf(node: Node): GithubItem {
   return { id, number, title, url, body, createdAt, author, repo: repository, labels: labels.map((l) => l.name), ...details, remarks: details.remarks.sort((a, b) => a.at.localeCompare(b.at)) };
 }
 
-const envelopeSchema = z.object({ data: z.unknown(), message: z.string().optional(), errors: z.array(z.object({ type: z.string().optional(), message: z.string(), path: z.array(z.union([z.string(), z.number()])).default([]) })).default([]) });
+const envelopeSchema = z.object({ data: z.unknown().optional(), message: z.string().optional(), errors: z.array(z.object({ type: z.string().optional(), message: z.string(), path: z.array(z.union([z.string(), z.number()])).default([]) })).default([]) });
 
 /** The errors that say one node is out of reach, which GitHub reports next to usable data. Any other means the answer is incomplete. */
 const NODE_ERRORS = new Set(["NOT_FOUND", "FORBIDDEN"]);
@@ -145,19 +158,48 @@ export interface SearchPage {
 /** What a lookup by id says about an item. `hidden` is one GitHub has but refuses to show; `missing` is one it does not find. */
 export type Lookup = GithubItem | "hidden" | "missing";
 
+/** GitHub answered, and said no. */
+export class GithubRefusal extends Error {
+  constructor(
+    readonly status: number,
+    reason: string,
+  ) {
+    super(`GitHub answered ${status}: ${reason}`);
+  }
+}
+
 /** One signed-in GitHub session. */
 export class GithubClient {
   constructor(private readonly tokens: Pick<GithubTokens, "access">) {}
 
   private call(url: string, init: RequestInit): Promise<Response> {
     return bearerCall((force) => this.tokens.access(force), url, { ...init, headers: { ...init.headers, "user-agent": USER_AGENT } }, {
-      fail: async (refused) => new Error(`GitHub answered ${refused.status}: ${envelopeSchema.safeParse(await refused.json().catch(() => null)).data?.message ?? "no reason given"}`),
+      fail: async (refused) => new GithubRefusal(refused.status, envelopeSchema.safeParse(await refused.json().catch(() => null)).data?.message ?? "no reason given"),
       provider: GITHUB_NAME,
     });
   }
 
   private async rest(path: string): Promise<unknown> {
     return (await this.call(`https://api.github.com/${path}`, {})).json();
+  }
+
+  private async allPages<T>(path: string, itemsOf: (body: unknown) => T[]): Promise<T[]> {
+    const all: T[] = [];
+    for (let page = 1; ; page++) {
+      const items = itemsOf(await this.rest(`${path}?per_page=${REST_PAGE_SIZE}&page=${page}`));
+      all.push(...items);
+      if (items.length < REST_PAGE_SIZE) return all;
+    }
+  }
+
+  /** Every installation of the app that the signed-in account can reach. */
+  installationList(): Promise<Installation[]> {
+    return this.allPages("user/installations", (body) => installationsSchema.parse(body).installations);
+  }
+
+  /** The logins of the organizations the signed-in account belongs to, as far as GitHub tells this app. */
+  async organizations(): Promise<string[]> {
+    return (await this.allPages("user/orgs", (body) => organizationsSchema.parse(body))).map((org) => org.login);
   }
 
   private async query<T>(query: string, variables: Record<string, unknown>, schema: z.ZodType<T>) {
@@ -183,8 +225,7 @@ export class GithubClient {
 
   /** Where the app is installed, as text that changes when an installation is added, removed, edited, or suspended, or sees more or fewer repositories. */
   async installations(): Promise<string> {
-    const { installations } = installationsSchema.parse(await this.rest("user/installations?per_page=100"));
-    const seen = installations.map(async (i) => {
+    const seen = (await this.installationList()).map(async (i) => {
       const repos = i.repository_selection === "selected" ? repositoryCountSchema.parse(await this.rest(`user/installations/${i.id}/repositories?per_page=1`)).total_count : "all";
       return `${i.id}@${i.updated_at}:${repos}${i.suspended_at ? ":suspended" : ""}`;
     });

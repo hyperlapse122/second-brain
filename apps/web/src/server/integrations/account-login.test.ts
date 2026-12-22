@@ -64,7 +64,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const add = (workspace: string) => createIntegration(access, { provider: "github", name: "", workspace, secret: "", config: { scope: { involvement: "mine", repos: [] } } });
+const add = (workspace: string, repos = ["octo"]) => createIntegration(access, { provider: "github", name: "", workspace, secret: "", config: { scope: { involvement: "mine", repos } } });
 const views = async () => (await listIntegrations(access)).map((i) => ({ status: i.status, label: i.config.label }));
 const connection = () => db().select().from(accountConnections).get();
 const rowOf = (id: string) => db().select().from(integrations).where(eq(integrations.id, id)).get();
@@ -101,6 +101,25 @@ describe("one sign-in for every workspace", () => {
     expect((await syncIntegration(access, home.id)).error).toBeUndefined();
     expect((await rowOf(work.id))!.secretEnc).toBe("");
     expect(await listAccounts(access)).toEqual([{ provider: "github", account: "octocat", status: "active", lastError: null, workspaceIds: ["ws_1", "ws_2"] }]);
+  });
+
+  it("searches only the owners each workspace picked", async () => {
+    const [work, home] = [await add("work", ["acme"]), await add("home", ["octocat", "acme/shared"])];
+    await signIn();
+    const queriesOf = async (id: string) => {
+      github.queries = [];
+      await syncIntegration(access, id);
+      return [...new Set(github.queries.flatMap((q) => q.match(/\b(user|repo):[^\s)]+/g) ?? []))].sort();
+    };
+
+    expect(await queriesOf(work.id)).toEqual(["user:acme"]);
+    expect(await queriesOf(home.id)).toEqual(["repo:acme/shared", "user:octocat"]);
+  });
+
+  it("refuses a connection that names no owner", async () => {
+    await expect(add("work", [])).rejects.toThrow(/at least one owner/);
+    await expect(createIntegration(access, { provider: "github", name: "", workspace: "work", secret: "", config: {} })).rejects.toThrow(/at least one owner/);
+    expect(await listIntegrations(access)).toEqual([]);
   });
 
   it("puts rows that were waiting on their own sign-in back to work, and leaves paused ones paused", async () => {

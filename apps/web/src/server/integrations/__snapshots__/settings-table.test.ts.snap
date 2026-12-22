@@ -112,7 +112,7 @@ exports[`settingsPatchShape > is the input schema the MCP tool and the server fu
     },
     "github": {
       "additionalProperties": false,
-      "description": "github rows only: replaces the whole scope. involvement is mine (what the account opened, is assigned to, was mentioned or asked for a review in, or commented on) or all; repos limits it to owners or owner/name repositories, and all needs at least one. Notes already made stay.",
+      "description": "github rows only: replaces the whole scope. involvement is mine (what the account opened, is assigned to, was mentioned or asked for a review in, or commented on) or all; repos is required and lists owners (an organization or a user, the signed-in account included) or owner/name repositories; list_github_owners shows the owners. Notes already made stay.",
       "properties": {
         "involvement": {
           "default": "mine",
@@ -123,12 +123,12 @@ exports[`settingsPatchShape > is the input schema the MCP tool and the server fu
           "type": "string",
         },
         "repos": {
-          "default": [],
           "items": {
             "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,38}(?:\\/[A-Za-z0-9._-]{1,100})?$",
             "type": "string",
           },
           "maxItems": 30,
+          "minItems": 1,
           "type": "array",
         },
       },
