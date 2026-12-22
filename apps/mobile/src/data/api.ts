@@ -1,17 +1,17 @@
 import { apiError, briefResult, captureResult, containerList, notePage, noteDetail, noteRow, recallResult, workspaceList, type CaptureOnce } from "@h82/brain-api";
 import { z } from "zod";
-import { ApiError, failureFromResponse, isRetryable, isSignedOut, SIGNED_OUT, toApiError } from "../core/api-error";
+import { ApiError, failureFromResponse, isSignedOut, SIGNED_OUT, toApiError } from "../core/api-error";
 import { send, type Request } from "./http";
 import { sessions } from "./session";
 
 /**
- * A session that cannot be had now, on a locked device or while the token endpoint answers something odd, counts as no
+ * A session that cannot be had now, on a locked device or while the server cannot renew the token, counts as no
  * answer: the request itself was never refused, so what waits to be sent is tried again.
  */
 const freshSession = (rejected?: string) =>
   sessions.fresh(rejected === undefined ? {} : { rejected }).catch((error: unknown) => {
     const failure = toApiError(error);
-    throw isSignedOut(failure) || isRetryable(failure) ? failure : new ApiError({ status: null, code: "network", message: failure.message });
+    throw isSignedOut(failure) ? failure : new ApiError({ status: null, code: "network", message: failure.message });
   });
 
 /**
