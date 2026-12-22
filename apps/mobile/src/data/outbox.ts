@@ -82,9 +82,8 @@ async function sendItem({ key, at, workspace, source, body }: OutboxItem): Promi
     return;
   }
   const bytes = await new File(outboxDirectory, ...body.path.split("/")).bytes();
-  // The server takes the file's name from here: the part's name can arrive percent-encoded. The type lacks `name`
-  // until this branch sits on the server's.
-  const meta: FileCaptureMeta & { name?: string } = { name: body.name, content: body.content, title: body.title, workspace: target, source, once };
+  // The server takes the file's name from here: the part's name can arrive percent-encoded.
+  const meta: FileCaptureMeta = { name: body.name, content: body.content, title: body.title, workspace: target, source, once };
   await api.captureFile(captureFileBody(JSON.stringify(meta), { name: body.name, mimeType: body.mimeType, bytes }, `----brain-${key}`));
 }
 

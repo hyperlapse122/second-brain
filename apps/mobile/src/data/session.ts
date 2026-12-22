@@ -1,6 +1,6 @@
 import * as SecureStore from "expo-secure-store";
 import { ApiError, failureFromResponse } from "../core/api-error";
-import { metadataUrl, parseMetadata, parseTokens, refreshGrant, type ServerMetadata } from "../core/oauth";
+import { metadataUrl, parseMetadata, parseTokens, refreshGrant, revocationUrl, type ServerMetadata } from "../core/oauth";
 import { createSessionManager, type Session } from "../core/session-manager";
 import { formBody, send } from "./http";
 import { prefsStore, setPrefs } from "./prefs";
@@ -69,6 +69,14 @@ export const sessions = createSessionManager({
 
 export async function loadSession(): Promise<void> {
   show(await sessions.current());
+}
+
+/** Signs out on this device at once, then tells the server to end the refresh token. Offline, the token lapses unused. */
+export async function signOut(): Promise<void> {
+  const session = await sessions.current().catch(() => null);
+  await sessions.signOut();
+  if (!session) return;
+  await send(revocationUrl(session.origin), formBody({ token: session.tokens.refreshToken, token_type_hint: "refresh_token", client_id: session.clientId })).catch(() => {});
 }
 
 /** Sets where shares go, and tells the share target. */

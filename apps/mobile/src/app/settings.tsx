@@ -5,7 +5,7 @@ import type { OutboxItem } from "../core/outbox";
 import { outboxStore } from "../data/outbox";
 import { prefsStore, setPrefs } from "../data/prefs";
 import { useCanWrite, useFilter } from "../data/query";
-import { sessions, sessionStore, setShareWorkspace } from "../data/session";
+import { sessionStore, setShareWorkspace, signOut as signOutHere } from "../data/session";
 import { useStore } from "../data/store";
 import { GroupedList, type Section } from "../ui/grouped";
 import { barIcons } from "../ui/icons";
@@ -18,7 +18,7 @@ type Item = { key: string; render: () => ReactNode };
 const signOut = () =>
   Alert.alert("로그아웃할까요?", "이 기기에 저장해 둔 읽기 자료를 지워요. 아직 보내지 못한 항목은 남아요.", [
     { text: "취소", style: "cancel" },
-    { text: "로그아웃", style: "destructive", onPress: () => void sessions.signOut() },
+    { text: "로그아웃", style: "destructive", onPress: () => void signOutHere() },
   ]);
 
 export default function Settings() {

@@ -4,6 +4,7 @@ export const REDIRECT_URI = "dev.h82.secondbrain:/oauth";
 export const SCOPE = "memory:read memory:write offline_access";
 
 export const metadataUrl = (origin: string) => `${origin}/.well-known/oauth-authorization-server`;
+export const revocationUrl = (origin: string) => `${origin}/api/auth/oauth2/revoke`;
 export const resourceOf = (origin: string) => `${origin}/mcp`;
 
 export interface ServerMetadata {

@@ -50,7 +50,9 @@ class ShareStore(private val context: Context) {
 
   fun saveFile(uri: Uri, intentType: String?, content: String?, workspace: String?) {
     // Only what another app serves. A file path, or our own provider, would let a caller have us send our own data.
-    if (uri.scheme != ContentResolver.SCHEME_CONTENT || uri.authority.orEmpty().startsWith(context.packageName)) throw ShareException(ShareProblem.UNREADABLE)
+    // Android also takes `user@authority`, which names the same provider.
+    val authority = uri.authority.orEmpty().substringAfterLast('@')
+    if (uri.scheme != ContentResolver.SCHEME_CONTENT || authority.startsWith(context.packageName)) throw ShareException(ShareProblem.UNREADABLE)
     val type = context.contentResolver.getType(uri) ?: intentType?.takeUnless { '*' in it } ?: "application/octet-stream"
     val shown = displayName(uri)
     val picture = type.startsWith("image/") && type != "image/gif" && type != "image/svg+xml"
