@@ -2,6 +2,9 @@ import { NativeTabs } from "expo-router/native-tabs";
 import { Platform } from "react-native";
 import { useTheme } from "../../ui/theme";
 
+// Signing in opens the tabs with no URL to go by, and by name the notes tab would come first.
+export const unstable_settings = { anchor: "(today)" };
+
 export default function TabLayout() {
   const theme = useTheme();
   // Android takes the Material colours; iOS keeps the system's bar and only gets the accent.
