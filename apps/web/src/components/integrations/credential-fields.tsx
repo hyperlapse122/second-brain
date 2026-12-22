@@ -66,14 +66,14 @@ export function CredentialFields({ values, onChange }: { values: CredentialValue
     case "github":
       return (
         <>
-          <GithubScopeEditor value={values.scope} onChange={(scope) => onChange({ ...values, scope })} />
           <p className="text-sm text-muted-foreground">
             비밀 값은 필요 없어요. GitHub 로그인은{" "}
             <Link to="/settings/account" className="underline underline-offset-3 hover:text-foreground">
               설정 → 계정
             </Link>
-            에서 한 번만 하면 모든 워크스페이스가 함께 써요. 읽기 전용으로 가져오고, 비공개 저장소는 GitHub에서 앱을 설치한 곳만 보여요.
+            에서 한 번만 하면 모든 워크스페이스가 함께 써요. 읽기 전용으로 가져와요.
           </p>
+          <GithubScopeEditor value={values.scope} onChange={(scope) => onChange({ ...values, scope })} />
         </>
       );
   }
