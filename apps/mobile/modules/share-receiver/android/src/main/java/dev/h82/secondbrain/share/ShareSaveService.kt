@@ -56,15 +56,19 @@ class ShareSaveService : Service() {
     running += 1
     lastStartId = startId
     goForeground()
+    val share = intent.getStringExtra(SHARE).orEmpty()
+    val store = ShareStore(applicationContext, share)
+    store.begin()
     thread(name = "share-save") {
-      val outcome = save(intent)
-      main.post { finished(intent.getStringExtra(SHARE).orEmpty(), outcome) }
+      val outcome = save(intent, share, store)
+      main.post { finished(share, store, outcome) }
     }
-    // Keeps the start, and with it the permission, until stopSelf. A killed process gets the same share again.
+    // Keeps the start, and with it the permission, until stopSelf. A killed process gets the same share again, except
+    // from Android 14 on, where a short service is not started again: the app then tells of what `begin` left behind.
     return START_REDELIVER_INTENT
   }
 
-  /** About three minutes after the start. What is half copied stays behind, and the app says so (`share-import.ts`). */
+  /** About three minutes after the start. If the copy does not finish after all, the app says so (`share-import.ts`). */
   override fun onTimeout(startId: Int) = stopSelf()
 
   private fun goForeground() {
@@ -86,7 +90,7 @@ class ShareSaveService : Service() {
     }
   }
 
-  private fun finished(share: String, outcome: ShareOutcome) {
+  private fun finished(share: String, store: ShareStore, outcome: ShareOutcome) {
     // The items are on disk. Sending them is the app's work, started here without showing the app.
     if (outcome.anySaved) {
       try {
@@ -101,16 +105,15 @@ class ShareSaveService : Service() {
     } else {
       // Android may not show this from the background, so what failed also waits in the app.
       Toast.makeText(applicationContext, outcome.message, Toast.LENGTH_SHORT).show()
-      if (!outcome.complete) ShareStore(applicationContext).saveProblem(key(share, "problem"), outcome.message)
+      if (!outcome.complete) store.saveProblem(key(share, "problem"), outcome.message)
     }
+    store.end()
     running -= 1
     // Stopping ends the permission of every share that came before, so only once none is being copied.
     if (running == 0) stopSelf(lastStartId)
   }
 
-  private fun save(intent: Intent): ShareOutcome {
-    val store = ShareStore(applicationContext)
-    val share = intent.getStringExtra(SHARE).orEmpty()
+  private fun save(intent: Intent, share: String, store: ShareStore): ShareOutcome {
     val config = store.config()
     val problems = mutableSetOf<ShareProblem>()
     var saved = 0

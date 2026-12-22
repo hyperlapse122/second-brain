@@ -36,11 +36,22 @@ class ShareReceiverActivity : Activity() {
     if (stopWatching != null) finish()
   }
 
+  override fun finish() {
+    stopWatch()
+    super.finish()
+  }
+
   override fun onDestroy() {
     main.removeCallbacksAndMessages(null)
-    stopWatching?.invoke()
+    stopWatch()
     dialog?.dismiss()
     super.onDestroy()
+  }
+
+  /** From here on the service reports by itself: a dialog on a closing screen would not be read. */
+  private fun stopWatch() {
+    stopWatching?.invoke()
+    stopWatching = null
   }
 
   private fun showProgress() {

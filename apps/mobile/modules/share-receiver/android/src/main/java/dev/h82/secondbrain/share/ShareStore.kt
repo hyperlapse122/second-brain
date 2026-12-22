@@ -27,7 +27,19 @@ enum class ShareProblem { TOO_LARGE, UNSUPPORTED, TOO_MANY, UNREADABLE }
 class ShareException(val problem: ShareProblem) : Exception()
 
 /** The queue the app imports, `filesDir/share-queue/<key>/item.json` beside the shared file as `file` (`src/core/share-queue.ts`). */
-class ShareStore(private val context: Context) {
+class ShareStore(private val context: Context, share: String) {
+  private val queue = File(context.filesDir, "share-queue")
+  /** Items are built in here. The importer skips it, and reports it once it is old: the share was cut off. */
+  private val work = File(queue, ".tmp-$share")
+
+  fun begin() {
+    work.mkdirs()
+  }
+
+  fun end() {
+    work.deleteRecursively()
+  }
+
   /** The server signed in to, or null signed out, and the workspace chosen there for shares. */
   class Config(val origin: String?, val workspace: String?)
 
@@ -43,7 +55,7 @@ class ShareStore(private val context: Context) {
 
   fun saveText(key: String, content: String, title: String?, url: String?, config: Config) {
     write(key, config) { record, _ ->
-      record.put("kind", "text").put("content", content)
+      record.put("content", content)
       title?.let { record.put("title", it) }
       url?.let { record.put("url", it) }
     }
@@ -70,7 +82,6 @@ class ShareStore(private val context: Context) {
     write(key, config) { record, target ->
       if (picture) writeJpeg(uri, target) else copy(uri, target)
       if (target.length() > MAX_FILE_BYTES) throw ShareException(ShareProblem.TOO_LARGE)
-      record.put("kind", "file")
       content?.let { record.put("content", it) }
       record.put("file", JSONObject().put("name", name).put("mimeType", if (picture) "image/jpeg" else type).put("size", target.length()))
     }
@@ -85,13 +96,12 @@ class ShareStore(private val context: Context) {
       record
     }
 
-  /** Built under a name the importer skips and renamed into place, so an item is there whole or not at all. */
+  /** Built in the work folder and renamed into place, so an item is there whole or not at all. */
   private fun commit(key: String, build: (File) -> JSONObject) {
-    val queue = File(context.filesDir, "share-queue")
     val done = File(queue, key)
     // Saved by an earlier run that was cut off later on.
     if (done.exists()) return
-    val building = File(queue, ".tmp-$key")
+    val building = File(work, key)
     building.deleteRecursively()
     try {
       if (!building.mkdirs()) throw IOException("Cannot create the queue")
