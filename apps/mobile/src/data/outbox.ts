@@ -8,6 +8,7 @@ import { api } from "./api";
 import { sessions } from "./session";
 import { createStore } from "./store";
 import { prefsStore } from "./prefs";
+import { refreshNotes } from "./query";
 
 const outboxDirectory = new Directory(Paths.document, "outbox");
 outboxDirectory.create({ intermediates: true, idempotent: true });
@@ -98,6 +99,7 @@ export const drain = createSender({
   put: async (item) => put(item),
   remove: async (item) => remove(item.key),
   send: sendItem,
+  sent: () => void refreshNotes(),
   signedIn: async () => (await sessions.current()) !== null,
   schedule(ms, run) {
     clearTimeout(timer);

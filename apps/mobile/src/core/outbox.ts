@@ -76,6 +76,8 @@ export interface SenderDeps {
   put(item: OutboxItem): Promise<void>;
   remove(item: OutboxItem): Promise<void>;
   send(item: OutboxItem): Promise<void>;
+  /** An item is on the server and gone from here: the lists that show it are out of date. */
+  sent(): void;
   signedIn(): Promise<boolean>;
   /** Runs `run` once after `ms`, replacing the run scheduled before. */
   schedule(ms: number, run: () => void): void;
@@ -97,7 +99,6 @@ export function createSender(deps: SenderDeps): () => Promise<void> {
       await deps.put(sending);
       try {
         await deps.send(sending);
-        await deps.remove(sending);
       } catch (error) {
         const failure = toApiError(error);
         if (isSignedOut(failure)) {
@@ -114,7 +115,10 @@ export function createSender(deps: SenderDeps): () => Promise<void> {
         await deps.put(transition(sending, { type: "failed", message, retryable, answered })!);
         // With no answer at all, the others would most likely fail the same way. The next pass starts with them.
         if (failure.status === null && retryable) break;
+        continue;
       }
+      await deps.remove(sending);
+      deps.sent();
     }
     const waiting = (await deps.list()).filter((item) => item.state.kind === "failed" && item.state.retryable);
     if (waiting.length > 0) deps.schedule(backoffMs(Math.min(...waiting.map((item) => item.attempts))), () => void drain());

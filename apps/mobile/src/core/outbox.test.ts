@@ -52,6 +52,8 @@ function setup(items: OutboxItem[], send: SenderDeps["send"], signedIn = true) {
   const store = new Map(items.map((i) => [i.key, i]));
   const sent = vi.fn(send);
   const scheduled: number[] = [];
+  /** What was still waiting each time the lists were told to read again. */
+  const refreshed: string[][] = [];
   const drain = createSender({
     list: async () => [...store.values()],
     put: async (next) => {
@@ -61,10 +63,11 @@ function setup(items: OutboxItem[], send: SenderDeps["send"], signedIn = true) {
       store.delete(done.key);
     },
     send: sent,
+    sent: () => refreshed.push([...store.keys()]),
     signedIn: async () => signedIn,
     schedule: (ms) => scheduled.push(ms),
   });
-  return { store, sent, scheduled, drain };
+  return { store, sent, scheduled, refreshed, drain };
 }
 
 const offline = () => new ApiError({ status: null, code: "network", message: "offline" });
@@ -121,6 +124,14 @@ describe("sender", () => {
     expect([...store.keys()]).toEqual(["a"]);
     expect(store.get("a")?.state).toMatchObject({ kind: "failed", retryable: false });
     expect(scheduled).toEqual([]);
+  });
+
+  it("refreshes the lists once an item is on the server, and not for one that failed", async () => {
+    const { refreshed, drain } = setup([item("a"), item("b")], async ({ key }) => {
+      if (key === "a") throw new ApiError({ status: 400, code: "invalid", message: "no" });
+    });
+    await drain();
+    expect(refreshed).toEqual([["a"]]);
   });
 
   it("treats an unreadable file as permanent", async () => {
