@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { accountConnections, integrationItems, integrations, type Integration } from "../db/schema.ts";
 import { invalid, notFound } from "../domain/errors.ts";
@@ -14,7 +14,7 @@ import { openAccountSession, type AccountSession } from "./accounts.ts";
 import { dueIntegrations } from "./due.ts";
 import { Mirror } from "./mirror.ts";
 import { loadProvider, type ProviderName } from "./registry.ts";
-import { patchIntegrationSecret } from "./secret.ts";
+import { isSameAccount, patchIntegrationSecret } from "./secret.ts";
 import { settingsWrites, splitConfig, type SettingsPatches, type SettingsViews } from "./settings-table.ts";
 import type { MailSource, SourceContext } from "./types.ts";
 import { needsSignin, usesAccountLogin } from "../../shared/enums.ts";
@@ -84,14 +84,9 @@ export async function createIntegration(access: Access, input: NewIntegration): 
   return view(row, await accountStates());
 }
 
-const setConfigPathsInPlace = (config: Record<string, unknown>, paths: ReadonlyArray<readonly [string, unknown]>) => {
-  const next = { ...config };
-  for (const [path, value] of paths) {
-    const key = path.startsWith("$.") ? path.slice(2) : path;
-    next[key] = value;
-  }
-  return next;
-};
+/** Changes only the named paths of the stored config, because a sign-in may have changed the others since it was read. */
+const setConfigPathsInPlace = (paths: ReadonlyArray<readonly [string, unknown]>) =>
+  paths.reduce((config, [path, value]) => sql`json_set(${config}, ${path}, json(${JSON.stringify(value)}))`, sql`${integrations.config}`);
 
 export type IntegrationPatch = { name?: string } & SettingsPatches;
 
@@ -102,12 +97,11 @@ export async function updateIntegration(access: Access, id: string, patch: Integ
   const name = patch.name?.trim();
   if (patch.name !== undefined && !name) throw invalid("The name cannot be empty");
   const writes = settingsWrites(row.provider, row.config, patch, invalid);
-  const config = setConfigPathsInPlace(row.config, writes);
   const updated = await db()
     .update(integrations)
     .set({
       ...(name ? { name } : {}),
-      ...(writes.length > 0 ? { config } : {}),
+      ...(writes.length > 0 ? { config: setConfigPathsInPlace(writes) } : {}),
     })
     .where(eq(integrations.id, id))
     .returning()
@@ -145,19 +139,26 @@ export async function syncIntegration(access: Access, id: string): Promise<SyncS
   return runSync(id);
 }
 
-type Reach = SourceContext & {
-  /** Set for an account sign-in. */
-  signinLost?: AccountSession["signinLost"];
-};
+type Reach = SourceContext & Pick<AccountSession, "signinLost">;
 
 /** What a provider needs to reach its source for this row: the decrypted secret, and a way to save a rotated one. */
 async function sourceContext(row: Integration): Promise<Reach> {
   if (usesAccountLogin(row.provider)) return { ...(await openAccountSession(row.provider)), integration: row, config: row.config };
+  let held = row.secretEnc;
   return {
     integration: row,
     secret: row.secretEnc ? await decryptString(env.ENCRYPTION_KEY, row.secretEnc) : "",
     config: row.config,
-    patchSecret: (change) => patchIntegrationSecret(row.id, change),
+    async patchSecret(change) {
+      const patched = await patchIntegrationSecret(row.id, change);
+      held = patched.secretEnc;
+      return patched.secret;
+    },
+    signinLost: (lastError) =>
+      db()
+        .update(integrations)
+        .set({ status: row.status === "paused" ? "paused" : "signin", lastError })
+        .where(and(eq(integrations.id, row.id), eq(integrations.secretEnc, held))),
   };
 }
 
@@ -184,26 +185,27 @@ async function runSync(id: string): Promise<SyncSummary & { error?: string }> {
       mirror: new Mirror(row),
       now,
       saveCursor: async (cursor) => {
-        await db().update(integrations).set({ cursor }).where(eq(integrations.id, id));
+        await db().update(integrations).set({ cursor }).where(isSameAccount(row));
       },
     });
     await db()
       .update(integrations)
       .set({ cursor: outcome.cursor, status: row.status === "paused" ? "paused" : "active", lastSyncedAt: now, lastError: null })
-      .where(eq(integrations.id, id));
+      .where(isSameAccount(row));
     return { created: outcome.created, updated: outcome.updated, removed: outcome.removed };
   } catch (error) {
     const message = (error instanceof Error ? error.message : String(error)).slice(0, 300);
     console.error("integration sync failed", row.provider, id, message);
     // A login that cannot be refreshed needs the owner, not another retry, so scheduled syncs stop until it is redone.
-    // An account sign-in is lost on its connection, which stops every row that reads through it; the row only failed.
     const signedOut = error instanceof SigninRequiredError;
-    if (signedOut) await reach?.signinLost?.(message);
-    const failed = signedOut && !usesAccountLogin(row.provider) ? "signin" : "error";
-    await db()
-      .update(integrations)
-      .set({ status: row.status === "paused" ? "paused" : failed, lastError: message })
-      .where(eq(integrations.id, id));
+    if (signedOut) await reach?.signinLost(message);
+    // An account sign-in is lost on its connection, which stops every row that reads through it; the row only failed.
+    if (!signedOut || usesAccountLogin(row.provider)) {
+      await db()
+        .update(integrations)
+        .set({ status: row.status === "paused" ? "paused" : "error", lastError: message })
+        .where(isSameAccount(row));
+    }
     return { created: 0, updated: 0, removed: 0, error: message };
   }
 }

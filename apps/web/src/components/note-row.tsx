@@ -4,21 +4,27 @@ import { formatDue, formatRelative, noteTitle, plainPreview } from "@/lib/format
 import { NOTE_KIND_LABEL } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import type { NoteRow as Row } from "@/server/fns/rows";
+import { dueState, type DueState } from "@/shared/due";
 
-export function DueChip({ dueAt, doneAt, className }: { dueAt: number | null; doneAt?: number | null; className?: string }) {
-  if (!dueAt) return null;
+const DUE_CLASS: Record<DueState, string> = {
+  done: "text-muted-foreground line-through",
+  overdue: "bg-destructive/10 text-destructive",
+  soon: "bg-warning/15 text-warning",
+  neutral: "bg-muted text-muted-foreground",
+};
+
+export function DueChip({ note, className }: { note: Pick<Row, "dueAt" | "doneAt" | "source">; className?: string }) {
+  if (!note.dueAt) return null;
   const now = Date.now();
-  const overdue = !doneAt && dueAt < now;
-  const soon = !doneAt && !overdue && dueAt - now < 86_400_000;
   return (
     <span
       className={cn(
         "inline-flex h-5 items-center rounded-full px-1.5 text-[0.6875rem] font-medium tabular whitespace-nowrap",
-        doneAt ? "text-muted-foreground line-through" : overdue ? "bg-destructive/10 text-destructive" : soon ? "bg-warning/15 text-warning" : "bg-muted text-muted-foreground",
+        DUE_CLASS[dueState({ ...note, dueAt: note.dueAt }, now)],
         className,
       )}
     >
-      {formatDue(dueAt, now)}
+      {formatDue(note.dueAt, now)}
     </span>
   );
 }
@@ -58,7 +64,7 @@ export function NoteRow({ note, wsColor, actions }: { note: Row; wsColor?: strin
     <div className="group/row relative flex flex-wrap items-start gap-x-3 gap-y-2 rounded-lg px-3 py-2.5 transition-colors hover:bg-accent/70">
       <NoteRowTitle note={note} wsColor={wsColor} link />
       <div className="flex shrink-0 items-center gap-2 pt-0.5 text-xs text-muted-foreground">
-        <DueChip dueAt={note.dueAt} doneAt={note.doneAt} />
+        <DueChip note={note} />
         <span className="hidden sm:inline">{NOTE_KIND_LABEL[note.kind]}</span>
         <span className="tabular hidden w-14 text-right md:inline">{formatRelative(note.createdAt)}</span>
       </div>

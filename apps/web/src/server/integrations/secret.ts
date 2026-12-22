@@ -1,10 +1,29 @@
 import { env } from "cloudflare:workers";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, sql, type SQL } from "drizzle-orm";
 import type { SQLiteUpdateSetSource } from "drizzle-orm/sqlite-core";
 import { db } from "../db/client.ts";
-import { accountConnections, integrations, type AccountConnection } from "../db/schema.ts";
+import { accountConnections, integrations, type AccountConnection, type Integration } from "../db/schema.ts";
 import { decryptString, encryptString } from "../lib/crypto.ts";
-import type { RowLoginProvider } from "./oauth.ts";
+import type { AccountProvider, SigninProvider } from "../../shared/enums.ts";
+
+/** The providers whose tokens live on each integration row. */
+export type RowSigninProvider = Exclude<SigninProvider, AccountProvider>;
+/** The `config` key that holds the account a row is signed in as. */
+const ACCOUNT_KEYS: Record<RowSigninProvider, "upn" | "email"> = { m365: "upn", google: "email" };
+const hasRowSignin = (provider: string): provider is RowSigninProvider => provider in ACCOUNT_KEYS;
+
+/** The account a row is signed in as; undefined before its first sign-in, and for a provider whose rows do not sign in. */
+export function accountOf({ provider, config }: Pick<Integration, "provider" | "config">): string | undefined {
+  const account = hasRowSignin(provider) ? config[ACCOUNT_KEYS[provider]] : undefined;
+  return typeof account === "string" && account ? account : undefined;
+}
+
+/** Matches `row` in the table unless another account signed in since it was read, which is when `finishIntegrationSecret` resets the cursor. */
+export function isSameAccount(row: Integration): SQL | undefined {
+  const account = accountOf(row);
+  const unchanged = account && hasRowSignin(row.provider) ? sql`json_extract(${integrations.config}, ${`$.${ACCOUNT_KEYS[row.provider]}`}) = ${account}` : undefined;
+  return and(eq(integrations.id, row.id), unchanged);
+}
 
 /** Rewrites a stored login's decrypted secret. It sees the latest stored value and returns the new one. */
 export type PatchSecret = (change: (current: string) => string | Promise<string>) => Promise<string>;
@@ -55,13 +74,13 @@ const integrationCell = (id: string, also: SQLiteUpdateSetSource<typeof integrat
   },
 });
 
-export async function patchIntegrationSecret(id: string, change: (current: string) => string | Promise<string>, also: Also = {}): Promise<string> {
-  return (await swapSecret(integrationCell(id, also), change, Object.keys(also).length > 0)).secret;
+export async function patchIntegrationSecret(id: string, change: (current: string) => string | Promise<string>, also: Also = {}): Promise<PatchedSecret> {
+  return swapSecret(integrationCell(id, also), change, Object.keys(also).length > 0);
 }
 
 /** Writes the tokens of a finished sign-in, with the account they belong to. SQL works out the other columns, because the row may have changed since it was read. */
-export async function finishIntegrationSecret(id: string, change: (current: string) => string, { account, accountKey }: { account: string; accountKey: RowLoginProvider["accountKey"] }): Promise<void> {
-  const path = `$.${accountKey}`;
+export async function finishIntegrationSecret(id: string, change: (current: string) => string, { account, provider }: { account: string; provider: RowSigninProvider }): Promise<void> {
+  const path = `$.${ACCOUNT_KEYS[provider]}`;
   const also: SQLiteUpdateSetSource<typeof integrations> = {
     // A paused row stays paused: signing in again is not the owner asking to resume.
     status: sql`CASE WHEN ${integrations.status} = 'paused' THEN 'paused' ELSE 'active' END`,

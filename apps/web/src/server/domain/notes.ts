@@ -1,6 +1,7 @@
 import { waitUntil } from "cloudflare:workers";
-import { and, desc, eq, inArray, isNotNull, isNull, lt, or, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, notInArray, or, type SQL } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
+import { CALENDAR_NOTE_SOURCES } from "../../shared/enums.ts";
 import { nameKey } from "../../shared/names.ts";
 import { seoulMinute } from "../../shared/seoul.ts";
 import { hasLlm } from "../ai/llm.ts";
@@ -427,6 +428,7 @@ export interface NoteFilter {
   status?: NoteStatus;
   tag?: string;
   trashed?: boolean;
+  /** Only open notes with a due date, without the calendar events that have started. */
   dueOnly?: boolean;
 }
 
@@ -446,7 +448,7 @@ export async function compileNoteFilter(access: Access, filter: NoteFilter): Pro
   }
   if (filter.kind) where.push(eq(notes.kind, filter.kind));
   if (filter.status) where.push(eq(notes.status, filter.status));
-  if (filter.dueOnly) where.push(isNotNull(notes.dueAt), isNull(notes.doneAt));
+  if (filter.dueOnly) where.push(isNotNull(notes.dueAt), isNull(notes.doneAt), or(gte(notes.dueAt, Date.now()), notInArray(notes.source, [...CALENDAR_NOTE_SOURCES]))!);
   return { workspaceIds, where: and(...where)!, ...(filter.tag ? { tag: filter.tag.toLowerCase() } : {}) };
 }
 

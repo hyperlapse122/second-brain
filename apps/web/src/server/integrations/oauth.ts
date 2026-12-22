@@ -173,12 +173,6 @@ export interface LoginProvider {
   checkGrant?(issued: TokenResponse): void;
 }
 
-/** The sign-in of a provider whose tokens live on each integration row. */
-export interface RowLoginProvider extends LoginProvider {
-  /** The `config` key that holds the signed-in account. */
-  accountKey: "upn" | "email";
-}
-
 /** Reads the signed-in account's profile with a fresh access token. */
 export async function readProfile<T>(url: string, accessToken: string): Promise<T> {
   const response = await fetch(url, { headers: { authorization: `Bearer ${accessToken}`, "user-agent": USER_AGENT }, signal: timeoutSignal() });

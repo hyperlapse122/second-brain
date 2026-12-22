@@ -183,7 +183,7 @@ function TaskRow({ note, wsColor }: { note: Row; wsColor?: string }) {
         {noteTitle(note)}
       </Link>
       {wsColor ? <span data-ws-color={wsColor} className="size-2 shrink-0 rounded-full bg-ws" aria-hidden /> : null}
-      <DueChip dueAt={note.dueAt} />
+      <DueChip note={note} />
     </div>
   );
 }
