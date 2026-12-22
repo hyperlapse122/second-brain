@@ -2,6 +2,7 @@ import { useId } from "react";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { DriveSourcesEditor } from "./drive-sources-editor";
+import { GithubScopeEditor } from "./github-scope-editor";
 import type { CredentialValues } from "./providers";
 
 /** The inputs for one credential kind. Adding a kind to `CredentialValues` fails to compile here until it has its fields. */
@@ -59,6 +60,15 @@ export function CredentialFields({ values, onChange }: { values: CredentialValue
         <>
           <DriveSourcesEditor value={values.sources} onChange={(sources) => onChange({ ...values, sources })} />
           <p className="text-sm text-muted-foreground">비밀 값은 필요 없어요. 연결한 뒤 목록에서 로그인하면 Drive 읽기 전용 권한으로 가져오기 시작해요.</p>
+        </>
+      );
+    case "github":
+      return (
+        <>
+          <GithubScopeEditor value={values.scope} onChange={(scope) => onChange({ ...values, scope })} />
+          <p className="text-sm text-muted-foreground">
+            비밀 값은 필요 없어요. 연결한 뒤 목록에서 로그인하면 읽기 전용으로 가져오기 시작해요. 비공개 저장소는 GitHub에서 앱을 설치한 곳만 보여요.
+          </p>
         </>
       );
   }

@@ -91,6 +91,7 @@ const SOURCE_LABEL: Record<string, string> = {
   teams: "Teams",
   "outlook-calendar": "캘린더",
   google: "Google Drive",
+  github: "GitHub",
 };
 
 export function sourceName(source: string): string {

@@ -16,6 +16,7 @@ export const INTEGRATION_OAUTH_CALLBACK_PATH = "/api/integration-oauth/callback"
 const logins: Record<SigninProvider, () => Promise<LoginProvider>> = {
   m365: async () => (await import("./m365-login.ts")).m365Login,
   google: async () => (await import("./google-auth.ts")).googleLogin,
+  github: async () => (await import("./github-auth.ts")).githubLogin,
 };
 
 const assertManage = (access: Access) => assertFullAccess(access, "manage integrations");

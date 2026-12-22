@@ -77,6 +77,7 @@ not already have one.
 | `ci_api_token` | | Sensitive. Written by `infra/bootstrap.sh` |
 | `google_client_id`, `google_client_secret` | | Required. Google OAuth client that syncs Drive, Docs, and Sheets. See [Google OAuth clients](#google-oauth-clients) |
 | `google_agent_client_id`, `google_agent_client_secret` | | Required. Google OAuth client for Google Workspace MCP servers. See [Google OAuth clients](#google-oauth-clients) |
+| `github_app_client_id`, `github_app_client_secret` | | Required. GitHub App that syncs issues, pull requests, and discussions. See [GitHub App](#github-app) |
 
 ## Google OAuth clients
 
@@ -114,6 +115,31 @@ To add a Google Workspace MCP server, go to Settings → 도구 and choose OAuth
 `https://drivemcp.googleapis.com/mcp/v1`, `https://docsmcp.googleapis.com/mcp/v1`, or
 `https://sheetsmcp.googleapis.com/mcp/v1`. With the scope left empty, the Worker asks only for the read-only
 scopes that the server lists.
+
+## GitHub App
+
+Settings → 연결 → GitHub signs the owner in through a GitHub App. The deployed one is
+[H82 Second Brain](https://github.com/settings/apps/h82-second-brain), owned by `hyperlapse122`. GitHub has no API that
+creates an app, so to make another one, create it in the browser:
+
+1. Open [New GitHub App](https://github.com/settings/apps/new).
+   - Callback URLs: `https://<hostname>/api/integration-oauth/callback`, and
+     `http://localhost:5173/api/integration-oauth/callback` for local development.
+   - Leave **Request user authorization (OAuth) during installation** cleared: the Worker accepts only a sign-in that
+     it started.
+   - Clear **Webhook → Active**. The Worker reads on a schedule.
+   - Repository permissions, all **Read-only**: Issues, Pull requests, Discussions. GitHub adds Metadata.
+   - Keep **User-to-server token expiration** on. The Worker needs the refresh token.
+2. Generate a client secret. No private key is needed.
+3. Put the client ID and secret in a gitignored `github.auto.tfvars`, then run `mise run infra:apply`.
+4. Install the app on each account whose private repositories you want to mirror, and choose the repositories. A
+   private app installs only on the account that owns it. To install it on an organization, make the app public under
+   Advanced. A public app gives other people no access to the brain.
+
+The secrets are named `GH_APP_*` because GitHub Actions refuses a secret name that starts with `GITHUB_`.
+
+A sign-in lasts while it is used: each refresh gives a new refresh token that is valid for six months. A row that stays
+paused longer than that shows 로그인 필요.
 
 ## Inbound email (optional)
 

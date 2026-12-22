@@ -25,10 +25,15 @@ locals {
     GOOGLE_CLIENT_SECRET       = var.google_client_secret
     GOOGLE_AGENT_CLIENT_ID     = var.google_agent_client_id
     GOOGLE_AGENT_CLIENT_SECRET = var.google_agent_client_secret
+
+    # GitHub Actions refuses a secret whose name starts with GITHUB_.
+    GH_APP_CLIENT_ID     = var.github_app_client_id
+    GH_APP_CLIENT_SECRET = var.github_app_client_secret
   }
   worker_secret_names = [
     "OWNER_PASSWORD", "BETTER_AUTH_SECRET", "ENCRYPTION_KEY", "ANTHROPIC_API_KEY", "VAPID_PRIVATE_KEY",
     "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_AGENT_CLIENT_ID", "GOOGLE_AGENT_CLIENT_SECRET",
+    "GH_APP_CLIENT_ID", "GH_APP_CLIENT_SECRET",
   ]
 
   ci_variables = merge(

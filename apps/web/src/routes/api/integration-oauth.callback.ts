@@ -5,7 +5,7 @@ import { isSessionValid } from "@/server/lib/session";
 const back = (request: Request, workspaceSlug: string | null, outcome: OAuthOutcome) =>
   Response.redirect(new URL(integrationOauthLanding(workspaceSlug, outcome), request.url).href, 302);
 
-/** Where an OAuth provider sends the owner back after an integration sign-in (Microsoft 365, Google). The path is registered on each provider's app. */
+/** Where an OAuth provider sends the owner back after an integration sign-in (Microsoft 365, Google, GitHub). The path is registered on each provider's app. */
 export const Route = createFileRoute("/api/integration-oauth/callback")({
   server: {
     handlers: {

@@ -90,3 +90,14 @@ variable "google_agent_client_secret" {
   type        = string
   sensitive   = true
 }
+
+variable "github_app_client_id" {
+  description = "Client ID of the GitHub App the owner signs in through to sync issues, pull requests, and discussions; see README."
+  type        = string
+}
+
+variable "github_app_client_secret" {
+  description = "Client secret of github_app_client_id."
+  type        = string
+  sensitive   = true
+}

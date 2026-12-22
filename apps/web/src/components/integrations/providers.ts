@@ -1,6 +1,7 @@
-import { BookOpenTextIcon, BriefcaseBusinessIcon, CalendarDaysIcon, HardDriveIcon, MailIcon, type LucideIcon } from "lucide-react";
+import { BookOpenTextIcon, BriefcaseBusinessIcon, CalendarDaysIcon, GitPullRequestIcon, HardDriveIcon, MailIcon, type LucideIcon } from "lucide-react";
 import type { DriveSource } from "@/shared/drive";
 import type { IntegrationProvider } from "@/shared/enums";
+import { DEFAULT_GITHUB_SCOPE, type GithubScope } from "../../shared/github.ts";
 
 /** What a source needs to connect, which also decides the fields the add form shows. */
 export type CredentialSpec =
@@ -10,7 +11,9 @@ export type CredentialSpec =
   /** Microsoft Entra sign-in: no secret, only the tenant and app ids. `reads` says what the sign-in grants. */
   | { kind: "m365"; reads: string }
   /** Google sign-in with the deployed OAuth client: no secret, only which Drive files to mirror. */
-  | { kind: "google" };
+  | { kind: "google" }
+  /** GitHub sign-in with the deployed GitHub App: no secret, only what to mirror. */
+  | { kind: "github" };
 
 export interface ProviderSpec {
   label: string;
@@ -51,6 +54,12 @@ export const PROVIDERS: Record<IntegrationProvider, ProviderSpec> = {
     icon: HardDriveIcon,
     credential: { kind: "google" },
   },
+  github: {
+    label: "GitHub",
+    description: "나와 관련된 이슈, PR과 리뷰, 토론을 노트로 가져와 최신으로 유지해요.",
+    icon: GitPullRequestIcon,
+    credential: { kind: "github" },
+  },
 };
 
 /**
@@ -61,7 +70,8 @@ export type CredentialValues =
   | { kind: "secret"; spec: Extract<CredentialSpec, { kind: "secret" }>; secret: string }
   | { kind: "imap"; host: string; username: string; secret: string }
   | { kind: "m365"; reads: string; tenantId: string; clientId: string }
-  | { kind: "google"; sources: DriveSource[] };
+  | { kind: "google"; sources: DriveSource[] }
+  | { kind: "github"; scope: GithubScope };
 
 /** The blank form for a credential kind: what the form shows when the provider is picked, and what it is reset to. */
 export function emptyCredentials(spec: CredentialSpec): CredentialValues {
@@ -74,6 +84,8 @@ export function emptyCredentials(spec: CredentialSpec): CredentialValues {
       return { kind: "m365", reads: spec.reads, tenantId: "", clientId: "" };
     case "google":
       return { kind: "google", sources: [{ kind: "shared" }] };
+    case "github":
+      return { kind: "github", scope: DEFAULT_GITHUB_SCOPE };
   }
 }
 
@@ -91,5 +103,7 @@ export function credentialPayload(values: CredentialValues): { secret: string; c
       return { secret: "", config: { tenantId: values.tenantId, clientId: values.clientId } };
     case "google":
       return { secret: "", config: { sources: values.sources } };
+    case "github":
+      return { secret: "", config: { scope: values.scope } };
   }
 }

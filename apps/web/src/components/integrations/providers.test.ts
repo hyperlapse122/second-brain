@@ -33,6 +33,10 @@ describe("credentialPayload", () => {
   it("sends the chosen Drive selectors and no secret for Google", () => {
     expect(credentialPayload({ kind: "google", sources: [{ kind: "folder", id: "1aBcDeFgHiJkLm" }] })).toEqual({ secret: "", config: { sources: [{ kind: "folder", id: "1aBcDeFgHiJkLm" }] } });
   });
+
+  it("sends the chosen scope and no secret for GitHub", () => {
+    expect(credentialPayload({ kind: "github", scope: { involvement: "all", repos: ["octo"] } })).toEqual({ secret: "", config: { scope: { involvement: "all", repos: ["octo"] } } });
+  });
 });
 
 describe("emptyCredentials", () => {

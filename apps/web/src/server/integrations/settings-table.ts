@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { drivePatchSchema, type DriveSource } from "../../shared/drive.ts";
-import { hasChatPolicy, hasDriveSources, isMailSource } from "../../shared/enums.ts";
+import { hasChatPolicy, hasDriveSources, hasGithubScope, isMailSource } from "../../shared/enums.ts";
+import { DEFAULT_GITHUB_SCOPE, githubScopeSchema } from "../../shared/github.ts";
+import { githubConfigSchema } from "./github-config.ts";
 import { googleConfigSchema } from "./google-config.ts";
 import { applyMailPolicyPatch, mailPolicyPatchSchema, readMailPolicy } from "./mail/policy.ts";
 import { applyChatPolicyPatch, chatPolicyPatchSchema, readChatPolicy } from "./teams-triage.ts";
@@ -30,7 +32,8 @@ const DEFAULT_DRIVE_SOURCES: DriveSource[] = [{ kind: "shared" }];
 /**
  * Every settings block, keyed by the name it has in a view, an `updateIntegration` patch, the server function and the
  * MCP tool. A new block is one entry here plus a fields component in the dashboard. A patch that changes Drive selectors
- * needs no cursor reset: the Drive cursor carries a fingerprint of the selectors, so the next sync starts over by itself.
+ * or the GitHub scope needs no cursor reset: the cursor carries a fingerprint of them, so the next sync starts over by
+ * itself.
  */
 export const SETTINGS = {
   /** The triage and attachment policy of a mail integration (IMAP, Microsoft 365). */
@@ -60,6 +63,16 @@ export const SETTINGS = {
     patchSchema: drivePatchSchema,
     patchHint: "google rows only: the Drive selectors, replacing the old ones. The next sync lists everything again, imports new files, and removes files that no longer match.",
     apply: (_config, patch) => patch.sources,
+  }),
+  /** Which issues, pull requests, and discussions a GitHub integration mirrors. A new scope replaces the old one whole. */
+  github: block({
+    configKey: "scope",
+    noun: "GitHub scope",
+    applies: hasGithubScope,
+    read: (config) => githubConfigSchema.safeParse(config).data?.scope ?? DEFAULT_GITHUB_SCOPE,
+    patchSchema: githubScopeSchema,
+    patchHint: "github rows only: replaces the whole scope. involvement is mine (what the account opened, is assigned to, was mentioned or asked for a review in, or commented on) or all; repos limits it to owners or owner/name repositories, and all needs at least one. Notes already made stay.",
+    apply: (_config, patch) => patch,
   }),
 };
 
