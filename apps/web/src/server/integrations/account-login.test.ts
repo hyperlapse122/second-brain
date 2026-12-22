@@ -169,8 +169,7 @@ describe("one sign-in for every workspace", () => {
 });
 
 describe("sign-ins that overlap", () => {
-  /** Disconnects and clicks 로그인 again, as an owner does while an older request is still waiting. Returns the new state. */
-  async function startAfresh() {
+  async function disconnectAndStartAgain() {
     // Two connections made by hand are never made in the same millisecond; the test's might be.
     await db().update(accountConnections).set({ createdAt: 1 });
     await disconnectAccount(access, "github");
@@ -182,7 +181,7 @@ describe("sign-ins that overlap", () => {
     await signIn();
     await expire();
     let state = "";
-    github.refreshing = async () => (state = await startAfresh());
+    github.refreshing = async () => (state = await disconnectAndStartAgain());
 
     expect((await syncIntegration(access, work.id)).error).toBeDefined();
 
@@ -206,7 +205,7 @@ describe("sign-ins that overlap", () => {
     let second = "";
     github.redeeming = async () => {
       github.redeeming = undefined;
-      second = await startAfresh();
+      second = await disconnectAndStartAgain();
     };
 
     await expect(finishLogin(access, { state: first, code: "c" })).rejects.toThrow(/disconnected/);

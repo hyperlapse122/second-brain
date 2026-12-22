@@ -163,7 +163,6 @@ export class GithubRefusal extends Error {
   constructor(
     readonly status: number,
     reason: string,
-    /** Whether it said no only for now, because of too many requests. */
     readonly rateLimited: boolean,
   ) {
     super(`GitHub answered ${status}: ${reason}`);
