@@ -1,31 +1,34 @@
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 import { registerBackgroundSync } from "../background";
+import { watchSession } from "../core/session-watch";
 import { queryClient, wipeCache } from "./query";
 import { loadSession, republishShareConfig, sessionStore } from "./session";
 import { sync } from "./sync";
-import { showToast } from "./toast";
 
 const run = (work: () => Promise<unknown>) => void work().catch(() => {});
 
+/** Reads the session if that is still to be done, then takes in and sends what is waiting. */
+export async function openApp(): Promise<void> {
+  await loadSession();
+  await republishShareConfig().catch(() => {});
+  await sync();
+}
+
 /** Starts what keeps the app current. Returns how to stop it. */
 export function startLifecycle(): () => void {
-  let status = sessionStore.get().status;
-  const stopSession = sessionStore.subscribe(() => {
-    const previous = status;
-    status = sessionStore.get().status;
-    if (status === previous) return;
-    if (status === "signedIn") {
+  const stopSession = watchSession(sessionStore, {
+    started() {
       run(sync);
       run(registerBackgroundSync);
-    }
-    // Both a sign-out and a session the server ended, also one that ended while the app was closed. The outbox stays.
-    if (status === "signedOut") run(wipeCache);
+    },
+    // The outbox stays.
+    ended: () => run(wipeCache),
   });
 
   const appState = AppState.addEventListener("change", (next) => {
     if (next !== "active") return;
-    run(sync);
+    run(openApp);
     void queryClient.invalidateQueries({ refetchType: "active" });
   });
 
@@ -38,12 +41,7 @@ export function startLifecycle(): () => void {
     void queryClient.refetchQueries({ type: "active" });
   });
 
-  loadSession()
-    .then(async () => {
-      await republishShareConfig();
-      await sync();
-    })
-    .catch(() => showToast("저장된 로그인 정보를 읽지 못했어요."));
+  run(openApp);
 
   return () => {
     stopSession();

@@ -31,7 +31,12 @@ export const Loading = () => {
   );
 };
 
-export function Empty({ icon = "empty", title, message, action }: { icon?: SymbolName; title: string; message?: string; action?: { label: string; onPress: () => void } }) {
+interface Action {
+  label: string;
+  onPress: () => void;
+}
+
+export function Empty({ icon = "empty", title, message, action, secondary }: { icon?: SymbolName; title: string; message?: string; action?: Action; secondary?: Action }) {
   const theme = useTheme();
   return (
     <Centered>
@@ -46,6 +51,7 @@ export function Empty({ icon = "empty", title, message, action }: { icon?: Symbo
           </Txt>
         ) : null}
         {action ? <Button label={action.label} onPress={action.onPress} /> : null}
+        {secondary ? <Button kind="plain" label={secondary.label} onPress={secondary.onPress} /> : null}
       </View>
     </Centered>
   );

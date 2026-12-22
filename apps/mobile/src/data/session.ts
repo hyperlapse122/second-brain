@@ -2,6 +2,7 @@ import * as SecureStore from "expo-secure-store";
 import { ApiError, failureFromResponse } from "../core/api-error";
 import { metadataUrl, parseMetadata, parseTokens, refreshGrant, revocationUrl, type ServerMetadata } from "../core/oauth";
 import { createSessionManager, type Session } from "../core/session-manager";
+import type { SessionState } from "../core/session-watch";
 import { formBody, send } from "./http";
 import { prefsStore, setPrefs } from "./prefs";
 import { writeShareConfig } from "./share-config";
@@ -10,8 +11,6 @@ import { createStore } from "./store";
 const KEY = "session";
 /** Readable by the background task while the device is locked. */
 const OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK };
-
-export type SessionState = { status: "loading" } | { status: "signedOut" } | { status: "signedIn"; origin: string; clientId: string };
 
 export const sessionStore = createStore<SessionState>({ status: "loading" });
 
@@ -68,8 +67,13 @@ export const sessions = createSessionManager({
   now: Date.now,
 });
 
+/** Reads the stored session. When storage cannot be read, the screens say so until a later call can. */
 export async function loadSession(): Promise<void> {
-  show(await sessions.current());
+  try {
+    show(await sessions.current());
+  } catch {
+    if (sessionStore.get().status === "loading") sessionStore.set({ status: "unreadable" });
+  }
 }
 
 /** Signs out on this device at once, then tells the server to end the refresh token. Offline, the token lapses unused. */
