@@ -20,7 +20,7 @@ const access = ownerAccess("web");
 const ORIGIN = "https://brain.example";
 
 /** GitHub as this account sees it: a code for tokens, the account's name, no installation, and nothing to find. */
-const github = { login: "octocat", refused: false, queries: [] as string[], unauthorized: undefined as undefined | (() => Promise<void>), refreshing: undefined as undefined | (() => Promise<unknown>) };
+const github = { login: "octocat", refused: false, queries: [] as string[], unauthorized: undefined as undefined | (() => Promise<void>), refreshing: undefined as undefined | (() => Promise<unknown>), redeeming: undefined as undefined | (() => Promise<unknown>) };
 
 async function answer(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const url = String(input);
@@ -30,6 +30,7 @@ async function answer(input: RequestInfo | URL, init?: RequestInit): Promise<Res
       await github.refreshing?.();
       return github.refused ? Response.json({ error: "bad_refresh_token" }) : Response.json({ access_token: "ghu_2", expires_in: 28800, refresh_token: "ghr_2" });
     }
+    await github.redeeming?.();
     return form.get("client_id") === "gh-cid" && form.get("code") === "c" && form.get("code_verifier")
       ? Response.json({ access_token: "ghu_1", expires_in: 28800, refresh_token: "ghr_1", scope: "" })
       : Response.json({ error: "bad_verification_code" });
@@ -49,7 +50,7 @@ let store: ReturnType<typeof testDb>;
 const db = () => store.db;
 
 beforeEach(async () => {
-  Object.assign(github, { login: "octocat", refused: false, queries: [], unauthorized: undefined, refreshing: undefined });
+  Object.assign(github, { login: "octocat", refused: false, queries: [], unauthorized: undefined, refreshing: undefined, redeeming: undefined });
   vi.stubGlobal("fetch", vi.fn(answer));
   vi.spyOn(console, "error").mockImplementation(() => undefined);
   store = testDb();
@@ -164,6 +165,68 @@ describe("one sign-in for every workspace", () => {
     expect((await syncIntegration(access, row.id)).error).toMatch(/설정 → 계정/);
     await signIn();
     expect((await syncIntegration(access, row.id)).error).toBeUndefined();
+  });
+});
+
+describe("sign-ins that overlap", () => {
+  /** Disconnects and clicks 로그인 again, as an owner does while an older request is still waiting. Returns the new state. */
+  async function startAfresh() {
+    // Two connections made by hand are never made in the same millisecond; the test's might be.
+    await db().update(accountConnections).set({ createdAt: 1 });
+    await disconnectAccount(access, "github");
+    return started();
+  }
+
+  it("does not bring back a disconnected sign-in when its refresh comes in after a new one started", async () => {
+    const work = await add("work");
+    await signIn();
+    await expire();
+    let state = "";
+    github.refreshing = async () => (state = await startAfresh());
+
+    expect((await syncIntegration(access, work.id)).error).toBeDefined();
+
+    expect(await connection()).toMatchObject({ status: "signin", account: null, lastError: null });
+    expect(await tokens()).toBeUndefined();
+    expect(await finishLogin(access, { state, code: "c" })).toEqual({ name: "GitHub" });
+    expect((await syncIntegration(access, work.id)).error).toBeUndefined();
+  });
+
+  it("reports a failure when the owner disconnected while the code was redeemed", async () => {
+    const state = await started();
+    github.redeeming = () => disconnectAccount(access, "github");
+
+    await expect(finishLogin(access, { state, code: "c" })).rejects.toThrow(/disconnected/);
+
+    expect(await connection()).toBeUndefined();
+  });
+
+  it("does not finish a disconnected sign-in on the one started after it", async () => {
+    const first = await started();
+    let second = "";
+    github.redeeming = async () => {
+      github.redeeming = undefined;
+      second = await startAfresh();
+    };
+
+    await expect(finishLogin(access, { state: first, code: "c" })).rejects.toThrow(/disconnected/);
+
+    expect(await connection()).toMatchObject({ status: "signin", account: null, lastError: null });
+    expect(await finishLogin(access, { state: second, code: "c" })).toEqual({ name: "GitHub" });
+  });
+
+  it("finishes a second sign-in that started while the first redeemed its code", async () => {
+    const first = await started();
+    let second = "";
+    github.redeeming = async () => {
+      github.redeeming = undefined;
+      second = await started();
+    };
+
+    expect(await finishLogin(access, { state: first, code: "c" })).toEqual({ name: "GitHub" });
+    expect(await finishLogin(access, { state: second, code: "c" })).toEqual({ name: "GitHub" });
+
+    expect(await connection()).toMatchObject({ status: "active", account: "octocat", lastError: null });
   });
 });
 

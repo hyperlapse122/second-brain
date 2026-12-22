@@ -45,6 +45,10 @@ describe("owners and repos", () => {
     expect(reposFromSelection(selectionFromRepos(["octo", "octo/a"]))).toEqual(["octo"]);
   });
 
+  it("reads one repository named twice as one", () => {
+    expect(selectionFromRepos(["octo/a", "Octo/A", "octo/b"])).toEqual([{ owner: "octo", repos: ["octo/a", "octo/b"] }]);
+  });
+
   it.each([
     ["hello", "Octo/hello"],
     ["octo/hello", "Octo/hello"],
