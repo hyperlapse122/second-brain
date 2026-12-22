@@ -1,4 +1,4 @@
-import { moveRequest, resolveRequest } from "@h82/brain-api";
+import { captureOnce, moveRequest, resolveRequest, type CaptureOnce } from "@h82/brain-api";
 import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { NOTE_KINDS, NOTE_STATUSES } from "../db/schema.ts";
@@ -7,7 +7,7 @@ import { brief } from "../domain/brief.ts";
 import { requireIsoDate } from "../domain/dates.ts";
 import { DomainError, httpStatus, invalid, tooLarge } from "../domain/errors.ts";
 import type { Note } from "../db/schema.ts";
-import { acceptSuggestion, captureNote, getNoteDetail, moveNote, pageNotes, restoreNote, transitionNote, trashNote } from "../domain/notes.ts";
+import { acceptSuggestion, captureNoteOnce, getNoteDetail, moveNote, pageNotes, restoreNote, transitionNote, trashNote } from "../domain/notes.ts";
 import { listContainers } from "../domain/organize.ts";
 import { recall } from "../domain/recall.ts";
 import { resolveToken, TOKEN_PREFIX } from "../domain/tokens.ts";
@@ -39,6 +39,7 @@ const captureBody = z.object({
   due: z.string().optional(),
   url: z.string().max(2000).optional(),
   source: z.string().max(40).optional(),
+  once: captureOnce.optional(),
 });
 
 const recallQuery = z.object({
@@ -114,9 +115,16 @@ async function readJson(request: Request): Promise<unknown> {
   }
 }
 
+// "web" marks a dashboard capture, which ingest trusts with the owner's MCP servers; a token cannot claim it.
+const clientSource = (source: string | undefined) => (source && source !== "web" ? source : "api");
+
+const captureKey = (once: CaptureOnce | undefined) => once && { key: once.key, at: Date.parse(once.at) };
+
+const captured = ({ id, created }: { id: string; created: boolean }) => json({ ok: true, id }, created ? 201 : 200);
+
 async function captureText({ request, access }: Call): Promise<Response> {
   const body = captureBody.parse(await readJson(request));
-  const note = await captureNote(access, {
+  const input = {
     content: body.content,
     title: body.title,
     workspace: body.workspace,
@@ -124,11 +132,10 @@ async function captureText({ request, access }: Call): Promise<Response> {
     kind: body.kind,
     tags: body.tags,
     dueAt: body.due ? requireIsoDate(body.due) : undefined,
-    // "web" marks a dashboard capture, which ingest trusts with the owner's MCP servers; a token cannot claim it.
-    source: body.source && body.source !== "web" ? body.source : "api",
+    source: clientSource(body.source),
     externalUrl: body.url ?? null,
-  });
-  return json({ ok: true, id: note.id }, 201);
+  };
+  return captured(await captureNoteOnce(access, input, captureKey(body.once)));
 }
 
 async function listWorkspaces({ access }: Call): Promise<Response> {

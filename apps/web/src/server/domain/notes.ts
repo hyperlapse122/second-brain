@@ -20,7 +20,7 @@ import {
   type NoteKind,
   type NoteStatus,
 } from "../db/schema.ts";
-import { newId } from "../lib/ids.ts";
+import { newId, seededId } from "../lib/ids.ts";
 import { listNoteSources, type NoteSourceSummary } from "../tools/sources.ts";
 import { assertCanRead, assertCanWrite, canRead, readScope, resolveWorkspace, type Access } from "./access.ts";
 import { conflict, invalid, notFound } from "./errors.ts";
@@ -29,6 +29,7 @@ import { ensureContainer } from "./organize.ts";
 export const MAX_CONTENT_CHARS = 100_000;
 const MAX_TAGS = 32;
 const DAY = 86_400_000;
+const MAX_CLOCK_SKEW_MS = 5 * 60_000;
 
 export interface CaptureInput {
   content: string;
@@ -143,13 +144,13 @@ function scheduleEnrichment(noteId: string, original?: string) {
   );
 }
 
-export async function captureNote(access: Access, input: CaptureInput): Promise<Note> {
+export async function captureNote(access: Access, input: CaptureInput, fixedId?: string): Promise<Note> {
   assertCanWrite(access);
   const content = assertContent(input.content);
   const workspace = await resolveWorkspace(access, input.workspace, "write");
   const container = await resolveContainer(workspace.id, input.container);
   const now = Date.now();
-  const id = newId("n", input.createdAt ?? now);
+  const id = fixedId ?? newId("n", input.createdAt ?? now);
   const [inserted] = await db().batch([
     db()
       .insert(notes)
@@ -174,6 +175,41 @@ export async function captureNote(access: Access, input: CaptureInput): Promise<
   ]);
   scheduleEnrichment(id, input.original);
   return inserted[0]!;
+}
+
+/** A client's name for one capture: `key` makes sending it again safe, and `at` is when the user made it. */
+export interface CaptureKey {
+  key: string;
+  at: number;
+}
+
+const captureId = (key: string) => seededId("n", `capture:${key.toLowerCase()}`);
+
+/** The id of the note an earlier capture with this key made, however it was changed or trashed since. */
+export async function findCapture(access: Access, key: string): Promise<string | null> {
+  assertCanWrite(access);
+  const id = await captureId(key);
+  const row = await db().select({ workspaceId: notes.workspaceId }).from(notes).where(eq(notes.id, id)).get();
+  if (!row) return null;
+  assertCanRead(access, row.workspaceId);
+  return id;
+}
+
+/** `captureNote`, except that a key already used answers with its note and writes nothing. */
+export async function captureNoteOnce(access: Access, input: CaptureInput, once: CaptureKey | undefined): Promise<{ id: string; created: boolean }> {
+  if (!once) return { id: (await captureNote(access, input)).id, created: true };
+  const earlier = await findCapture(access, once.key);
+  if (earlier) return { id: earlier, created: false };
+  if (once.at > Date.now() + MAX_CLOCK_SKEW_MS) throw invalid("The capture time is in the future; check the device's clock");
+  try {
+    const note = await captureNote(access, { ...input, createdAt: once.at }, await captureId(once.key));
+    return { id: note.id, created: true };
+  } catch (error) {
+    // Two sends of one key can both find nothing. The primary key lets one insert, and D1 rolls the other's whole batch back.
+    const winner = await findCapture(access, once.key);
+    if (winner) return { id: winner, created: false };
+    throw error;
+  }
 }
 
 export async function loadNote(access: Access, id: string): Promise<Note> {

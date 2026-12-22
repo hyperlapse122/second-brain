@@ -1,4 +1,4 @@
-import { apiError, briefResult, containerList, noteDetail, notePage, noteRow, recallResult, workspaceList } from "@h82/brain-api";
+import { apiError, briefResult, captureResult, containerList, noteDetail, notePage, noteRow, recallResult, workspaceList } from "@h82/brain-api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { z } from "zod";
 import { containers, notes, workspaces } from "../db/schema.ts";
@@ -17,6 +17,7 @@ const { handleRest } = await import("./handler.ts");
 const { ownerAccess } = await import("../domain/access.ts");
 const { createToken } = await import("../domain/tokens.ts");
 const { noteHistory } = await import("../domain/history.ts");
+const { updateNote } = await import("../domain/notes.ts");
 
 const owner = ownerAccess("web");
 let db: ReturnType<typeof testDb>["db"];
@@ -232,5 +233,71 @@ describe("inbox triage", () => {
       ["n_work", "work"],
     ]);
     expect((await read(containerList, "/containers")).containers.map((c) => c.name)).toEqual(["Roadmap"]);
+  });
+});
+
+async function capture(body: object, as?: string) {
+  const { status, body: answer } = await post("/capture", body, as);
+  expect(status, JSON.stringify(answer)).toBeLessThan(300);
+  return { status, id: captureResult.parse(answer).id };
+}
+
+const allNotes = async () => (await read(notePage, "/notes?limit=100")).notes;
+const KEY = "0b9f6a0e-5a52-4a53-9d0c-0f6a3d6a7c11";
+
+describe("POST /capture with once", () => {
+  const once = { key: KEY, at: "2026-01-02T03:04:05.000Z" };
+
+  it("makes one note per key, dated when the user captured it", async () => {
+    const first = await capture({ content: "milk", once });
+    expect(first).toEqual({ status: 201, id: expect.stringMatching(/^n_[0-9a-z]{22}$/) });
+    expect((await read(noteDetail, `/notes/${first.id}`)).note).toMatchObject({ created: once.at, source: "api" });
+
+    const later = { key: KEY.toUpperCase(), at: "2026-03-04T05:06:07.000Z" };
+    expect(await capture({ content: "bread", once: later })).toEqual({ status: 200, id: first.id });
+    expect((await allNotes()).map((n) => [n.content, n.created])).toEqual([["milk", once.at]]);
+    expect(await events(first.id)).toEqual(["created"]);
+  });
+
+  it("makes one note when the same key arrives twice at once", async () => {
+    const [a, b] = await Promise.all([capture({ content: "milk", once }), capture({ content: "milk", once })]);
+
+    expect([a.status, b.status].sort()).toEqual([200, 201]);
+    expect(a.id).toBe(b.id);
+    expect(await allNotes()).toHaveLength(1);
+    expect(await events(a.id)).toEqual(["created"]);
+  });
+
+  it("leaves a note that was edited or trashed since as it is", async () => {
+    const { id } = await capture({ content: "milk", once });
+    await updateNote(owner, id, { content: "oat milk" });
+    await changed(`/notes/${id}/trash`);
+
+    expect(await capture({ content: "milk", once })).toEqual({ status: 200, id });
+    expect((await read(noteDetail, `/notes/${id}`)).note).toMatchObject({ content: "oat milk", trashed: true });
+  });
+
+  it("does not show a note in a workspace the token cannot read", async () => {
+    const { id } = await capture({ content: "private", once });
+
+    const answer = await post("/capture", { content: "guess", once }, workToken);
+
+    await refused(Promise.resolve(answer), 403, "forbidden");
+    expect(JSON.stringify(answer.body)).not.toContain(id);
+  });
+
+  it("refuses a capture dated more than five minutes ahead", async () => {
+    const at = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString();
+    await refused(post("/capture", { content: "early", once: { key: KEY, at: at(6) } }), 400, "invalid");
+    expect(await allNotes()).toEqual([]);
+    expect((await capture({ content: "close enough", once: { key: KEY, at: at(4) } })).status).toBe(201);
+  });
+
+  it("captures without once as before, and never as the dashboard", async () => {
+    const first = await capture({ content: "milk", source: "web" });
+    const second = await capture({ content: "milk", source: "mobile" });
+
+    expect([first.status, second.status]).toEqual([201, 201]);
+    expect((await allNotes()).map((n) => n.source).sort()).toEqual(["api", "mobile"]);
   });
 });
