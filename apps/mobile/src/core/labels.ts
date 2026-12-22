@@ -36,7 +36,7 @@ export const sourceLabel = table({
   "outlook-calendar": "캘린더",
   google: "Google Drive",
   github: "GitHub",
-  mobile: "모바일",
+  mobile: "모바일 앱",
   "ios-share": "공유",
   "android-share": "공유",
 });

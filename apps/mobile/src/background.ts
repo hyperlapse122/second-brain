@@ -23,5 +23,5 @@ TaskManager.defineTask(TASK, async () => {
 /** The system decides when it runs; the interval is only the shortest wait, in minutes. */
 export const registerBackgroundSync = () => BackgroundTask.registerTaskAsync(TASK, { minimumInterval: 60 });
 
-// Started by the Android share screen (`ShareDrainService`) after it saved an item.
+// Started by `ShareDrainService` after the Android share target saved an item.
 if (Platform.OS === "android") AppRegistry.registerHeadlessTask("BrainShareDrain", () => () => sync().catch(() => {}));

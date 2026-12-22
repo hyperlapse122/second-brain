@@ -14,12 +14,10 @@ export const symbols = {
   suggestion: { ios: "sparkles", android: "auto_awesome" },
   waiting: { ios: "arrow.up.circle", android: "upload" },
   failed: { ios: "exclamationmark.triangle.fill", android: "error" },
-  review: { ios: "calendar.badge.checkmark", android: "event_available" },
   link: { ios: "link", android: "link" },
   external: { ios: "arrow.up.right", android: "open_in_new" },
   add: { ios: "plus", android: "add" },
   search: { ios: "magnifyingglass", android: "search" },
-  offline: { ios: "wifi.slash", android: "cloud_off" },
   empty: { ios: "tray", android: "inbox" },
 } satisfies Record<string, { ios: SFSymbol; android: AndroidSymbol }>;
 

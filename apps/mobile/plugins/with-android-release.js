@@ -1,4 +1,3 @@
-// What only a release build of the app needs.
 const fs = require("node:fs");
 const path = require("node:path");
 const { AndroidConfig, withAndroidManifest, withDangerousMod } = require("expo/config-plugins");

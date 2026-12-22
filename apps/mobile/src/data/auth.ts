@@ -5,17 +5,11 @@ import { failureFromResponse } from "../core/api-error";
 import { authorizationUrl, codeGrant, parseCallback, parseTokens, REDIRECT_URI, registrationRequest, type ServerMetadata } from "../core/oauth";
 import { formBody, send } from "./http";
 import { prefsStore, setPrefs } from "./prefs";
-import { fetchMetadata, sessions } from "./session";
+import { fetchMetadata, forgetClientId, sessions } from "./session";
 
 const base64Url = (base64: string) => base64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
 const randomToken = () => base64Url(btoa(String.fromCharCode(...Crypto.getRandomBytes(32))));
-
-/** A sign-in after this registers a new client. */
-function forgetClientId(origin: string) {
-  const { [origin]: _dropped, ...clientIds } = prefsStore.get().clientIds;
-  setPrefs({ clientIds });
-}
 
 /** One client per install and server. */
 async function clientId(origin: string, metadata: ServerMetadata): Promise<string> {

@@ -16,14 +16,13 @@ export interface RowProps extends Omit<PressableProps, "children" | "style"> {
   value?: string | undefined;
   /** Shown before the text, with its own press target, as a task's checkbox. */
   leading?: ReactNode;
-  trailing?: ReactNode;
   chevron?: boolean;
   selected?: boolean | undefined;
   tone?: "text" | "accent" | "destructive";
   titleLines?: number;
 }
 
-export function Row({ ref, title, subtitle, detail, icon, value, leading, trailing, chevron, selected, tone = "text", titleLines = 3, ...props }: RowProps) {
+export function Row({ ref, title, subtitle, detail, icon, value, leading, chevron, selected, tone = "text", titleLines = 3, ...props }: RowProps) {
   const theme = useTheme();
   const pressable = !!(props.onPress || props.onLongPress);
   // Larger text fits fewer words on a line, so it gets more lines.
@@ -63,7 +62,6 @@ export function Row({ ref, title, subtitle, detail, icon, value, leading, traili
         ) : null}
         {chevron && Platform.OS === "ios" ? <SymbolIcon name="chevron" size={13} color={theme.tertiary} /> : null}
       </Pressable>
-      {trailing}
     </View>
   );
 }

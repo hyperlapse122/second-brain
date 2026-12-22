@@ -7,10 +7,7 @@ export interface UploadFile {
 // As browsers write a part's file name: raw UTF-8, with only the characters that would break the header escaped.
 const headerValue = (value: string) => value.replace(/"/g, "%22").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
 
-/**
- * The body of `POST /capture/file`. Written here because `expo/fetch` percent-encodes a part's file name, and the
- * server puts that name in the note.
- */
+/** The body of `POST /capture/file`. */
 export function captureFileBody(meta: string, file: UploadFile, boundary: string): { body: Uint8Array<ArrayBuffer>; contentType: string } {
   const text = new TextEncoder();
   const head = text.encode(

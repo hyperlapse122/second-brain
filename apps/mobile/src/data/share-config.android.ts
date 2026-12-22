@@ -3,7 +3,7 @@ import type { ShareConfig } from "./share-config";
 
 export type { ShareConfig };
 
-/** The Android share screen only writes to the queue, so it needs no token. `ShareReceiverActivity.kt` reads this. */
+/** The Android share target only writes to the queue, so it needs no token. `ShareStore.kt` reads this. */
 export async function writeShareConfig(config: ShareConfig | null): Promise<void> {
   const file = new File(Paths.document, "share-config.json");
   if (!file.exists) file.create();

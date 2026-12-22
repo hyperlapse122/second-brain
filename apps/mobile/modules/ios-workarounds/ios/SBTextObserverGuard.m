@@ -5,8 +5,8 @@
  * Works around a deadlock, seen when iPhone Duo unfolds.
  *
  * UIKit's search field observes text storage edits on the main queue, and leaves that observer behind. React Native
- * makes text storages on the JavaScript thread to measure text, holding a lock while it does. Posting to the observer
- * makes the JavaScript thread wait for the main thread, and the main thread may be waiting for that lock.
+ * makes text storages on the JavaScript thread to measure text. Posting to the observer makes that thread wait for the
+ * main thread, and the main thread may be waiting for the JavaScript thread.
  *
  * So a main-queue observer of these notifications now hears an edit made off the main thread later, without the
  * poster waiting. Remove once React Native includes https://github.com/react/react-native/pull/60891.

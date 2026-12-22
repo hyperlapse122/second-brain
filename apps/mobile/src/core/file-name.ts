@@ -29,11 +29,11 @@ const BY_MIME: Record<string, string> = {
 
 const KNOWN = new Set([...Object.values(BY_MIME), "jpeg", "htm", "et", "text", "markdown", "log", "yaml", "yml", "tsv"]);
 
-/** A name the server can route and a file system can hold. */
+/** A name the server can route. */
 export function fileName(name: string, mimeType: string): string {
   // Apple's file providers hand out Korean names decomposed, which a search for the typed word would miss.
   const clean = name.normalize("NFC").replace(/[/\\\u0000-\u001f\u007f]/g, "_").replace(/^\.+/, "").trim() || "file";
-  // Long names fail to write: keep the end, which holds the extension.
+  // The server takes at most 255 characters. Keep the end, which holds the extension.
   const short = [...clean].slice(-80).join("");
   const dot = short.lastIndexOf(".");
   if (dot > 0 && KNOWN.has(short.slice(dot + 1).toLowerCase())) return short;

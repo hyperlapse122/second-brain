@@ -30,6 +30,12 @@ export async function fetchMetadata(origin: string): Promise<ServerMetadata> {
   return parseMetadata(response.body, origin);
 }
 
+/** A sign-in after this registers a new client. */
+export function forgetClientId(origin: string): void {
+  const { [origin]: _dropped, ...clientIds } = prefsStore.get().clientIds;
+  setPrefs({ clientIds });
+}
+
 /** A chosen workspace, or null for the default when the server no longer lists it. */
 export const usable = (workspace: string | null) => usableWorkspace(workspace, prefsStore.get().activeWorkspaces);
 
@@ -61,8 +67,7 @@ export const sessions = createSessionManager({
       const failure = failureFromResponse(response.status, response.body);
       // A client the server no longer knows cannot refresh either; sign-in registers again.
       if (failure.code !== "invalid_client") throw failure;
-      const { [origin]: _dropped, ...clientIds } = prefsStore.get().clientIds;
-      setPrefs({ clientIds });
+      forgetClientId(origin);
       throw new ApiError({ status: 400, code: "invalid_grant", message: failure.message });
     }
     return parseTokens(response.body, Date.now(), tokens.refreshToken);
@@ -91,7 +96,7 @@ export async function signOut(): Promise<void> {
 /** Sets where shares go, and tells the share target. */
 export async function setShareWorkspace(workspace: string | null): Promise<void> {
   setPrefs({ shareWorkspace: workspace });
-  await publish(await sessions.current());
+  await republishShareConfig();
 }
 
 /** Takes note of what the server lists, and tells the share target when the workspace for shares went or came back. */
@@ -101,7 +106,7 @@ export async function noteActiveWorkspaces(slugs: string[]): Promise<void> {
   if (usable(prefsStore.get().shareWorkspace) !== before) await republishShareConfig();
 }
 
-/** The keychain outlives a reinstall and the share config can be missing after one: write it again at launch. */
+/** Writes the share config again, since `save` ignores a failed write of it. */
 export async function republishShareConfig(): Promise<void> {
   await publish(await sessions.current());
 }

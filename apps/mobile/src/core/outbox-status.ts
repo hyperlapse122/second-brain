@@ -1,6 +1,6 @@
 import { isEligible, type OutboxItem } from "./outbox";
 
-/** A server as the owner typed it, without the scheme. */
+/** An origin without its scheme. */
 export const serverName = (origin: string): string => origin.replace(/^https?:\/\//, "");
 
 /** Whether the item goes to the server signed in to, `signedInTo`. One with no server yet goes to the next. */

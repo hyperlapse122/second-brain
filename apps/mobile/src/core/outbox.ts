@@ -94,7 +94,7 @@ export const isEligible = (item: OutboxItem): boolean => item.state.kind === "qu
 /** Fewest attempts first, then oldest, so an item that never gets an answer cannot hold back the rest. */
 const inTurn = (a: OutboxItem, b: OutboxItem): number => a.attempts - b.attempts || a.at.localeCompare(b.at);
 
-/** After a send that got no answer. Opening the app or getting back online does not wait for it. */
+/** After no answer, a 408, or a 429. Opening the app or getting back online does not wait for it. */
 export const backoffMs = (attempts: number): number => Math.min(2000 * 2 ** Math.max(attempts - 1, 0), 5 * 60_000);
 
 /** After a server's "try again": from a minute to eight hours, so the last try comes more than a day after the first. */
