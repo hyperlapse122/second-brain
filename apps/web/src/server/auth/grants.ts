@@ -1,7 +1,7 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { mcpGrants, oauthAccessToken, oauthConsent, oauthRefreshToken } from "../db/schema.ts";
-import { accessFromGrant, assertOwnerSession, type Access } from "../domain/access.ts";
+import { accessFromGrant, assertOwnerSession, type Access, type Channel } from "../domain/access.ts";
 import { validateWorkspaceGrant } from "../domain/grant.ts";
 import type { McpCaller } from "../mcp/server.ts";
 import { SCOPE_WRITE } from "./constants.ts";
@@ -36,7 +36,7 @@ export async function saveGrant(choice: GrantChoice): Promise<void> {
     });
 }
 
-export async function callerFromToken(claims: { sub?: string; azp?: unknown; scope?: unknown }): Promise<McpCaller | null> {
+export async function callerFromToken(claims: { sub?: string; azp?: unknown; scope?: unknown }, channel: Channel = "mcp"): Promise<McpCaller | null> {
   const clientId = typeof claims.azp === "string" ? claims.azp : null;
   if (!claims.sub || !clientId) return null;
   const grant = await db()
@@ -48,7 +48,7 @@ export async function callerFromToken(claims: { sub?: string; azp?: unknown; sco
   const scopes = typeof claims.scope === "string" ? claims.scope.split(" ") : [];
   const canWrite = grant.canWrite && scopes.includes(SCOPE_WRITE);
   return {
-    access: accessFromGrant(grant, { actor: `mcp:${grant.clientName}`, channel: "mcp", client: grant.clientName, canWrite }),
+    access: accessFromGrant(grant, { actor: `${channel}:${grant.clientName}`, channel, client: grant.clientName, canWrite }),
   };
 }
 

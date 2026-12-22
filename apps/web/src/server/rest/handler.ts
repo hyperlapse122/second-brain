@@ -1,3 +1,4 @@
+import { env } from "cloudflare:workers";
 import { z } from "zod";
 import { NOTE_KINDS, NOTE_STATUSES } from "../db/schema.ts";
 import { listAccessibleWorkspaces, type Access } from "../domain/access.ts";
@@ -6,7 +7,7 @@ import { requireIsoDate } from "../domain/dates.ts";
 import { DomainError, httpStatus, invalid } from "../domain/errors.ts";
 import { captureNote, getNoteDetail } from "../domain/notes.ts";
 import { recall } from "../domain/recall.ts";
-import { resolveToken } from "../domain/tokens.ts";
+import { resolveToken, TOKEN_PREFIX } from "../domain/tokens.ts";
 import { briefView, noteDetailView, recallHitViews } from "../views.ts";
 
 const MAX_BODY_BYTES = 512 * 1024;
@@ -51,19 +52,30 @@ const intParam = (value: string | null, fallback: number, max: number) => {
   return Number.isFinite(n) ? Math.min(Math.max(n, 1), max) : fallback;
 };
 
+const unauthorized = () =>
+  fail(401, "unauthorized", "Send an OAuth access token or a personal access token (sb_…) as 'Authorization: Bearer …'", {
+    "WWW-Authenticate": 'Bearer realm="second-brain", error="invalid_token"',
+  });
+
+async function authenticate(request: Request): Promise<Access | Response> {
+  const bearer = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+  if (!bearer) return unauthorized();
+  if (bearer.startsWith(TOKEN_PREFIX)) return (await resolveToken(bearer, "api")) ?? unauthorized();
+  const { checkOAuthToken } = await import("../auth/oauth-caller.ts");
+  const check = await checkOAuthToken(request, env.APP_ORIGIN, "api");
+  if ("caller" in check) return check.caller?.access ?? unauthorized();
+  if (check.challenge.status !== 403) return unauthorized();
+  return fail(403, "forbidden", "This access token lacks the memory:read scope", {
+    "WWW-Authenticate": check.challenge.headers.get("www-authenticate") ?? "Bearer",
+  });
+}
+
 export async function handleRest(request: Request): Promise<Response> {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: CORS });
 
-  const bearer = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
-  const access = bearer ? await resolveToken(bearer, "api") : null;
-  if (!access) {
-    return fail(401, "unauthorized", "Send a personal access token as 'Authorization: Bearer sb_…'", {
-      "WWW-Authenticate": 'Bearer realm="second-brain", error="invalid_token"',
-    });
-  }
-
   try {
-    return await route(request, access);
+    const access = await authenticate(request);
+    return access instanceof Response ? access : await route(request, access);
   } catch (error) {
     if (error instanceof DomainError) return fail(httpStatus(error), error.code, error.message);
     if (error instanceof z.ZodError) return fail(400, "invalid", error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "));
@@ -123,13 +135,16 @@ async function route(request: Request, access: Access): Promise<Response> {
     return json({
       ok: true,
       default: access.defaultWorkspaceId,
-      workspaces: rows.map((w) => ({ id: w.id, slug: w.slug, name: w.name, kind: w.kind, status: w.status })),
+      canWrite: access.canWrite,
+      workspaces: rows.map((w) => ({ id: w.id, slug: w.slug, name: w.name, kind: w.kind, color: w.color, status: w.status })),
     });
   }
 
   const noteMatch = /^\/notes\/([^/]+)$/.exec(path);
   if (noteMatch) {
-    return json({ ok: true, ...(await noteDetailView(await getNoteDetail(access, decodeURIComponent(noteMatch[1]!)))) });
+    const detail = await getNoteDetail(access, decodeURIComponent(noteMatch[1]!));
+    const view = await noteDetailView(detail);
+    return json({ ok: true, ...view, note: { ...view.note, url: detail.note.externalUrl } });
   }
 
   return fail(404, "not_found", `No route for ${path}`);

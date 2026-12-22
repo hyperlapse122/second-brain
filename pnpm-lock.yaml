@@ -214,6 +214,9 @@ importers:
       '@cloudflare/containers':
         specifier: ^0.3.7
         version: 0.3.7
+      '@h82/brain-api':
+        specifier: workspace:*
+        version: link:../../packages/brain-api
       '@modelcontextprotocol/client':
         specifier: 2.4.0
         version: 2.4.0
