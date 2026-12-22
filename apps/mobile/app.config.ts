@@ -49,6 +49,7 @@ const config: ExpoConfig = {
     "expo-background-task",
     "./plugins/with-share-extension",
     "./plugins/with-android-release",
+    "./plugins/with-android-dialog",
   ],
   experiments: { typedRoutes: true, reactCompiler: true },
 };
