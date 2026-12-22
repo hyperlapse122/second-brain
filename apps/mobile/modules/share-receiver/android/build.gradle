@@ -1,0 +1,20 @@
+// The Android share target: an activity with no React in it, so a share is saved without opening the app.
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'dev.h82.secondbrain'
+version = '1.0.0'
+
+android {
+  namespace 'dev.h82.secondbrain.share'
+  defaultConfig {
+    versionCode 1
+    versionName '1.0.0'
+  }
+}
+
+dependencies {
+  implementation 'com.facebook.react:react-android'
+}
