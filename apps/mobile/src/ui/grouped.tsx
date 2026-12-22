@@ -22,6 +22,7 @@ export function GroupedList<T>({
   footer,
   onRefresh,
   onEndReached,
+  keyboardInsets = false,
 }: {
   sections: readonly Section<T>[];
   keyExtractor: (item: T) => string;
@@ -30,6 +31,11 @@ export function GroupedList<T>({
   footer?: ReactElement | null;
   onRefresh?: () => Promise<unknown>;
   onEndReached?: () => void;
+  /**
+   * For a list under a keyboard. Only there: it also moves a list that appears while the sign-in sheet closes,
+   * which leaves the first rows under the header.
+   */
+  keyboardInsets?: boolean;
 }) {
   const theme = useTheme();
   const insets = usePaneInsets();
@@ -39,7 +45,7 @@ export function GroupedList<T>({
     <SectionList
       style={{ flex: 1, backgroundColor: theme.background }}
       contentInsetAdjustmentBehavior="automatic"
-      automaticallyAdjustKeyboardInsets
+      automaticallyAdjustKeyboardInsets={keyboardInsets}
       contentContainerStyle={styles.content}
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"

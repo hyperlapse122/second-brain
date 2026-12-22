@@ -45,6 +45,7 @@ function Results({ query, onOpen, selected }: ListProps & { query: string }) {
   return (
     <GroupedList
       sections={[{ key: "hits", data: recall.data.hits }]}
+      keyboardInsets
       keyExtractor={(note) => note.id}
       header={recall.isError ? <StaleNotice error={recall.error} /> : null}
       renderRow={(note) => <NoteItem note={note} onOpen={onOpen} {...(selected === undefined ? {} : { selected: note.id === selected })} />}
