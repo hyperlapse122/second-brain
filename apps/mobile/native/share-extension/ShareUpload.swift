@@ -9,11 +9,19 @@ enum ShareUpload {
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
     let configuration = URLSessionConfiguration.background(withIdentifier: "dev.h82.secondbrain.share.\(UUID().uuidString)")
+    configuration.httpMaximumConnectionsPerHost = 1
     configuration.sharedContainerIdentifier = appGroup
     configuration.sessionSendsLaunchEvents = false
     let session = URLSession(configuration: configuration)
 
+    // These uploads run together, and the server cannot hold several large files at once. So together they carry at
+    // most one file's limit; the rest wait for the app, which sends one at a time.
+    var budget = maxFileBytes
     for (item, file) in items {
+      if let size = item.file?.size {
+        if size > budget { continue }
+        budget -= size
+      }
       let body = folder.appendingPathComponent(item.key)
       let contentType: String
       var meta: [String: Any] = ["source": "ios-share", "once": ["key": item.key, "at": item.at]]
@@ -22,6 +30,8 @@ enum ShareUpload {
       meta["title"] = item.title
       do {
         if let attachment = item.file, let file {
+          // The server takes the file's name from here, as the app sends it.
+          meta["name"] = attachment.name
           contentType = try writeMultipart(to: body, meta: meta, file: file, attachment: attachment, boundary: "----brain-\(item.key)")
         } else {
           // The server refuses a longer URL, and the text already holds it.

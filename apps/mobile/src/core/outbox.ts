@@ -103,7 +103,9 @@ export function createSender(deps: SenderDeps): () => Promise<void> {
         // The API client throws only ApiError. Anything else is this device's (a file gone from disk) and is permanent.
         const local = !(error instanceof ApiError);
         const retryable = !local && isRetryable(failure);
-        const message = local ? "기기에 저장해 둔 내용을 읽지 못했어요." : userMessage(failure);
+        // A 403 can also mean the note was already saved and then moved out of this grant, so it is not sent again.
+        const refused = failure.status === 403 ? "보낼 권한이 없어요. 이미 저장한 뒤 다른 워크스페이스로 옮긴 노트일 수 있어요." : userMessage(failure);
+        const message = local ? "기기에 저장해 둔 내용을 읽지 못했어요." : refused;
         const answered = retryable && failure.status !== null && failure.status >= 500;
         await deps.put(transition(sending, { type: "failed", message, retryable, answered })!);
         // With no answer at all, the other items would fail the same way.

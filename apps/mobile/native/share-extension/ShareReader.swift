@@ -197,7 +197,9 @@ enum ShareReader {
     if size > maxFileBytes { throw ShareError.tooLarge }
     // The name is a file name on disk: no separators, and short enough to write.
     let clean = name.components(separatedBy: CharacterSet(charactersIn: "/\\").union(.controlCharacters)).joined(separator: "_")
-    let trimmed = String(clean.drop { $0 == "." }.suffix(80))
+    var trimmed = String(clean.drop { $0 == "." }.suffix(80))
+    // The server takes at most 255 UTF-16 units. Cutting from the front keeps the extension.
+    while trimmed.utf16.count > 255 { trimmed.removeFirst() }
     return SharedItem.Attachment(url: url, name: trimmed.isEmpty ? "file" : trimmed, mimeType: type?.preferredMIMEType ?? "application/octet-stream", size: size)
   }
 }
