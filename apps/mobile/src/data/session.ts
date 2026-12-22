@@ -1,0 +1,83 @@
+import * as SecureStore from "expo-secure-store";
+import { ApiError, failureFromResponse } from "../core/api-error";
+import { metadataUrl, parseMetadata, parseTokens, refreshGrant, type ServerMetadata } from "../core/oauth";
+import { createSessionManager, type Session } from "../core/session-manager";
+import { formBody, send } from "./http";
+import { prefsStore, setPrefs } from "./prefs";
+import { writeShareConfig } from "./share-config";
+import { createStore } from "./store";
+
+const KEY = "session";
+/** Readable by the background task while the device is locked. */
+const OPTIONS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK };
+
+export type SessionState = { status: "loading" } | { status: "signedOut" } | { status: "signedIn"; origin: string; clientId: string };
+
+export const sessionStore = createStore<SessionState>({ status: "loading" });
+
+const publicState = (session: Session | null): SessionState =>
+  session ? { status: "signedIn", origin: session.origin, clientId: session.clientId } : { status: "signedOut" };
+
+const show = (session: Session | null) => {
+  const next = publicState(session);
+  // A refresh changes only the tokens: the screens see no change.
+  if (JSON.stringify(next) !== JSON.stringify(sessionStore.get())) sessionStore.set(next);
+};
+
+export async function fetchMetadata(origin: string): Promise<ServerMetadata> {
+  const response = await send(metadataUrl(origin), { headers: { Accept: "application/json" } });
+  if (response.status !== 200) throw failureFromResponse(response.status, response.body);
+  return parseMetadata(response.body, origin);
+}
+
+const publish = (session: Session | null) =>
+  writeShareConfig(
+    session && {
+      origin: session.origin,
+      accessToken: session.tokens.accessToken,
+      expiresAt: session.tokens.expiresAt,
+      workspace: prefsStore.get().shareWorkspace,
+    },
+  );
+
+export const sessions = createSessionManager({
+  async load() {
+    const stored = await SecureStore.getItemAsync(KEY, OPTIONS);
+    return stored ? (JSON.parse(stored) as Session) : null;
+  },
+  async save(session) {
+    if (session) await SecureStore.setItemAsync(KEY, JSON.stringify(session), OPTIONS);
+    else await SecureStore.deleteItemAsync(KEY, OPTIONS);
+    await publish(session);
+  },
+  async refresh({ origin, clientId, tokens }) {
+    const metadata = await fetchMetadata(origin);
+    const response = await send(metadata.tokenEndpoint, formBody(refreshGrant(origin, { clientId, refreshToken: tokens.refreshToken })));
+    if (response.status !== 200) {
+      const failure = failureFromResponse(response.status, response.body);
+      // A client the server no longer knows cannot refresh either; sign-in registers again.
+      if (failure.code !== "invalid_client") throw failure;
+      const { [origin]: _dropped, ...clientIds } = prefsStore.get().clientIds;
+      setPrefs({ clientIds });
+      throw new ApiError({ status: 400, code: "invalid_grant", message: failure.message });
+    }
+    return parseTokens(response.body, Date.now(), tokens.refreshToken);
+  },
+  changed: show,
+  now: Date.now,
+});
+
+export async function loadSession(): Promise<void> {
+  show(await sessions.current());
+}
+
+/** Sets where shares go, and tells the share target. */
+export async function setShareWorkspace(workspace: string | null): Promise<void> {
+  setPrefs({ shareWorkspace: workspace });
+  await publish(await sessions.current());
+}
+
+/** The keychain outlives a reinstall and the share config can be missing after one: write it again at launch. */
+export async function republishShareConfig(): Promise<void> {
+  await publish(await sessions.current());
+}

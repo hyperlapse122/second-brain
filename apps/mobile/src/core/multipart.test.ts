@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { captureFileBody } from "./multipart";
 
-const parse = ({ body, contentType }: ReturnType<typeof captureFileBody>) => new Response(body, { headers: { "Content-Type": contentType } }).formData();
+// Node's parser stands in for the server's. React Native's FormData type has no `get`.
+const parse = async ({ body, contentType }: ReturnType<typeof captureFileBody>) =>
+  (await new Response(body, { headers: { "Content-Type": contentType } }).formData()) as unknown as { get(name: string): unknown };
 
 describe("captureFileBody", () => {
   it("arrives as the two parts the server reads, with a Korean name intact", async () => {

@@ -2,7 +2,7 @@
   "name": "@h82/brain-mobile",
   "private": true,
   "version": "1.0.0",
-  "main": "expo-router/entry",
+  "main": "index.js",
   "scripts": {
     "start": "expo start",
     "ios": "expo run:ios",

@@ -1,0 +1,120 @@
+import type { FileCaptureMeta } from "@h82/brain-api";
+import * as Crypto from "expo-crypto";
+import { Directory, File, Paths } from "expo-file-system";
+import * as SQLite from "expo-sqlite";
+import { captureFileBody } from "../core/multipart";
+import { createSender, transition, type OutboxBody, type OutboxItem } from "../core/outbox";
+import { api } from "./api";
+import { sessions } from "./session";
+import { createStore } from "./store";
+
+export const outboxDirectory = new Directory(Paths.document, "outbox");
+
+interface Row {
+  key: string;
+  at: string;
+  workspace: string | null;
+  source: string;
+  body: string;
+  state: string;
+  attempts: number;
+  refusals: number;
+}
+
+const db = SQLite.openDatabaseSync("outbox.db");
+db.execSync(`
+  PRAGMA journal_mode = WAL;
+  PRAGMA busy_timeout = 5000;
+  CREATE TABLE IF NOT EXISTS outbox (
+    key TEXT PRIMARY KEY NOT NULL, at TEXT NOT NULL, workspace TEXT, source TEXT NOT NULL,
+    body TEXT NOT NULL, state TEXT NOT NULL, attempts INTEGER NOT NULL, refusals INTEGER NOT NULL
+  );
+`);
+
+const read = (): OutboxItem[] =>
+  db
+    .getAllSync<Row>("SELECT * FROM outbox ORDER BY at, key")
+    .map((row) => ({ ...row, body: JSON.parse(row.body) as OutboxBody, state: JSON.parse(row.state) as OutboxItem["state"] }));
+
+export const outboxStore = createStore<OutboxItem[]>([]);
+
+const changed = () => outboxStore.set(read());
+
+function put(item: OutboxItem): void {
+  db.runSync("UPDATE outbox SET state = ?, attempts = ?, refusals = ? WHERE key = ?", JSON.stringify(item.state), item.attempts, item.refusals, item.key);
+  changed();
+}
+
+/** Adds an item once: the same key again changes nothing. Its row is committed when this returns. */
+export function insert(item: OutboxItem): void {
+  db.runSync(
+    "INSERT OR IGNORE INTO outbox (key, at, workspace, source, body, state, attempts, refusals) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    item.key,
+    item.at,
+    item.workspace,
+    item.source,
+    JSON.stringify(item.body),
+    JSON.stringify(item.state),
+    item.attempts,
+    item.refusals,
+  );
+  changed();
+}
+
+export function remove(key: string): void {
+  db.runSync("DELETE FROM outbox WHERE key = ?", key);
+  const files = new Directory(outboxDirectory, key);
+  if (files.exists) files.delete();
+  changed();
+}
+
+// This runtime is new, so nothing is being sent: what was, was cut off.
+for (const item of read()) put(transition(item, { type: "launched" })!);
+changed();
+
+async function sendItem({ key, at, workspace, source, body }: OutboxItem): Promise<void> {
+  const once = { key, at };
+  const target = workspace ?? undefined;
+  if (body.type === "text") {
+    await api.capture({ content: body.content, title: body.title, url: body.url, workspace: target, source, once });
+    return;
+  }
+  const bytes = await new File(outboxDirectory, ...body.path.split("/")).bytes();
+  const meta: FileCaptureMeta = { content: body.content, title: body.title, workspace: target, source, once };
+  await api.captureFile(captureFileBody(JSON.stringify(meta), { name: body.name, mimeType: body.mimeType, bytes }, `----brain-${key}`));
+}
+
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+export const drain = createSender({
+  list: async () => read(),
+  put: async (item) => put(item),
+  remove: async (item) => remove(item.key),
+  send: sendItem,
+  signedIn: async () => (await sessions.current()) !== null,
+  schedule(ms, run) {
+    clearTimeout(timer);
+    timer = setTimeout(run, ms);
+  },
+});
+
+/** Records a note written in the app, then tries to send it. */
+export function enqueueNote(note: { content: string; title?: string | undefined; workspace: string | null }): void {
+  insert({
+    key: Crypto.randomUUID(),
+    at: new Date().toISOString(),
+    workspace: note.workspace,
+    source: "mobile",
+    body: { type: "text", content: note.content, title: note.title },
+    state: { kind: "queued" },
+    attempts: 0,
+    refusals: 0,
+  });
+  void drain();
+}
+
+export function retry(key: string): void {
+  const item = read().find((candidate) => candidate.key === key);
+  if (item) put(transition(item, { type: "retry" })!);
+  void drain();
+}
