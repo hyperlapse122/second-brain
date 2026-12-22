@@ -14,7 +14,9 @@ const migrations = new URL("../../../migrations/", import.meta.url);
 export function testDb() {
   const sqlite = new DatabaseSync(":memory:");
   for (const file of readdirSync(migrations).filter((f) => f.endsWith(".sql")).sort()) sqlite.exec(readFileSync(new URL(file, migrations), "utf8"));
+  const hooks: { beforeQuery?: (() => Promise<void>) | undefined } = {};
   const run = async (query: string, params: unknown[], method: string) => {
+    await hooks.beforeQuery?.();
     countQuery();
     const statement = sqlite.prepare(query);
     statement.setReturnArrays(true);
@@ -31,5 +33,5 @@ export function testDb() {
     for (const q of queries) results.push(await run(q.sql, q.params, q.method));
     return results;
   }, { schema });
-  return { db, sqlite };
+  return { db, sqlite, hooks };
 }

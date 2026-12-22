@@ -227,6 +227,27 @@ describe("sign-ins that overlap", () => {
 
     expect(await connection()).toMatchObject({ status: "active", account: "octocat", lastError: null });
   });
+
+  it("records why a sign-in failed when a newer one has only started", async () => {
+    const first = await started();
+    github.redeeming = async () => void (await started());
+
+    await expect(finishLogin(access, { state: first, code: "wrong" })).rejects.toThrow(/bad_verification_code/);
+
+    expect(await connection()).toMatchObject({ status: "signin", lastError: expect.stringMatching(/bad_verification_code/) });
+  });
+
+  it("leaves no error on a connection that a newer sign-in put to work", async () => {
+    const first = await started();
+    github.redeeming = async () => {
+      github.redeeming = undefined;
+      await signIn();
+    };
+
+    await expect(finishLogin(access, { state: first, code: "wrong" })).rejects.toThrow(/bad_verification_code/);
+
+    expect(await connection()).toMatchObject({ status: "active", account: "octocat", lastError: null });
+  });
 });
 
 describe("a sign-in GitHub no longer accepts", () => {

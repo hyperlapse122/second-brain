@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { db } from "../db/client.ts";
 import { accountConnections, integrations, workspaces, type AccountConnection, type Integration } from "../db/schema.ts";
 import { assertFullAccess, type Access } from "../domain/access.ts";
@@ -8,7 +8,7 @@ import { decryptString, randomToken } from "../lib/crypto.ts";
 import { ACCOUNT_PROVIDER_NAMES, needsSignin, usesAccountLogin, type AccountProvider, type SigninProvider } from "../../shared/enums.ts";
 import type { LoginSite } from "../../shared/oauth-landing.ts";
 import { parseOAuthSecret, pkceChallenge, serializeOAuthSecret, type LoginProvider, type RowLoginProvider } from "./oauth.ts";
-import { finishAccountSecret, isConnection, patchAccountSecret, patchIntegrationSecret } from "./secret.ts";
+import { finishAccountSecret, finishIntegrationSecret, isConnection, patchAccountSecret, patchIntegrationSecret } from "./secret.ts";
 
 /** Registered on each provider's OAuth app as a redirect URI, so this path must not change. */
 export const INTEGRATION_OAUTH_CALLBACK_PATH = "/api/integration-oauth/callback";
@@ -116,7 +116,10 @@ export async function finishLogin(access: Access, input: { state: string; code: 
   return connection ? finishAccountLogin(connection, input.code) : null;
 }
 
-/** The callback page shows only a fixed code, so a failed sign-in records its reason where the owner sees the login. */
+/**
+ * The callback page shows only a fixed code, so a failed sign-in records its reason where the owner sees the login.
+ * A login that works by now, through a secret stored since the callback claimed its own, takes no error.
+ */
 async function recordFailure(name: string, error: unknown, record: (lastError: string) => Promise<unknown>): Promise<never> {
   const message = (error instanceof Error ? error.message : String(error)).slice(0, 300);
   await record(message);
@@ -130,23 +133,10 @@ async function finishRowLogin(row: Integration, code: string): Promise<{ name: s
     const login = await loginFor(row.provider);
     name = login.name;
     const { account, settle } = await redeem(login, { config: row.config, secretEnc: row.secretEnc, code });
-    await patchIntegrationSecret(row.id, settle);
-    const previous = accountOf(row, login);
-    const current = await db().select({ config: integrations.config }).from(integrations).where(eq(integrations.id, row.id)).get();
-    await db()
-      .update(integrations)
-      .set({
-        // A paused row stays paused: signing in again is not the owner asking to resume.
-        status: row.status === "paused" ? "paused" : "active",
-        lastError: null,
-        config: { ...(current?.config ?? row.config), [login.accountKey]: account, label: account },
-        // Another account has another inbox, chats, and files, so the old positions mean nothing.
-        ...(previous && previous !== account ? { cursor: {} } : {}),
-      })
-      .where(eq(integrations.id, row.id));
+    await finishIntegrationSecret(row.id, settle, { account, accountKey: login.accountKey });
     return { name: row.name };
   } catch (error) {
-    return recordFailure(name, error, (lastError) => db().update(integrations).set({ lastError }).where(eq(integrations.id, row.id)));
+    return recordFailure(name, error, (lastError) => db().update(integrations).set({ lastError }).where(and(eq(integrations.id, row.id), or(eq(integrations.secretEnc, row.secretEnc), eq(integrations.status, "signin")))));
   }
 }
 
@@ -165,6 +155,6 @@ async function finishAccountLogin(connection: AccountConnection, code: string): 
     await finishAccountSecret(connection, settle, account);
     return { name };
   } catch (error) {
-    return recordFailure(name, error, (lastError) => db().update(accountConnections).set({ lastError }).where(isConnection(connection)));
+    return recordFailure(name, error, (lastError) => db().update(accountConnections).set({ lastError }).where(and(isConnection(connection), or(eq(accountConnections.secretEnc, connection.secretEnc), eq(accountConnections.status, "signin")))));
   }
 }
