@@ -192,12 +192,14 @@ const STALE = "The notes or containers changed since this proposal was made, so 
 /**
  * Moves the row from `from` to `to` only while it is still in `from`, so a second click or a second client does nothing
  * twice. A claim stamps `resolvedAt`, which dates it. A move out of a claim passes that stamp as `claim`, so a worker
- * whose claim was settled and taken again by another changes nothing.
+ * whose claim was settled and taken again by another changes nothing. A move to applied keeps the stamp: decisionOn
+ * orders unifications by when they started, so one the owner asked to revert while a later one was writing stays the
+ * latest decision.
  */
 async function move(id: string, from: DreamStatus, to: DreamStatus, changes: { applied?: Versions | null } = {}, claim?: number): Promise<DreamProposal | undefined> {
   return db()
     .update(dreamProposals)
-    .set({ ...changes, status: to, resolvedAt: to === "pending" ? null : Date.now() })
+    .set({ ...changes, status: to, resolvedAt: to === "pending" ? null : to === "applied" ? undefined : Date.now() })
     .where(and(eq(dreamProposals.id, id), eq(dreamProposals.status, from), claim === undefined ? undefined : eq(dreamProposals.resolvedAt, claim)))
     .returning()
     .get();
@@ -207,15 +209,15 @@ const hasRecorded = (row: DreamProposal) => Object.keys(row.applied ?? {}).lengt
 
 /**
  * Settles a claim older than CLAIM_TIMEOUT_MS: an apply keeps what it recorded (so 되돌리기 can undo it) or goes back to
- * pending, and a revert goes back to applied with the notes it has not undone. Matches the claim's own timestamp, so a
- * newer claim on the same row is left alone.
+ * pending, and a revert goes back to applied with the notes it has not undone. Like a move, it keeps the stamp of a row
+ * it makes applied. Matches the claim's own timestamp, so a newer claim on the same row is left alone.
  */
 async function settle(row: DreamProposal): Promise<DreamProposal> {
   if (!isDreamInProgress(row.status) || row.resolvedAt === null || row.resolvedAt > Date.now() - CLAIM_TIMEOUT_MS) return row;
   const pending = row.status === "applying" && !hasRecorded(row);
   const settled = await db()
     .update(dreamProposals)
-    .set({ status: pending ? "pending" : "applied", ...(pending ? { applied: null, resolvedAt: null } : { resolvedAt: Date.now() }) })
+    .set({ status: pending ? "pending" : "applied", ...(pending && { applied: null, resolvedAt: null }) })
     .where(and(eq(dreamProposals.id, row.id), eq(dreamProposals.status, row.status), eq(dreamProposals.resolvedAt, row.resolvedAt)))
     .returning()
     .get();

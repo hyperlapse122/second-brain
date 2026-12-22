@@ -10,7 +10,7 @@ import { conflict, DomainError } from "../errors.ts";
 import { carryExplicitLinks, dropCarriedLinks, linkNotes, unlinkNotes } from "../links.ts";
 import { undoNote, wasUndone } from "../history.ts";
 import { loadNote, normalizeTags, restoreNote, trashNote, writeNote, type WriteGuard } from "../notes.ts";
-import { rebaseOnTags, retagWaitingMerges } from "./rebase.ts";
+import { rebaseOnTags, respellWaitingMerges, retagWaitingMerges } from "./rebase.ts";
 
 /** The reason a dream's writes carry in note versions and events. */
 export const DREAM = "dream";
@@ -157,7 +157,7 @@ const retag: DreamKindHandler<ChangeOf<"retag">> = {
     await retagWaitingMerges(workspaceId, c.from, c.to);
     return true;
   },
-  async revert(access, _c, applied, { forget }) {
+  async revert(access, c, applied, { forget }) {
     const undone: Versions = {};
     try {
       for (const [id, version] of Object.entries(applied)) {
@@ -167,6 +167,7 @@ const retag: DreamKindHandler<ChangeOf<"retag">> = {
       }
     } finally {
       await rebaseOnTags(undone);
+      await respellWaitingMerges(undone, c.from, c.to);
     }
   },
 };
