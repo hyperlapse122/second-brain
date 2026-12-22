@@ -148,6 +148,13 @@
       "when": 1797436399015,
       "tag": "0020_steep_azazel",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1797899340906,
+      "tag": "0021_rejudge_dream_pairs",
+      "breakpoints": true
     }
   ]
 }

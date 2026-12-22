@@ -130,7 +130,7 @@ label appears in each note's history.
 | `forget`, `undo` | Trash a note; reverse the last change |
 | `link`, `unlink` | Relate notes |
 | `brief`, `weekly_review` | What needs attention; the latest weekly review |
-| `list_proposals`, `resolve_proposal` | See and apply, dismiss, or revert the nightly cleanup proposals |
+| `run_dreams`, `list_proposals`, `resolve_proposal` | Look for cleanups now, then see and apply, dismiss, or revert the proposals |
 
 The server's instructions tell agents to recall at the start of a session and before answering questions about your
 past choices, and to remember only durable things.

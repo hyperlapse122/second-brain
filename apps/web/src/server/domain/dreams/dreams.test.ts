@@ -37,8 +37,7 @@ vi.mock("../../ai/llm.ts", () => ({ fastModel: vi.fn(), smartModel: vi.fn(), has
 vi.mock("../vectors.ts", () => ({ searchVectors: vi.fn(), upsertNoteVectors: vi.fn(), deleteNoteVectors: vi.fn() }));
 
 const { chat } = await import("@tanstack/ai");
-const { runDreams } = await import("./run.ts");
-const { MAX_JUDGMENTS } = await import("./pairs.ts");
+const { NIGHTLY, ROUND, runDreamRound, runDreams } = await import("./run.ts");
 const { listDreams, resolveDream } = await import("./proposals.ts");
 const { undoNote } = await import("../history.ts");
 const { brief } = await import("../brief.ts");
@@ -85,19 +84,19 @@ describe("pair candidates", () => {
     await addLink("n1", "n2");
     vi.mocked(chat).mockResolvedValue(distinct);
 
-    expect(await runDreams()).toEqual({ created: 0, judged: 1 });
+    expect(await runDreams()).toMatchObject({ created: 0, judged: 1 });
     expect(await proposals()).toEqual([]);
   });
 
-  it("ignores links below the similarity threshold, explicit links, and other link types", async () => {
+  it("judges every inferred link however weak, and ignores explicit links, and other link types", async () => {
     for (const id of ["n1", "n2", "n3", "n4", "n5", "n6"]) await addNote(id);
-    await addLink("n1", "n2", { weight: 0.84 });
+    await addLink("n1", "n2", { weight: 0.78 });
     await addLink("n2", "n3", { provenance: "explicit" });
     await addLink("n3", "n4", { type: "supersedes" });
     await addLink("n5", "n6", { weight: 0.85, type: "relates_to" });
     vi.mocked(chat).mockResolvedValue(distinct);
 
-    expect((await runDreams()).judged).toBe(1);
+    expect((await runDreams()).judged).toBe(2);
   });
 
   it("does not judge the same pair again on the next night", async () => {
@@ -157,19 +156,39 @@ describe("pair candidates", () => {
     await db().update(notes).set({ content: "edited", version: 2, updatedAt: 5_000 }).where(eq(notes.id, "n1"));
     await expect(resolveDream(owner, (await proposals())[0]!.id, "apply")).rejects.toThrow();
 
-    expect(await runDreams()).toEqual({ created: 1, judged: 1 });
+    expect(await runDreams()).toMatchObject({ created: 1, judged: 1 });
     expect((await proposals())[0]).toMatchObject({ status: "pending", basis: { n1: 2, n2: 1 } });
   });
 
-  it("leaves a waiting proposal alone while its notes are unchanged, and records the pair", async () => {
+  it("leaves a waiting proposal alone while its notes are unchanged", async () => {
     await chain(2);
     vi.mocked(chat).mockResolvedValue(duplicate);
     await runDreams();
     await db().delete(dreamPairs);
 
-    expect(await runDreams()).toEqual({ created: 0, judged: 0 });
-    expect(await db().select().from(dreamPairs)).toMatchObject([{ lowVersion: 1, highVersion: 1 }]);
+    expect(await runDreams()).toMatchObject({ created: 0, judged: 0 });
     expect((await proposals())[0]).toMatchObject({ status: "pending" });
+  });
+
+  it("holds back pairs that touch a waiting proposal until the owner decides on it", async () => {
+    await chain(3);
+    vi.mocked(chat).mockResolvedValue(duplicate);
+
+    expect(await runDreams()).toEqual({ created: 1, judged: 1, failed: 0, more: false });
+    expect((await proposals())[0]!.key).toBe("pair:n1:n2");
+    expect((await runDreams()).judged).toBe(0);
+
+    await resolveDream(owner, (await proposals())[0]!.id, "dismiss");
+    expect(await runDreams()).toMatchObject({ created: 1, judged: 1 });
+    expect((await proposals()).map((p) => p.key).sort()).toEqual(["pair:n1:n2", "pair:n2:n3"]);
+  });
+
+  it("leaves out notes already deprecated", async () => {
+    await addNote("n1", { status: "deprecated" });
+    await addNote("n2");
+    await addLink("n1", "n2");
+
+    expect((await runDreams()).judged).toBe(0);
   });
 
   it("never takes a slot for a pair a model may not read, and judges it once a note becomes readable", async () => {
@@ -191,24 +210,28 @@ describe("pair candidates", () => {
     const first = (await proposals())[0]!.id;
     await db().update(notes).set({ version: 2, updatedAt: 5_000 }).where(eq(notes.id, "n1"));
 
-    expect(await runDreams()).toEqual({ created: 1, judged: 1 });
+    expect(await runDreams()).toMatchObject({ created: 1, judged: 1 });
     const [replaced] = await proposals();
     expect(replaced).toMatchObject({ status: "pending", basis: { n1: 2, n2: 1 } });
     expect(replaced!.id).not.toBe(first);
     expect(await db().select().from(dreamPairs)).toMatchObject([{ lowVersion: 2, highVersion: 1 }]);
-    expect(await runDreams()).toEqual({ created: 0, judged: 0 });
+    expect(await runDreams()).toMatchObject({ created: 0, judged: 0 });
   });
 
-  it("shares the nightly judgments between new and changed pairs in the order they became candidates", async () => {
-    await chain(16);
+  it("queues new and changed pairs together, in the order they became candidates", async () => {
+    for (let i = 1; i <= 6; i++) await addNote(`n${i}`);
+    for (const i of [1, 3, 5]) await addLink(`n${i}`, `n${i + 1}`, { createdAt: i * 100 });
     vi.mocked(chat).mockResolvedValue(distinct);
-    expect((await runDreams()).judged).toBe(MAX_JUDGMENTS);
-    for (let i = 1; i <= 11; i++) await db().update(notes).set({ version: 2, updatedAt: 50_000 }).where(eq(notes.id, `n${i}`));
+    const lookedAt = async () => (await db().select().from(dreamPairs)).map((p) => `${p.lowId}:${p.highId}@${p.lowVersion}`).sort();
 
-    expect((await runDreams()).judged).toBe(MAX_JUDGMENTS);
-    expect(await db().select().from(dreamPairs).where(eq(dreamPairs.lowId, "n15"))).toHaveLength(1);
-    expect((await runDreams()).judged).toBe(5);
-    expect((await runDreams()).judged).toBe(0);
+    await runDreams({ ...ROUND, judgments: 1 });
+    expect(await lookedAt()).toEqual(["n1:n2@1"]);
+    await db().update(notes).set({ version: 2, updatedAt: 50_000 }).where(eq(notes.id, "n1"));
+
+    await runDreams({ ...ROUND, judgments: 2 });
+    expect(await lookedAt()).toEqual(["n1:n2@1", "n3:n4@1", "n5:n6@1"]);
+    await runDreams({ ...ROUND, judgments: 1 });
+    expect(await lookedAt()).toContain("n1:n2@2");
   });
 
   it("leaves out mail and mirror notes, reviews, trashed notes, and pairs across workspaces", async () => {
@@ -225,7 +248,7 @@ describe("pair candidates", () => {
     }
     vi.mocked(chat).mockResolvedValue(distinct);
 
-    expect(await runDreams()).toEqual({ created: 0, judged: 0 });
+    expect(await runDreams()).toMatchObject({ created: 0, judged: 0 });
     expect(vi.mocked(chat)).not.toHaveBeenCalled();
   });
 
@@ -238,45 +261,88 @@ describe("pair candidates", () => {
     expect((await runDreams()).judged).toBe(0);
   });
 
-  it("judges at most ten pairs a night and finishes the rest the next night", async () => {
-    await chain(MAX_JUDGMENTS + 3);
+  it("stops at the run's limit, says more is left, and finishes over further runs", async () => {
+    await chain(ROUND.judgments + 3);
     vi.mocked(chat).mockResolvedValue(distinct);
 
-    expect((await runDreams()).judged).toBe(MAX_JUDGMENTS);
-    expect((await runDreams()).judged).toBe(2);
-    expect((await runDreams()).judged).toBe(0);
+    expect(await runDreams(ROUND)).toEqual({ created: 0, judged: ROUND.judgments, failed: 0, more: true });
+    expect(await runDreams(ROUND)).toEqual({ created: 0, judged: 2, failed: 0, more: false });
+    expect(await runDreams(ROUND)).toEqual({ created: 0, judged: 0, failed: 0, more: false });
+  });
+
+  it("starts no judgment once its time is up", async () => {
+    await chain(3);
+    vi.mocked(chat).mockResolvedValue(distinct);
+
+    expect((await runDreams({ judgments: 10, startWithinMs: 0 })).judged).toBe(0);
   });
 
   it("spends well under D1's query limit on the busiest night", async () => {
-    await chain(121);
+    for (let i = 1; i <= 400; i++) await addNote(`n${i}`);
+    for (let i = 1; i < 400; i += 2) await addLink(`n${i}`, `n${i + 1}`);
     vi.mocked(chat).mockResolvedValue(duplicate);
 
     const spent = await withQueryBudget(async () => {
-      await runDreams();
+      expect(await runDreams()).toMatchObject({ created: NIGHTLY.judgments, more: true });
       return queriesSpent();
     });
-    expect(spent).toBeLessThan(150);
+    expect(spent).toBeLessThan(250);
   });
 
-  it("does not drop links that share the creation time of the tenth", async () => {
-    for (let i = 1; i <= 13; i++) await addNote(`n${i}`);
-    for (let i = 2; i <= 13; i++) await addLink("n1", `n${i}`, { createdAt: 700 });
-    vi.mocked(chat).mockResolvedValue(distinct);
-
-    expect((await runDreams()).judged).toBe(10);
-    expect((await runDreams()).judged).toBe(2);
-  });
-
-  it("stops at a failing model call and tries that pair again the next night", async () => {
+  it("goes on past a failing model call and tries that pair again in the next run", async () => {
     await chain(4);
-    vi.mocked(chat).mockResolvedValueOnce(duplicate).mockRejectedValueOnce(new Error("overloaded"));
+    vi.mocked(chat).mockRejectedValueOnce(new Error("overloaded")).mockResolvedValue(distinct);
 
-    expect(await runDreams()).toEqual({ created: 1, judged: 1 });
-    expect(vi.mocked(chat)).toHaveBeenCalledTimes(2);
+    expect(await runDreams()).toEqual({ created: 0, judged: 2, failed: 1, more: false });
+    expect(await runDreams()).toEqual({ created: 0, judged: 1, failed: 0, more: false });
+  });
 
-    vi.mocked(chat).mockResolvedValue(distinct);
-    expect((await runDreams()).judged).toBe(2);
-    expect(vi.mocked(chat)).toHaveBeenCalledTimes(4);
+  it("gives up when the model keeps failing, and asks for no further round", async () => {
+    for (let i = 1; i <= 20; i++) await addNote(`n${i}`);
+    for (let i = 1; i < 20; i += 2) await addLink(`n${i}`, `n${i + 1}`);
+    vi.mocked(chat).mockRejectedValue(new Error("overloaded"));
+
+    expect(await runDreams()).toEqual({ created: 0, judged: 0, failed: 4, more: false });
+    expect(await db().select().from(dreamPairs)).toEqual([]);
+  });
+});
+
+describe("a round someone asked for", () => {
+  beforeEach(async () => {
+    await db().insert(workspaces).values([
+      { id: "ws_2", slug: "v", name: "V" },
+      { id: "ws_old", slug: "old", name: "Old", status: "archived" },
+    ]);
+    for (const ws of ["ws_1", "ws_2", "ws_old"]) {
+      await addNote(`${ws}_a1`, { workspaceId: ws, tags: ["x-y"] });
+      await addNote(`${ws}_a2`, { workspaceId: ws, tags: ["xy"] });
+      await addLink(`${ws}_a1`, `${ws}_a2`);
+    }
+    vi.mocked(chat).mockResolvedValue(duplicate);
+  });
+  const touched = async () => [...new Set((await proposals()).map((p) => p.workspaceId))].sort();
+
+  it("looks only in the workspace asked for", async () => {
+    expect(await runDreamRound(owner, "v")).toEqual({ created: 2, judged: 1, failed: 0, more: false });
+    expect(await touched()).toEqual(["ws_2"]);
+  });
+
+  it("looks in every active workspace when none is named", async () => {
+    expect((await runDreamRound(owner)).created).toBe(4);
+    expect(await touched()).toEqual(["ws_1", "ws_2"]);
+  });
+
+  it("stays within the workspaces of a client's grant", async () => {
+    const client = accessFromGrant({ workspaceIds: ["ws_1"], defaultWorkspaceId: "ws_1" }, { actor: "token", channel: "mcp", client: "c", canWrite: true });
+    await runDreamRound(client);
+    expect(await touched()).toEqual(["ws_1"]);
+    await expect(runDreamRound(client, "v")).rejects.toThrow();
+  });
+
+  it("is refused for a read-only client", async () => {
+    const reader = accessFromGrant({ workspaceIds: null, defaultWorkspaceId: "ws_1" }, { actor: "token", channel: "mcp", client: "c", canWrite: false });
+    await expect(runDreamRound(reader)).rejects.toThrow();
+    expect(await proposals()).toEqual([]);
   });
 });
 
@@ -290,7 +356,7 @@ describe("judgments", () => {
   it("proposes merging a duplicate into the older note", async () => {
     vi.mocked(chat).mockResolvedValue(duplicate);
 
-    expect(await runDreams()).toEqual({ created: 1, judged: 1 });
+    expect(await runDreams()).toMatchObject({ created: 1, judged: 1 });
     const [row] = await proposals();
     expect(row).toMatchObject({
       workspaceId: "ws_1",
@@ -324,7 +390,25 @@ describe("judgments", () => {
   it("proposes nothing for a duplicate verdict that carries no merged text", async () => {
     vi.mocked(chat).mockResolvedValue({ ...duplicate, merged: null });
 
-    expect(await runDreams()).toEqual({ created: 0, judged: 1 });
+    expect(await runDreams()).toMatchObject({ created: 0, judged: 1 });
+  });
+
+  it("never merges a note the model saw only the start of, nor trashes a task still due", async () => {
+    await addNote("m1", { content: "가".repeat(12_001) });
+    await addNote("m2");
+    await addLink("m1", "m2");
+    await addNote("m3");
+    await addNote("m4", { dueAt: 5_000 });
+    await addLink("m3", "m4");
+    await addNote("m5");
+    await addNote("m6", { dueAt: 5_000, doneAt: 6_000 });
+    await addLink("m5", "m6");
+    vi.mocked(chat).mockResolvedValue(duplicate);
+
+    await runDreams();
+    expect((await proposals()).map((p) => p.key)).not.toContain("pair:m1:m2");
+    expect((await proposals()).map((p) => p.key)).not.toContain("pair:m3:m4");
+    expect((await proposals()).map((p) => p.key)).toContain("pair:m5:m6");
   });
 
   it("does not propose a pair the owner already dismissed", async () => {
@@ -335,7 +419,7 @@ describe("judgments", () => {
     await addLink("n2", "n1", { createdAt: 2_000 });
     vi.mocked(chat).mockClear();
 
-    expect(await runDreams()).toEqual({ created: 0, judged: 0 });
+    expect(await runDreams()).toMatchObject({ created: 0, judged: 0 });
     expect(vi.mocked(chat)).not.toHaveBeenCalled();
     expect(await proposals()).toHaveLength(1);
   });
@@ -359,7 +443,7 @@ describe("retag", () => {
     await tagged([["alpha"], ["beta"], ["gamma"]]);
     await addNote("gone", { tags: ["al-pha"], deletedAt: 1 });
 
-    expect(await runDreams()).toEqual({ created: 0, judged: 0 });
+    expect(await runDreams()).toMatchObject({ created: 0, judged: 0 });
   });
 
   it("leaves out notes a sync owns, which reset their tags", async () => {
@@ -367,7 +451,7 @@ describe("retag", () => {
     await addNote("m2", { tags: ["ab"], source: "m365" });
     await addNote("m3", { tags: ["ab"] });
 
-    expect(await runDreams()).toEqual({ created: 0, judged: 0 });
+    expect(await runDreams()).toMatchObject({ created: 0, judged: 0 });
   });
 
   it("proposes a spelling again after its proposal went stale", async () => {
@@ -428,6 +512,24 @@ describe("retag", () => {
 
     await runDreams();
     expect(await proposals()).toHaveLength(1);
+  });
+
+  it("proposes a spelling again when it came back after its proposal was applied, and keeps the applied one", async () => {
+    await tagged([["x-y"], ["xy"], ["xy"]]);
+    await runDreams();
+    await resolveDream(owner, (await proposals())[0]!.id, "apply");
+    expect((await runDreams()).created).toBe(0);
+
+    await addNote("t9", { tags: ["x-y"] });
+    expect((await runDreams()).created).toBe(1);
+    expect((await runDreams()).created).toBe(0);
+    expect((await proposals()).map((p) => [p.key, p.status])).toEqual([
+      ["retag:x-y|xy", "applied"],
+      ["retag:x-y|xy#2", "pending"],
+    ]);
+
+    await resolveDream(owner, (await proposals())[1]!.id, "dismiss");
+    expect((await runDreams()).created).toBe(0);
   });
 
   it("is idempotent, and a dismissed proposal is not proposed again", async () => {
@@ -748,10 +850,10 @@ describe("container proposals", () => {
   const first = async () => (await proposals())[0]!;
 
   describe("archive", () => {
-    it("proposes archiving a project whose deadline passed more than a week ago, and says how long", async () => {
+    it("proposes archiving a project whose deadline passed more than a day ago, and says how long", async () => {
       await addContainer("pj1", { deadlineAt: ago(8), createdAt: ago(9) });
       await addNote("n1", { containerId: "pj1", updatedAt: Date.now() });
-      await addContainer("pj2", { deadlineAt: ago(6), createdAt: ago(9) });
+      await addContainer("pj2", { deadlineAt: ago(1), createdAt: ago(9) });
 
       expect((await runDreams()).created).toBe(1);
       expect(await first()).toMatchObject({
@@ -763,19 +865,19 @@ describe("container proposals", () => {
       });
     });
 
-    it("proposes archiving a project nothing touched for a month, by its notes or else its creation", async () => {
-      await addContainer("pj1", { createdAt: ago(31) });
+    it("proposes archiving a project nothing touched for two weeks, by its notes or else its creation", async () => {
+      await addContainer("pj1", { createdAt: ago(15) });
       await addContainer("pj2", { createdAt: ago(90) });
       await addNote("n2", { containerId: "pj2", updatedAt: ago(40) });
       await addNote("n3", { containerId: "pj2", updatedAt: ago(35), deletedAt: ago(1) });
       await addContainer("pj3", { createdAt: ago(90) });
       await addNote("n4", { containerId: "pj3", updatedAt: ago(5) });
-      await addContainer("pj4", { createdAt: ago(29) });
+      await addContainer("pj4", { createdAt: ago(13) });
 
       await runDreams();
       const byKey = Object.fromEntries((await proposals()).map((p) => [p.key, p.reason]));
       expect(byKey).toEqual({
-        "archive:pj1": "31일째 움직임이 없어요. 보관하자고 제안해요.",
+        "archive:pj1": "15일째 움직임이 없어요. 보관하자고 제안해요.",
         "archive:pj2": "40일째 움직임이 없어요. 보관하자고 제안해요.",
       });
     });
@@ -846,20 +948,20 @@ describe("container proposals", () => {
   describe("move", () => {
     const suggest = (containerId: string) => ({ type: "existing", containerId }) as const;
     const waiting = (id: string, containerId: string, over: Partial<typeof notes.$inferInsert> = {}) =>
-      addNote(id, { createdAt: ago(15), suggestion: suggest(containerId), ...over });
+      addNote(id, { createdAt: ago(2), suggestion: suggest(containerId), ...over });
 
     beforeEach(async () => {
       await addContainer("ar1", { kind: "area" });
     });
 
-    it("proposes filing a note into the container its suggestion names after two weeks in the inbox", async () => {
+    it("proposes filing a note into the container its suggestion names after a day in the inbox", async () => {
       await waiting("n1", "ar1");
 
       expect((await runDreams()).created).toBe(1);
       expect(await first()).toMatchObject({
         key: "move:n1:ar1",
         change: { kind: "move", noteId: "n1", containerId: "ar1" },
-        reason: "분류 제안대로 「name ar1」 컨테이너로 옮기자고 제안해요. 인박스에서 오래 기다렸어요.",
+        reason: "분류 제안대로 「name ar1」 컨테이너로 옮기자고 제안해요. 하루 넘게 인박스에 있었어요.",
         basis: { n1: 1, ar1: 1 },
       });
     });
@@ -868,7 +970,7 @@ describe("container proposals", () => {
       await db().insert(workspaces).values({ id: "ws_2", slug: "v", name: "V" });
       await addContainer("ar2", { kind: "area", status: "archived" });
       await addContainer("ar3", { kind: "area", workspaceId: "ws_2" });
-      await waiting("n1", "ar1", { createdAt: ago(13) });
+      await waiting("n1", "ar1", { createdAt: ago(0.5) });
       await waiting("n2", "ar1", { suggestion: { type: "new", container: { kind: "project", name: "X", description: "", outcome: "" } } });
       await waiting("n3", "ar1", { containerId: "ar1" });
       await waiting("n4", "ar1", { kind: "review" });
@@ -888,11 +990,11 @@ describe("container proposals", () => {
       expect((await runDreams()).created).toBe(0);
     });
 
-    it("stores at most twenty a night, oldest first", async () => {
-      for (let i = 1; i <= 25; i++) await waiting(`n${i}`, "ar1", { createdAt: ago(100 - i) });
+    it("stores at most a hundred a run, oldest first", async () => {
+      for (let i = 1; i <= 105; i++) await waiting(`n${i}`, "ar1", { createdAt: ago(200 - i) });
 
-      expect((await runDreams()).created).toBe(20);
-      expect((await proposals()).map((p) => p.key)).not.toContain("move:n25:ar1");
+      expect((await runDreams()).created).toBe(100);
+      expect((await proposals()).map((p) => p.key)).not.toContain("move:n105:ar1");
       expect((await runDreams()).created).toBe(5);
     });
 

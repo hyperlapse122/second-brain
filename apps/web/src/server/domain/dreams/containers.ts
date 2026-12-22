@@ -2,17 +2,17 @@ import { and, eq, isNull, lte, max } from "drizzle-orm";
 import { db } from "../../db/client.ts";
 import { queriesLeft } from "../../db/query-budget.ts";
 import { containers, inboxNote, notes } from "../../db/schema.ts";
-import { dreamKeys, insertDream, QUERY_RESERVE } from "./proposals.ts";
+import { dreamKeys, insertDream, QUERY_RESERVE, recurringKey } from "./proposals.ts";
 
 const DAY = 86_400_000;
 /** A project whose deadline passed this long ago is proposed for archiving. */
-const OVERDUE_DAYS = 7;
+const OVERDUE_DAYS = 1;
 /** A project with no activity for this long is proposed for archiving. */
-const QUIET_DAYS = 30;
+const QUIET_DAYS = 14;
 /** An inbox note waits this long for the owner to accept the classifier's suggestion before the dream proposes it. */
-const INBOX_DAYS = 14;
-/** Move proposals stored per workspace per night. */
-const MAX_MOVES = 20;
+const INBOX_DAYS = 1;
+/** Move proposals stored per workspace per run. */
+const MAX_MOVES = 100;
 
 /** Proposes archiving each active project whose deadline passed more than OVERDUE_DAYS ago or that has been quiet for QUIET_DAYS. Returns how many proposals it stored. */
 async function runArchives(workspaceId: string, now: number): Promise<number> {
@@ -34,8 +34,8 @@ async function runArchives(workspaceId: string, now: number): Promise<number> {
   let created = 0;
   for (const project of projects) {
     if (queriesLeft() < QUERY_RESERVE) break;
-    const key = `archive:${project.id}`;
-    if (known.has(key)) continue;
+    const key = recurringKey(known, `archive:${project.id}`);
+    if (key === null) continue;
     const editedAt = Math.max(project.updatedAt, project.createdAt);
     const overdueDays = project.deadlineAt === null ? 0 : Math.floor((now - project.deadlineAt) / DAY);
     const quietDays = Math.floor((now - Math.max(project.lastNoteAt ?? 0, editedAt)) / DAY);
@@ -52,7 +52,7 @@ async function runArchives(workspaceId: string, now: number): Promise<number> {
   return created;
 }
 
-/** Proposes filing an inbox note into the existing container the classifier suggested, once it has waited INBOX_DAYS. At most MAX_MOVES a night, oldest first. Returns how many proposals it stored. */
+/** Proposes filing an inbox note into the existing container the classifier suggested, once it has waited INBOX_DAYS. At most MAX_MOVES a run, oldest first. Returns how many proposals it stored. */
 async function runMoves(workspaceId: string, now: number): Promise<number> {
   const candidates = await db()
     .select({ id: notes.id, version: notes.version, createdAt: notes.createdAt, suggestion: notes.suggestion })
@@ -90,7 +90,7 @@ async function runMoves(workspaceId: string, now: number): Promise<number> {
       workspaceId,
       key,
       change: { kind: "move", noteId: note.id, containerId: container.id },
-      reason: `분류 제안대로 「${container.name}」 컨테이너로 옮기자고 제안해요. 인박스에서 오래 기다렸어요.`,
+      reason: `분류 제안대로 「${container.name}」 컨테이너로 옮기자고 제안해요. 하루 넘게 인박스에 있었어요.`,
       basis: { [note.id]: note.version, [container.id]: container.version },
     });
     if (stored) created++;
@@ -98,7 +98,7 @@ async function runMoves(workspaceId: string, now: number): Promise<number> {
   return created;
 }
 
-/** Runs both container rules for one workspace, stopping when the night's D1 query budget runs low; the rest waits for the next night. */
+/** Runs both container rules for one workspace, stopping when the run's D1 query budget runs low; the rest waits for the next run. */
 export async function runContainers(workspaceId: string, now = Date.now()): Promise<number> {
   if (queriesLeft() < QUERY_RESERVE) return 0;
   const archives = await runArchives(workspaceId, now);
