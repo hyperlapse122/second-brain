@@ -20,8 +20,14 @@ TaskManager.defineTask(TASK, async () => {
   }
 });
 
-/** The system decides when it runs; the interval is only the shortest wait, in minutes. */
-export const registerBackgroundSync = () => BackgroundTask.registerTaskAsync(TASK, { minimumInterval: 60 });
+/**
+ * The system decides when it runs; the interval is only the shortest wait, in minutes. Where background tasks are not
+ * available, as on every iOS simulator, registering would only log a warning over the app.
+ */
+export async function registerBackgroundSync(): Promise<void> {
+  if ((await BackgroundTask.getStatusAsync()) !== BackgroundTask.BackgroundTaskStatus.Available) return;
+  await BackgroundTask.registerTaskAsync(TASK, { minimumInterval: 60 });
+}
 
 // Started by `ShareDrainService` after the Android share target saved an item.
 if (Platform.OS === "android") AppRegistry.registerHeadlessTask("BrainShareDrain", () => () => sync().catch(() => {}));
