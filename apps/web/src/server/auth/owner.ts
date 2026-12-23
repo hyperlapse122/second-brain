@@ -6,20 +6,20 @@ import { hmacSha256Hex } from "../lib/crypto.ts";
  * `BETTER_AUTH_SECRET` is stored, never the password.
  */
 export interface AppliedPasswordStore {
+  createCredential(userId: string, password: string): Promise<void>;
+  rotateCredential(userId: string, previous: string | null, password: string): Promise<boolean>;
   read(): Promise<string | null>;
   write(fingerprint: string): Promise<void>;
 }
 
 type OwnerContext = Pick<AuthContext, "internalAdapter" | "password" | "secret">;
 
-let settled: Promise<void> | undefined;
+let settled = false;
 
-export function ensureOwner(ctx: OwnerContext, owner: { email: string; password: string }, store: AppliedPasswordStore): Promise<void> {
-  settled ??= convergeOwner(ctx, owner, store).catch((error: unknown) => {
-    settled = undefined;
-    throw error;
-  });
-  return settled;
+export async function ensureOwner(ctx: OwnerContext, owner: { email: string; password: string }, store: AppliedPasswordStore): Promise<void> {
+  if (settled) return;
+  await convergeOwner(ctx, owner, store);
+  settled = true;
 }
 
 export const passwordFingerprint = (secret: string, password: string) => hmacSha256Hex(secret, `owner-password:${password}`);
@@ -37,14 +37,22 @@ export async function convergeOwner(ctx: OwnerContext, owner: { email: string; p
   let user = (await db.findUserByEmail(email))?.user ?? null;
   if (!user) {
     const [existing] = await db.listUsers(1, 0, { field: "createdAt", direction: "asc" });
-    user = existing
-      ? await db.updateUser(existing.id, { email, emailVerified: true })
-      : await db.createUser({ email, name: "Owner", emailVerified: true }, { method: "admin" });
+    if (existing) {
+      user = await db.updateUser(existing.id, { email, emailVerified: true });
+    } else {
+      try {
+        user = await db.createUser({ email, name: "Owner", emailVerified: true }, { method: "admin" });
+      } catch (error) {
+        // Another sign-in can win the unique email insert.
+        user = (await db.findUserByEmail(email))?.user ?? null;
+        if (!user) throw error;
+      }
+    }
   }
   const fingerprint = await passwordFingerprint(ctx.secret, owner.password);
   const credential = await db.findCredentialAccount(user.id);
   if (!credential) {
-    await db.linkAccount({ userId: user.id, providerId: "credential", accountId: user.id, password: await ctx.password.hash(owner.password) });
+    await store.createCredential(user.id, await ctx.password.hash(owner.password));
     await store.write(fingerprint);
     return;
   }
@@ -53,8 +61,13 @@ export async function convergeOwner(ctx: OwnerContext, owner: { email: string; p
   // already matches, and only needs the fingerprint recorded.
   const matches = credential.password ? await ctx.password.verify({ hash: credential.password, password: owner.password }) : false;
   if (!matches) {
-    await db.updatePassword(user.id, await ctx.password.hash(owner.password));
-    await db.deleteUserSessions(user.id);
+    const rotated = await store.rotateCredential(user.id, credential.password ?? null, await ctx.password.hash(owner.password));
+    if (!rotated) {
+      const current = await db.findCredentialAccount(user.id);
+      if (!current?.password || !(await ctx.password.verify({ hash: current.password, password: owner.password }))) {
+        throw new Error("Owner credential changed during password rotation");
+      }
+    }
   }
   await store.write(fingerprint);
 }

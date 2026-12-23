@@ -24,28 +24,37 @@ function fakeAuth() {
       updateUser: async (_id: string, data: { email: string }) => (state.user = { ...state.user!, ...data }),
       createUser: async (data: { email: string }) => (state.user = { id: "u1", email: data.email }),
       findCredentialAccount: async () => (state.hash === null ? null : { password: state.hash }),
-      linkAccount: async (a: { password: string }) => {
-        state.hash = a.password;
-      },
-      updatePassword: async (_id: string, hash: string) => {
-        state.hash = hash;
-      },
-      deleteUserSessions: async () => {
-        state.sessions = 0;
-      },
     },
   };
   const store: AppliedPasswordStore = {
+    createCredential: async (_id, hash) => { state.hash ??= hash; },
+    rotateCredential: async (_id, previous, hash) => {
+      if (state.hash !== previous) return false;
+      state.hash = hash;
+      state.sessions = 0;
+      return true;
+    },
     read: async () => state.applied,
     write: async (fp) => {
       state.applied = fp;
     },
   };
   const converge = (password: string) => convergeOwner(ctx as never, { email: EMAIL, password }, store);
-  return { state, converge };
+  return { state, converge, store };
 }
 
 describe("convergeOwner", () => {
+  it("does not record a rotation that lost to an unrelated password change", async () => {
+    const { state, converge, store } = fakeAuth();
+    await converge("initial");
+    store.rotateCredential = async () => {
+      state.hash = "h:unrelated";
+      return false;
+    };
+    await expect(converge("rotated")).rejects.toThrow("Owner credential changed");
+    expect(state.applied).toBe(await passwordFingerprint(SECRET, "initial"));
+  });
+
   it("creates the owner with OWNER_PASSWORD and records its fingerprint, never the password", async () => {
     const { state, converge } = fakeAuth();
     await converge("bootstrap-password");

@@ -44,21 +44,24 @@ export type Auth = ReturnType<typeof create>;
 export type PasskeyAuth = Awaited<ReturnType<typeof createWithPasskeys>>;
 
 let instance: Auth | undefined;
-let passkeyInstance: Promise<PasskeyAuth> | undefined;
+let passkeyInstance: PasskeyAuth | undefined;
 
 export function getAuth(): Auth {
-  instance ??= create();
-  return instance;
+  if (instance) return instance;
+  const auth = create();
+  // Callers await the original context. Only publish it once initialization succeeds.
+  void auth.$context.then(() => { instance ??= auth; }, () => {});
+  return auth;
 }
 
 /**
  * Same database and secret as `getAuth`, plus the passkey plugin. WebAuthn verification is about half
  * of better-auth's server code, so only passkey routes and the account page load it.
  */
-export function getPasskeyAuth(): Promise<PasskeyAuth> {
-  passkeyInstance ??= createWithPasskeys().catch((error: unknown) => {
-    passkeyInstance = undefined;
-    throw error;
-  });
-  return passkeyInstance;
+export async function getPasskeyAuth(): Promise<PasskeyAuth> {
+  if (passkeyInstance) return passkeyInstance;
+  const auth = await createWithPasskeys();
+  await auth.$context;
+  passkeyInstance = auth;
+  return auth;
 }
