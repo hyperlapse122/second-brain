@@ -1,10 +1,9 @@
-import { and, count, eq, inArray, isNull, max } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, max, sql } from "drizzle-orm";
 import type { LifecycleStatus, WorkspaceColor, WorkspaceKind } from "../../shared/enums.ts";
 import { nameKey } from "../../shared/names.ts";
 import { db } from "../db/client.ts";
 import { containers, inboxNote, notes, workspaces, type Container, type ContainerKind, type NewContainer, type Workspace } from "../db/schema.ts";
 import { newId } from "../lib/ids.ts";
-import { serialize } from "../lib/serialize.ts";
 import { assertCanRead, assertCanWrite, assertFullAccess, listAccessibleWorkspaces, readScope, resolveWorkspace, type Access } from "./access.ts";
 import { conflict, invalid, notFound } from "./errors.ts";
 
@@ -112,7 +111,6 @@ export interface ContainerInput {
 }
 
 const CONTAINER_ID_PREFIX: Record<ContainerKind, string> = { project: "pj", area: "ar", resource: "rs" };
-const containerLocks = new Map<string, Promise<unknown>>();
 
 export async function createContainer(access: Access, input: ContainerInput): Promise<Container> {
   assertCanWrite(access);
@@ -145,34 +143,24 @@ export async function ensureContainer(
   const name = input.name.trim().slice(0, 120);
   if (!name) throw invalid("Name is required");
   const keyed = nameKey(name);
-  return serialize(containerLocks, `${workspace.id}:${input.kind}:${keyed}`, async () => {
-    const active = await db()
-      .select()
-      .from(containers)
-      .where(
-        and(
-          eq(containers.workspaceId, workspace.id),
-          eq(containers.kind, input.kind),
-          eq(containers.status, "active"),
-        ),
-      )
-      .orderBy(containers.createdAt, containers.id);
-    const existing = active.find((container) => nameKey(container.name) === keyed);
-    if (existing) return { container: existing, created: false };
-    const container = await db()
-      .insert(containers)
-      .values({
-        id: newId(CONTAINER_ID_PREFIX[input.kind]),
-        workspaceId: workspace.id,
-        kind: input.kind,
-        name,
-        description: input.description,
-        outcome: input.outcome,
-      })
-      .returning()
-      .get();
-    return { container, created: true };
-  });
+  const id = newId(CONTAINER_ID_PREFIX[input.kind]);
+  await db().run(sql`
+    INSERT INTO containers (id, workspace_id, kind, name, description, outcome)
+    SELECT ${id}, ${workspace.id}, ${input.kind}, ${name}, ${input.description}, ${input.outcome}
+    WHERE NOT EXISTS (
+      SELECT 1 FROM containers
+      WHERE workspace_id = ${workspace.id} AND kind = ${input.kind}
+        AND status = 'active' AND lower(name) = ${keyed}
+    )
+  `);
+  const container = await db().select().from(containers).where(and(
+    eq(containers.workspaceId, workspace.id),
+    eq(containers.kind, input.kind),
+    eq(containers.status, "active"),
+    sql`lower(${containers.name}) = ${keyed}`,
+  )).orderBy(containers.createdAt, containers.id).get();
+  if (!container) throw conflict("Container changed while creating it. Please retry.");
+  return { container, created: container.id === id };
 }
 
 export async function getContainer(access: Access, id: string): Promise<Container> {
